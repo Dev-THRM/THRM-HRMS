@@ -1,13 +1,12 @@
 import React from 'react';
 import { Outlet, NavLink } from 'react-router-dom';
-import { LayoutDashboard, Smartphone, Users, Clock, CalendarDays } from 'lucide-react';
+import { LayoutDashboard, Users, Clock, CalendarDays } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { TopNavbar } from './TopNavbar';
 
 export const MainLayout: React.FC = () => {
   const mobileNavItems = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
-    { name: 'Punch In', path: '/portal', icon: Smartphone, highlight: true },
     { name: 'Employees', path: '/employees', icon: Users },
     { name: 'Attendance', path: '/attendance', icon: Clock },
     { name: 'Leaves', path: '/leaves', icon: CalendarDays },
@@ -42,7 +41,7 @@ export const MainLayout: React.FC = () => {
               {({ isActive }) => (
                 <>
                   <div className={`p-1 rounded-lg transition-transform ${
-                    isActive ? 'bg-teal-50 text-teal-700 scale-110' : item.highlight ? 'bg-teal-50 text-teal-700' : ''
+                    isActive ? 'bg-teal-50 text-teal-700 scale-110' : ''
                   }`}>
                     <Icon className="w-4 h-4" />
                   </div>

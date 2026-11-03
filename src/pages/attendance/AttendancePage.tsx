@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Clock, Calendar, AlertCircle, UserCheck, DownloadCloud, Smartphone, MapPin } from 'lucide-react';
+import { Clock, Calendar, AlertCircle, UserCheck, DownloadCloud, MapPin } from 'lucide-react';
 import { PageHeader } from '../../components/common/PageHeader';
 import { StatCard } from '../../components/common/StatCard';
 import { useAttendance } from '../../context/useAttendance';
@@ -18,16 +17,9 @@ export const AttendancePage: React.FC = () => {
     <div className="space-y-6">
       <PageHeader
         title="Attendance & Shift Roster"
-        description="Smart mobile punch-in logs, geofence verification, and biometric-free attendance."
-        badge="Biometric-Free HRMS"
+        description="Shift tracking, check-in/out logs, and attendance analytics."
+        badge="Live Attendance"
       >
-        <Link
-          to="/portal"
-          className="flex items-center gap-2 px-4 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition-all shadow-md shadow-teal-700/20 cursor-pointer"
-        >
-          <Smartphone className="w-4 h-4" />
-          Employee Mobile Punch View
-        </Link>
         <button className="flex items-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer">
           <DownloadCloud className="w-4 h-4 text-teal-600" />
           Export Timesheet

@@ -38,15 +38,13 @@ export const HRMS_THEME = {
   },
 
   highlights: [
-    'Mobile Punch-In & Punch-Out (No Machine Required)',
-    'Office GPS Geofencing & WiFi Verification',
     'Unified Employee Directory & Digital Onboarding',
     'Smart Shift Attendance & Leave Request Approvals',
+    'Department Structure & Workforce Management',
   ],
 
   navigation: [
     { name: 'Dashboard', path: '/', icon: 'LayoutDashboard' },
-    { name: 'Employee Portal', path: '/portal', icon: 'Smartphone' },
     { name: 'Employees', path: '/employees', icon: 'Users' },
     { name: 'Attendance', path: '/attendance', icon: 'Clock' },
     { name: 'Leaves', path: '/leaves', icon: 'CalendarDays' },

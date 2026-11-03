@@ -1,30 +1,16 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Lock, Mail, ArrowRight, Smartphone, Shield } from 'lucide-react';
+import { CheckCircle2, Lock, Mail, ArrowRight } from 'lucide-react';
 import { HRMS_THEME } from '../../config/theme';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
-  const [role, setRole] = useState<'admin' | 'employee'>('employee');
-  const [email, setEmail] = useState('aarav.sharma@thrmuniverse.in');
+  const [email, setEmail] = useState('admin@thrmuniverse.in');
   const [password, setPassword] = useState('••••••••');
-
-  const handleRoleChange = (selectedRole: 'admin' | 'employee') => {
-    setRole(selectedRole);
-    if (selectedRole === 'admin') {
-      setEmail('admin@thrmuniverse.in');
-    } else {
-      setEmail('aarav.sharma@thrmuniverse.in');
-    }
-  };
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (role === 'employee') {
-      navigate('/portal');
-    } else {
-      navigate('/');
-    }
+    navigate('/');
   };
 
   return (
@@ -76,36 +62,8 @@ export const LoginPage: React.FC = () => {
               Sign in to THRM HRMS
             </h2>
             <p className="mt-2 text-xs text-slate-500 font-medium">
-              Select your role to access mobile attendance or administrative controls
+              Enter your credentials to access the people operations and workforce workspace
             </p>
-
-            {/* Quick Role Switcher (Light) */}
-            <div className="mt-5 grid grid-cols-2 gap-2 p-1.5 bg-slate-100 border border-slate-200/80 rounded-xl">
-              <button
-                type="button"
-                onClick={() => handleRoleChange('employee')}
-                className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  role === 'employee'
-                    ? 'bg-white text-teal-800 shadow-xs border border-slate-200/60'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Smartphone className="w-3.5 h-3.5 text-teal-600" />
-                <span>Employee (Phone)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleRoleChange('admin')}
-                className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  role === 'admin'
-                    ? 'bg-white text-teal-800 shadow-xs border border-slate-200/60'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5 text-teal-600" />
-                <span>HR / People Admin</span>
-              </button>
-            </div>
           </div>
 
           <form onSubmit={handleLogin} className="mt-8 space-y-5">

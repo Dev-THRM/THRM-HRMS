@@ -1,5 +1,4 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import { 
   Users, 
   Clock, 
@@ -9,8 +8,7 @@ import {
   FileCheck, 
   CheckCircle, 
   XCircle,
-  Briefcase,
-  Smartphone
+  Briefcase
 } from 'lucide-react';
 import { StatCard } from '../../components/common/StatCard';
 import { MOCK_LEAVES, MOCK_DEPARTMENTS } from '../../data/mockData';
@@ -36,15 +34,8 @@ export const DashboardPage: React.FC = () => {
           </p>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Link
-              to="/portal"
-              className="flex items-center gap-2 px-4 py-2.5 bg-white text-teal-900 rounded-xl text-xs font-bold hover:bg-teal-50 transition-all shadow-md shadow-teal-950/20 cursor-pointer"
-            >
-              <Smartphone className="w-4 h-4 text-teal-700" />
-              Employee Mobile Punch (No Machine)
-            </Link>
-            <button className="flex items-center gap-2 px-4 py-2.5 bg-teal-800/60 hover:bg-teal-800 border border-teal-400/30 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer">
-              <UserPlus className="w-4 h-4 text-teal-300" />
+            <button className="flex items-center gap-2 px-4 py-2.5 bg-white text-teal-900 rounded-xl text-xs font-bold hover:bg-teal-50 transition-all shadow-md shadow-teal-950/20 cursor-pointer">
+              <UserPlus className="w-4 h-4 text-teal-700" />
               Onboard Employee
             </button>
             <button className="flex items-center gap-2 px-4 py-2.5 bg-teal-800/60 hover:bg-teal-800 border border-teal-400/30 text-white rounded-xl text-xs font-semibold transition-all cursor-pointer">

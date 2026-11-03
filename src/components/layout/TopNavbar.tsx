@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { Search, Bell, Clock, CheckCircle2, ChevronDown, Smartphone, LogOut } from 'lucide-react';
+import { Search, Bell, Clock, CheckCircle2, ChevronDown, LogOut } from 'lucide-react';
 import { useAttendance } from '../../context/useAttendance';
 
 export const TopNavbar: React.FC = () => {
@@ -42,16 +41,6 @@ export const TopNavbar: React.FC = () => {
 
       {/* Right Controls */}
       <div className="flex items-center gap-2.5 sm:gap-4">
-        {/* Switch to Employee Mobile Punch Portal */}
-        <Link
-          to="/portal"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50/80 hover:bg-teal-100/80 text-teal-900 border border-teal-200/80 text-xs font-bold transition-all shadow-xs"
-        >
-          <Smartphone className="w-3.5 h-3.5 text-teal-600" />
-          <span className="hidden md:inline">Employee Mobile Punch</span>
-          <span className="md:hidden">Portal</span>
-        </Link>
-
         {/* Live Clock & Shift Status */}
         <div className="hidden xl:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 text-xs font-medium">
           <Clock className="w-3.5 h-3.5 text-teal-600 animate-pulse" />

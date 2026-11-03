@@ -8,13 +8,19 @@ import {
   ExternalLink,
   ChevronRight,
   Sparkles,
-  Smartphone
+  type LucideIcon
 } from 'lucide-react';
 
+interface NavItem {
+  name: string;
+  path: string;
+  icon: LucideIcon;
+  badge?: string;
+}
+
 export const Sidebar: React.FC = () => {
-  const navItems = [
+  const navItems: NavItem[] = [
     { name: 'Dashboard', path: '/', icon: LayoutDashboard },
-    { name: 'Employee Portal', path: '/portal', icon: Smartphone, badge: 'Mobile' },
     { name: 'Employees', path: '/employees', icon: Users },
     { name: 'Attendance', path: '/attendance', icon: Clock },
     { name: 'Leave Tracker', path: '/leaves', icon: CalendarDays },

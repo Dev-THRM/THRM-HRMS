@@ -5,7 +5,6 @@ import { DashboardPage } from './pages/dashboard/DashboardPage';
 import { EmployeesPage } from './pages/employees/EmployeesPage';
 import { AttendancePage } from './pages/attendance/AttendancePage';
 import { LeavesPage } from './pages/leaves/LeavesPage';
-import { EmployeePortalPage } from './pages/portal/EmployeePortalPage';
 import { LoginPage } from './pages/auth/LoginPage';
 
 export function App() {
@@ -15,9 +14,6 @@ export function App() {
         <Routes>
           {/* Auth Route */}
           <Route path="/login" element={<LoginPage />} />
-
-          {/* Dedicated Employee Mobile Portal (Mobile View Only) */}
-          <Route path="/portal" element={<EmployeePortalPage />} />
 
           {/* Protected App Routes */}
           <Route path="/" element={<MainLayout />}>
