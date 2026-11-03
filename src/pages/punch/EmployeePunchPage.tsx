@@ -340,3 +340,4 @@ export const EmployeePunchPage: React.FC = () => {
     </div>
   );
 };
+
