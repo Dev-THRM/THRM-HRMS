@@ -237,6 +237,17 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               )}
             </button>
 
+            {/* Admin User Badge */}
+            <div className="hidden md:flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
+                {authenticatedEmployee.avatarText || 'AD'}
+              </div>
+              <div className="text-left">
+                <p className="text-xs font-bold text-slate-800 leading-none">{authenticatedEmployee.name}</p>
+                <span className="text-[10px] font-semibold text-teal-700">Company Administrator</span>
+              </div>
+            </div>
+
             {/* Logout */}
             <button
               type="button"
@@ -985,3 +996,4 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     </div>
   );
 };
+

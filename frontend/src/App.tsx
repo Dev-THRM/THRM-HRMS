@@ -13,11 +13,20 @@ export function App() {
     return stored && token ? stored : null;
   });
 
-  const [currentView, setCurrentView] = useState<'punch' | 'dashboard' | 'config'>('dashboard');
+  const [currentView, setCurrentView] = useState<'punch' | 'dashboard' | 'config'>(() => {
+    const stored = authService.getStoredEmployee();
+    return stored?.role === 'ADMIN' ? 'config' : 'dashboard';
+  });
 
-  const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee) => {
+  const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => {
     setEmployee(authenticatedEmp);
-    setCurrentView('dashboard');
+    if (initialView) {
+      setCurrentView(initialView);
+    } else if (authenticatedEmp.role === 'ADMIN') {
+      setCurrentView('config');
+    } else {
+      setCurrentView('dashboard');
+    }
   };
 
   const handleLogout = () => {

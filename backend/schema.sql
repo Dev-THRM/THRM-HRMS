@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS `companies` (
   `company_code` VARCHAR(50) NOT NULL UNIQUE,
   `admin_email` VARCHAR(150) NOT NULL UNIQUE,
   `admin_name` VARCHAR(150) NOT NULL,
+  `password_hash` VARCHAR(255) NULL,
   `phone` VARCHAR(20) NULL,
   `address` VARCHAR(255) NULL,
   `latitude` DECIMAL(10, 8) NULL,

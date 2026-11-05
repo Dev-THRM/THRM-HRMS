@@ -21,7 +21,7 @@ import { authService, type AuthenticatedEmployee } from '../../services/authServ
 import { companyService } from '../../services/companyService';
 
 interface EmployeeAuthPageProps {
-  onAuthenticated: (employee: AuthenticatedEmployee) => void;
+  onAuthenticated: (employee: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => void;
 }
 
 export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthenticated }) => {
@@ -178,20 +178,24 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     setIsLoading(false);
 
     if (result.success && result.admin && result.company) {
-      setSuccessMessage(`Company "${result.company.name}" registered! Loading workspace...`);
+      setSuccessMessage(`Company "${result.company.name}" registered! Opening workplace configuration...`);
       const adminEmployee: AuthenticatedEmployee = {
         id: result.admin.id,
-        employeeCode: result.admin.employeeCode,
+        employeeCode: 'ADMIN',
         name: result.admin.name,
         email: result.admin.email,
         phone: compPhone || '',
-        department: 'Executive',
-        designation: 'Company Administrator',
+        department: 'Management',
+        designation: 'Company Owner & Admin',
         avatarText: result.admin.name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
+        companyId: result.company.id,
+        role: 'ADMIN',
       };
+      const token = companyService.getToken() || '';
+      authService.saveSession(token, adminEmployee);
       setTimeout(() => {
-        onAuthenticated(adminEmployee);
-      }, 800);
+        onAuthenticated(adminEmployee, 'config');
+      }, 600);
     } else {
       setErrorMessage(result.message);
     }
@@ -211,18 +215,22 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     const result = await companyService.loginCompany(compLoginEmail.trim(), compLoginPassword);
     setIsLoading(false);
 
-    if (result.success && result.admin) {
+    if (result.success && result.admin && result.company) {
       const adminEmployee: AuthenticatedEmployee = {
         id: result.admin.id,
-        employeeCode: result.admin.id,
+        employeeCode: 'ADMIN',
         name: result.admin.name,
         email: result.admin.email,
         phone: '',
-        department: 'Executive',
-        designation: 'Company Administrator',
+        department: 'Management',
+        designation: 'Company Owner & Admin',
         avatarText: result.admin.name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
+        companyId: result.company.id,
+        role: 'ADMIN',
       };
-      onAuthenticated(adminEmployee);
+      const token = companyService.getToken() || '';
+      authService.saveSession(token, adminEmployee);
+      onAuthenticated(adminEmployee, 'config');
     } else {
       setErrorMessage(result.message);
     }

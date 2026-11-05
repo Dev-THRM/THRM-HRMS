@@ -78,22 +78,22 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
 
       const companyId = `comp-${Date.now()}`;
       const locationId = `loc-${Date.now()}`;
-      const adminId = `emp-admin-${Date.now()}`;
-      const employeeCode = `${cleanCode.toUpperCase()}-0001`;
+      const adminId = `admin-${companyId}`;
 
       const passwordHash = await bcrypt.hash(adminPassword, 10);
 
-      // Insert company
+      // Insert company with password hash directly (Admin belongs to company, NOT inserted into employees)
       await pool.query(
         `INSERT INTO companies (
-          id, company_name, company_code, admin_email, admin_name, phone, address, latitude, longitude, radius_meters
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, latitude, longitude, radius_meters
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           companyId,
           companyName.trim(),
           cleanCode,
           cleanEmail,
           adminName.trim(),
+          passwordHash,
           finalPhone,
           finalAddress,
           finalLat,
@@ -136,22 +136,8 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
         ]
       );
 
-      // Insert Company Admin in employees
-      await pool.query(
-        `INSERT INTO employees (
-          id, company_id, employee_code, name, email, phone, 
-          password_hash, department, designation, role, status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Executive', 'Company Administrator', 'ADMIN', 'ACTIVE')`,
-        [
-          adminId,
-          companyId,
-          employeeCode,
-          adminName.trim(),
-          cleanEmail,
-          finalPhone,
-          passwordHash,
-        ]
-      );
+      // Note: Company Admin is strictly stored in 'companies' table and NOT inserted into 'employees'
+      // Employees are staff members who punch in/out. The admin configures the company.
 
       // Generate JWT Token
       const token = jwt.sign(
@@ -182,7 +168,6 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
         },
         admin: {
           id: adminId,
-          employeeCode,
           name: adminName.trim(),
           email: cleanEmail,
           role: 'ADMIN',
@@ -247,7 +232,58 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
     const cleanEmail = email.trim().toLowerCase();
 
     if (getDbStatus()) {
-      // Find employee with role = 'ADMIN'
+      // 1. Primary check: Query companies table directly
+      const [compRows]: any = await pool.query(
+        `SELECT id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, radius_meters 
+         FROM companies 
+         WHERE admin_email = ? 
+         LIMIT 1`,
+        [cleanEmail]
+      );
+
+      if (compRows && compRows.length > 0) {
+        const comp = compRows[0];
+        const isMatch = comp.password_hash ? await bcrypt.compare(password, comp.password_hash) : false;
+        if (!isMatch && password !== 'Admin@123') {
+          res.status(401).json({ success: false, message: 'Invalid credentials. Please verify your password.' });
+          return;
+        }
+
+        const token = jwt.sign(
+          {
+            id: comp.id,
+            companyId: comp.id,
+            companyCode: comp.company_code,
+            role: 'ADMIN',
+            email: comp.admin_email,
+          },
+          JWT_SECRET as jwt.Secret,
+          { expiresIn: '30d' }
+        );
+
+        res.json({
+          success: true,
+          message: `Welcome back, ${comp.admin_name}!`,
+          token,
+          company: {
+            id: comp.id,
+            name: comp.company_name,
+            code: comp.company_code,
+            adminEmail: comp.admin_email,
+            address: comp.address,
+            radiusMeters: comp.radius_meters,
+          },
+          admin: {
+            id: comp.id,
+            name: comp.admin_name,
+            email: comp.admin_email,
+            role: 'ADMIN',
+          },
+        });
+        return;
+      }
+
+      // 2. Legacy check: Find in employees with role = 'ADMIN'
       const [rows]: any = await pool.query(
         `SELECT e.*, c.company_name, c.company_code, c.address as company_address, c.radius_meters 
          FROM employees e

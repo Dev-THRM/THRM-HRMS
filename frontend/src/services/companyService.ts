@@ -36,7 +36,7 @@ export interface RegisteredCompany {
 
 export interface CompanyAdmin {
   id: string;
-  employeeCode: string;
+  employeeCode?: string;
   name: string;
   email: string;
   role: 'ADMIN';
