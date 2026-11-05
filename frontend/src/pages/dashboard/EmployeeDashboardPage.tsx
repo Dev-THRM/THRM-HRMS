@@ -1,0 +1,791 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Clock, 
+  CalendarDays, 
+  CheckCircle2, 
+  MapPin, 
+  Smartphone, 
+  Building2, 
+  LogOut, 
+  Play, 
+  Coffee, 
+  ShieldCheck, 
+  Send, 
+  X, 
+  Monitor, 
+  Calendar,
+  Hourglass,
+  Sliders
+} from 'lucide-react';
+import type { AuthenticatedEmployee } from '../../services/authService';
+import { useAttendance } from '../../context/useAttendance';
+import { getDeviceName } from '../../services/deviceService';
+
+interface EmployeeDashboardPageProps {
+  authenticatedEmployee: AuthenticatedEmployee;
+  onLogout: () => void;
+  currentView: 'punch' | 'dashboard' | 'config';
+  onNavigate: (view: 'punch' | 'dashboard' | 'config') => void;
+}
+
+interface AttendanceHistoryItem {
+  id: string;
+  workDate: string;
+  formattedDate: string;
+  checkIn: string | null;
+  checkOut: string | null;
+  totalMinutes: number;
+  status: string;
+}
+
+interface AttendanceSummary {
+  daysPresent: number;
+  totalHours: number;
+  avgDailyHours: number;
+  onTimeRate: string;
+  shift: string;
+}
+
+const API_BASE = 'http://localhost:5000/api';
+
+export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
+  authenticatedEmployee,
+  onLogout,
+  currentView,
+  onNavigate,
+}) => {
+  const {
+    punchState,
+    clockInTime,
+    clockOutTime,
+    elapsedSeconds,
+    isInOfficeGeofence,
+    punchIn,
+    punchOut,
+    startBreak,
+    resumeFromBreak,
+  } = useAttendance();
+
+  // Preview Mode
+  const [previewMode, setPreviewMode] = useState<'auto' | 'mobile' | 'desktop'>('auto');
+
+  // History & Summary State
+  const [history, setHistory] = useState<AttendanceHistoryItem[]>([]);
+  const [summary, setSummary] = useState<AttendanceSummary>({
+    daysPresent: 0,
+    totalHours: 0,
+    avgDailyHours: 0,
+    onTimeRate: '100%',
+    shift: '09:30 AM – 06:30 PM',
+  });
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Leave Modal State
+  const [showLeaveModal, setShowLeaveModal] = useState(false);
+  const [leaveType, setLeaveType] = useState('Casual Leave');
+  const [leaveDate, setLeaveDate] = useState('');
+  const [leaveReason, setLeaveReason] = useState('');
+  const [leaveSubmitted, setLeaveSubmitted] = useState(false);
+
+  // Live wall-clock
+  const [liveTime, setLiveTime] = useState('');
+  const [liveDate, setLiveDate] = useState('');
+
+  const deviceName = getDeviceName();
+
+  useEffect(() => {
+    const update = () => {
+      const now = new Date();
+      setLiveTime(
+        now.toLocaleTimeString('en-US', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: true,
+        })
+      );
+      setLiveDate(
+        now.toLocaleDateString('en-US', {
+          weekday: 'short',
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })
+      );
+    };
+    update();
+    const interval = setInterval(update, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Fetch History and Summary from Backend API
+  useEffect(() => {
+    fetch(`${API_BASE}/attendance/history/${authenticatedEmployee.id}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.history)) {
+          setHistory(data.history);
+        }
+      })
+      .catch(() => {});
+
+    fetch(`${API_BASE}/attendance/summary/${authenticatedEmployee.id}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.summary) {
+          setSummary(data.summary);
+        }
+      })
+      .catch(() => {});
+  }, [authenticatedEmployee.id, punchState]);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2500);
+  };
+
+  const handleQuickPunchIn = () => {
+    if (!isInOfficeGeofence) {
+      showToast('Must be within 150m office geofence to punch in');
+      return;
+    }
+    const res = punchIn(false);
+    showToast(res.message);
+  };
+
+  const handleQuickPunchOut = () => {
+    const res = punchOut();
+    showToast(res.message);
+  };
+
+  const handleLeaveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!leaveDate || !leaveReason.trim()) {
+      showToast('Please select a date and enter a reason');
+      return;
+    }
+    setLeaveSubmitted(true);
+    setTimeout(() => {
+      setLeaveSubmitted(false);
+      setShowLeaveModal(false);
+      setLeaveDate('');
+      setLeaveReason('');
+      showToast('Leave request submitted to manager!');
+    }, 1000);
+  };
+
+  const formatTimer = (sec: number) => {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  };
+
+  const isForcedMobile = previewMode === 'mobile';
+  const isForcedDesktop = previewMode === 'desktop';
+
+  return (
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-16 md:pb-0">
+      
+      {/* TOP NAVIGATION BAR */}
+      <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+          
+          {/* Logo & Portal Identity */}
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
+              TH
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
+                  Employee Portal
+                </span>
+              </div>
+              <p className="text-[10px] text-slate-400 font-medium">Workplace Dashboard</p>
+            </div>
+          </div>
+
+          {/* Center Navigation Tabs: Punch Clock vs Dashboard vs Config */}
+          <div className="hidden sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => onNavigate('dashboard')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
+                currentView === 'dashboard'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
+              <span>Dashboard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('punch')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
+                currentView === 'punch'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 text-teal-600" />
+              <span>Punch Clock</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('config')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
+                currentView === 'config'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5 text-teal-600" />
+              <span>Company Config</span>
+            </button>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-2 sm:gap-3">
+            
+            {/* View Switcher Pill */}
+            <div className="hidden lg:inline-flex items-center gap-1 bg-slate-50 border border-slate-200/80 rounded-full p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewMode('auto')}
+                className={`px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
+                  previewMode === 'auto'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('desktop')}
+                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
+                  isForcedDesktop
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Monitor className="w-3 h-3" />
+                <span>Desktop</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewMode('mobile')}
+                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
+                  isForcedMobile
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Smartphone className="w-3 h-3" />
+                <span>Mobile</span>
+              </button>
+            </div>
+
+            {/* Geofence Status Pill */}
+            <div className="flex items-center gap-1">
+              <div
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border ${
+                  isInOfficeGeofence
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-rose-50 text-rose-700 border-rose-200'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${isInOfficeGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                <MapPin className="w-3.5 h-3.5 text-teal-600" />
+                <span className="hidden sm:inline">
+                  {isInOfficeGeofence ? 'In Office' : 'Outside'}
+                </span>
+              </div>
+            </div>
+
+            {/* Profile Avatar & Sign Out */}
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0D9488] to-teal-500 text-white font-bold flex items-center justify-center text-xs shadow-xs">
+                {authenticatedEmployee.avatarText || 'EM'}
+              </div>
+              <div className="hidden md:block text-left">
+                <p className="text-xs font-bold text-slate-800 leading-tight">{authenticatedEmployee.name}</p>
+                <p className="text-[10px] text-slate-400">{authenticatedEmployee.designation}</p>
+              </div>
+
+              <button
+                onClick={onLogout}
+                title="Sign Out"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer ml-1"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
+
+          </div>
+        </div>
+      </header>
+
+      {/* MAIN DASHBOARD CONTENT */}
+      <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
+        
+        {/* Row 1: Welcome Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-black text-slate-900 tracking-tight">
+              Welcome back, {authenticatedEmployee.name}
+            </h1>
+            <p className="text-xs text-slate-500 mt-0.5">
+              {authenticatedEmployee.designation} • {authenticatedEmployee.department} • ID: {authenticatedEmployee.employeeCode}
+            </p>
+          </div>
+
+          <div className="text-left sm:text-right">
+            <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{liveDate}</p>
+            <p className="text-lg font-extrabold font-mono text-slate-900">{liveTime || '09:00:00 AM'}</p>
+          </div>
+        </div>
+
+        {/* Row 2: Today's Punch Widget (Interactive Fast Action) */}
+        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+          <div className="flex items-start sm:items-center gap-4">
+            <div className={`w-14 h-14 rounded-2xl flex items-center justify-center shrink-0 ${
+              punchState === 'CLOCKED_IN'
+                ? 'bg-emerald-50 text-emerald-600 border border-emerald-200'
+                : punchState === 'ON_BREAK'
+                ? 'bg-amber-50 text-amber-600 border border-amber-200'
+                : punchState === 'CLOCKED_OUT'
+                ? 'bg-teal-50 text-teal-600 border border-teal-200'
+                : 'bg-slate-100 text-slate-400 border border-slate-200'
+            }`}>
+              {punchState === 'CLOCKED_IN' ? (
+                <Hourglass className="w-7 h-7 animate-spin" />
+              ) : punchState === 'ON_BREAK' ? (
+                <Coffee className="w-7 h-7" />
+              ) : punchState === 'CLOCKED_OUT' ? (
+                <CheckCircle2 className="w-7 h-7" />
+              ) : (
+                <Clock className="w-7 h-7" />
+              )}
+            </div>
+
+            <div>
+              <div className="flex items-center gap-2">
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                  punchState === 'CLOCKED_IN'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : punchState === 'ON_BREAK'
+                    ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                    : punchState === 'CLOCKED_OUT'
+                    ? 'bg-teal-50 text-teal-700 border border-teal-200'
+                    : 'bg-slate-100 text-slate-600'
+                }`}>
+                  <span className={`w-2 h-2 rounded-full ${
+                    punchState === 'CLOCKED_IN'
+                      ? 'bg-emerald-500 animate-ping'
+                      : punchState === 'ON_BREAK'
+                      ? 'bg-amber-500'
+                      : punchState === 'CLOCKED_OUT'
+                      ? 'bg-teal-500'
+                      : 'bg-slate-400'
+                  }`} />
+                  <span>
+                    {punchState === 'CLOCKED_IN'
+                      ? `Clocked In • In at ${clockInTime}`
+                      : punchState === 'ON_BREAK'
+                      ? 'Currently On Break'
+                      : punchState === 'CLOCKED_OUT'
+                      ? `Shift Completed • Out at ${clockOutTime}`
+                      : 'Not Punched In Today'}
+                  </span>
+                </span>
+              </div>
+
+              {punchState === 'CLOCKED_IN' ? (
+                <p className="text-3xl font-extrabold font-mono text-slate-900 mt-1">
+                  {formatTimer(elapsedSeconds)}
+                </p>
+              ) : (
+                <p className="text-xs text-slate-400 mt-1">
+                  General Shift: 09:30 AM – 06:30 PM (Seasons Harmony, Kalyan West)
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Quick Action Buttons */}
+          <div className="flex flex-wrap items-center gap-3">
+            {punchState === 'NOT_CLOCKED_IN' && (
+              <button
+                type="button"
+                onClick={handleQuickPunchIn}
+                className="px-6 py-3 rounded-2xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-xs shadow-md shadow-teal-700/20 active:scale-98 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                <span>Punch In Now</span>
+              </button>
+            )}
+
+            {punchState === 'CLOCKED_IN' && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleQuickPunchOut}
+                  className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-sm active:scale-98 transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Punch Out</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startBreak('Break')}
+                  className="px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-700 text-xs font-semibold border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Coffee className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Take Break</span>
+                </button>
+              </>
+            )}
+
+            {punchState === 'ON_BREAK' && (
+              <button
+                type="button"
+                onClick={resumeFromBreak}
+                className="px-6 py-3 rounded-2xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-xs shadow-md active:scale-98 transition-all flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-4 h-4 fill-white" />
+                <span>Resume Work</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigate('punch')}
+              className="px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold border border-slate-200 transition-all cursor-pointer"
+            >
+              Full Punch Clock →
+            </button>
+          </div>
+        </div>
+
+        {/* Row 3: Monthly KPI Stat Cards */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Days Worked</p>
+            <p className="text-2xl font-black text-slate-900 mt-1">
+              {summary.daysPresent} <span className="text-xs font-normal text-slate-400">days</span>
+            </p>
+            <p className="text-[11px] text-teal-600 font-medium mt-1">This Month</p>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Logged Hours</p>
+            <p className="text-2xl font-black text-slate-900 mt-1">
+              {summary.totalHours} <span className="text-xs font-normal text-slate-400">hrs</span>
+            </p>
+            <p className="text-[11px] text-slate-400 font-medium mt-1">Approved records</p>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Daily Average</p>
+            <p className="text-2xl font-black text-slate-900 mt-1">
+              {summary.avgDailyHours} <span className="text-xs font-normal text-slate-400">hrs/day</span>
+            </p>
+            <p className="text-[11px] text-slate-400 font-medium mt-1">Standard 8h target</p>
+          </div>
+
+          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
+            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Punctuality</p>
+            <p className="text-2xl font-black text-emerald-600 mt-1">
+              {summary.onTimeRate}
+            </p>
+            <p className="text-[11px] text-emerald-600 font-medium mt-1">On-Time Arrival</p>
+          </div>
+        </div>
+
+        {/* Row 4: Two-Column Section: Attendance History + Leaves & Office */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          
+          {/* Left Column (8 cols): Recent Attendance History */}
+          <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Attendance History</h2>
+                <p className="text-xs text-slate-400">Recent check-in and check-out logs</p>
+              </div>
+              <Calendar className="w-4 h-4 text-slate-400" />
+            </div>
+
+            {history.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Clock className="w-8 h-8 text-slate-300 mx-auto" />
+                <p className="text-xs font-semibold text-slate-600">No past attendance records yet</p>
+                <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+                  Your daily attendance history will be listed here after you record your first punches.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                      <th className="pb-3">Date</th>
+                      <th className="pb-3">Check In</th>
+                      <th className="pb-3">Check Out</th>
+                      <th className="pb-3">Hours</th>
+                      <th className="pb-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {history.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 font-semibold text-slate-800">{item.formattedDate}</td>
+                        <td className="py-3 font-mono text-slate-600">{item.checkIn || '—'}</td>
+                        <td className="py-3 font-mono text-slate-600">{item.checkOut || '—'}</td>
+                        <td className="py-3 font-mono text-slate-800 font-bold">
+                          {item.totalMinutes > 0
+                            ? `${Math.floor(item.totalMinutes / 60)}h ${item.totalMinutes % 60}m`
+                            : '—'}
+                        </td>
+                        <td className="py-3 text-right">
+                          <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                            item.status === 'PRESENT'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}>
+                            {item.status}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column (4 cols): Leave Balances & Workplace Details */}
+          <div className="lg:col-span-4 space-y-5">
+            
+            {/* Leave Balances Card */}
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Leave Balance</h3>
+                  <p className="text-[11px] text-slate-400">Available annual quota</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowLeaveModal(true)}
+                  className="px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-semibold border border-teal-200 transition-colors cursor-pointer"
+                >
+                  Apply Leave
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-slate-600 font-medium">Casual Leave (CL)</span>
+                  <span className="font-bold text-slate-900">6 Days</span>
+                </div>
+                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-slate-600 font-medium">Sick Leave (SL)</span>
+                  <span className="font-bold text-slate-900">4 Days</span>
+                </div>
+                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <span className="text-slate-600 font-medium">Privilege Leave (PL)</span>
+                  <span className="font-bold text-slate-900">12 Days</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Workplace Details Card */}
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
+              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workplace Info</p>
+
+              <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                    Office
+                  </span>
+                  <span className="font-semibold text-slate-800">Seasons Harmony, Kalyan</span>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-teal-600" />
+                    Shift
+                  </span>
+                  <span className="font-semibold text-slate-800">09:30 AM – 06:30 PM</span>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                    Geofence
+                  </span>
+                  <span className="font-semibold text-emerald-700">150m Mandatory GPS</span>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <Smartphone className="w-3.5 h-3.5 text-teal-600" />
+                    Device
+                  </span>
+                  <span className="font-mono text-slate-600 truncate max-w-[130px]">{deviceName}</span>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+        </div>
+
+      </main>
+
+      {/* MOBILE BOTTOM NAVIGATION BAR (Visible on mobile screens) */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 z-40 px-6 py-2.5 flex items-center justify-around shadow-lg">
+        <button
+          type="button"
+          onClick={() => onNavigate('dashboard')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
+            currentView === 'dashboard' ? 'text-teal-600' : 'text-slate-400'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          <span>Dashboard</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('punch')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
+            currentView === 'punch' ? 'text-teal-600' : 'text-slate-400'
+          }`}
+        >
+          <Clock className="w-4 h-4" />
+          <span>Punch Clock</span>
+        </button>
+      </nav>
+
+      {/* LEAVE REQUEST MODAL */}
+      {showLeaveModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Request Leave</h3>
+                <p className="text-xs text-slate-400">Submit a request to your manager</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowLeaveModal(false)}
+                className="p-1 rounded-full text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleLeaveSubmit} className="space-y-3">
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">Leave Type</label>
+                <select
+                  value={leaveType}
+                  onChange={(e) => setLeaveType(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500"
+                >
+                  <option value="Casual Leave">Casual Leave (CL)</option>
+                  <option value="Sick Leave">Sick Leave (SL)</option>
+                  <option value="Privilege Leave">Privilege Leave (PL)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">Date</label>
+                <input
+                  type="date"
+                  required
+                  value={leaveDate}
+                  onChange={(e) => setLeaveDate(e.target.value)}
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">Reason</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={leaveReason}
+                  onChange={(e) => setLeaveReason(e.target.value)}
+                  placeholder="Brief reason for leave..."
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500 resize-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={leaveSubmitted}
+                className="w-full py-3 rounded-xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-xs shadow-md shadow-teal-700/20 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{leaveSubmitted ? 'Submitting...' : 'Submit Request'}</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Toast */}
+      {toast && (
+        <div className="fixed bottom-16 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-xl">
+          {toast}
+        </div>
+      )}
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 z-40 px-6 py-2.5 flex items-center justify-around shadow-lg">
+        <button
+          type="button"
+          onClick={() => onNavigate('dashboard')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
+            currentView === 'dashboard' ? 'text-teal-600' : 'text-slate-400'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          <span>Dashboard</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('punch')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
+            currentView === 'punch' ? 'text-teal-600' : 'text-slate-400'
+          }`}
+        >
+          <Clock className="w-4 h-4" />
+          <span>Punch</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('config')}
+          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
+            currentView === 'config' ? 'text-teal-600' : 'text-slate-400'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Config</span>
+        </button>
+      </nav>
+
+      {/* Subtle Footer */}
+      <footer className="text-center text-[11px] text-slate-400 py-3 border-t border-slate-200/60 bg-white hidden sm:block">
+        THRM Employee Self-Service Dashboard • Seasons Harmony, Kalyan West
+      </footer>
+
+    </div>
+  );
+};
