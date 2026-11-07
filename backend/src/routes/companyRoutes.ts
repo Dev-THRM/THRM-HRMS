@@ -1038,14 +1038,69 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
             requireWfhApproval: Boolean(r.require_wfh_approval),
             maxBreaksPerDay: Number(r.max_breaks_per_day),
             maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+            casualLeaveQuota: Number(r.casual_leave_quota) || 8,
+            sickLeaveQuota: Number(r.sick_leave_quota) || 6,
+            paidLeaveQuota: Number(r.paid_leave_quota) || 12,
           };
+        } else {
+          policyData.casualLeaveQuota = Number(policyData.casualLeaveQuota) || 8;
+          policyData.sickLeaveQuota = Number(policyData.sickLeaveQuota) || 6;
+          policyData.paidLeaveQuota = Number(policyData.paidLeaveQuota) || 12;
         }
 
         // If employee has custom shift timings, override shift
         if (emp.shift_start && emp.shift_end) {
-          policyData.shiftStartTime = String(emp.shift_start).substring(0, 5);
-          policyData.shiftEndTime = String(emp.shift_end).substring(0, 5);
+          let sStart = String(emp.shift_start).substring(0, 5);
+          let sEnd = String(emp.shift_end).substring(0, 5);
+          const [sH] = sStart.split(':').map(Number);
+          const [eH, eM] = sEnd.split(':').map(Number);
+          if (sH < 12 && eH < 12 && eH > 0) {
+            sEnd = `${String(eH + 12).padStart(2, '0')}:${String(eM || 0).padStart(2, '0')}`;
+          }
+          policyData.shiftStartTime = sStart;
+          policyData.shiftEndTime = sEnd;
         }
+
+        // Fetch office settings
+        const [settingRows]: any = await pool.query(
+          `SELECT office_name, office_address, geofence_radius_meters 
+           FROM company_settings 
+           WHERE company_id = ? OR company_id = 'default' LIMIT 1`,
+          [companyId]
+        );
+
+        const officeInfo = {
+          name: settingRows?.[0]?.office_name || 'Seasons Harmony Office',
+          address: settingRows?.[0]?.office_address || '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
+          radiusMeters: Number(settingRows?.[0]?.geofence_radius_meters) || Number(policyData.allowedRadiusMeters) || 150,
+        };
+
+        // Fetch approved leaves taken by this employee
+        const [leavesRows]: any = await pool.query(
+          `SELECT leave_type, SUM(days_count) as total_days 
+           FROM employee_leaves 
+           WHERE employee_id = ? AND status = 'APPROVED'
+           GROUP BY leave_type`,
+          [employeeId]
+        );
+
+        let casualTaken = 0;
+        let sickTaken = 0;
+        let paidTaken = 0;
+        if (leavesRows && Array.isArray(leavesRows)) {
+          for (const l of leavesRows) {
+            if (l.leave_type === 'CASUAL') casualTaken = Number(l.total_days) || 0;
+            if (l.leave_type === 'SICK') sickTaken = Number(l.total_days) || 0;
+            if (l.leave_type === 'PAID') paidTaken = Number(l.total_days) || 0;
+          }
+        }
+
+        const leaveBalances = {
+          casual: Math.max(0, policyData.casualLeaveQuota - casualTaken),
+          sick: Math.max(0, policyData.sickLeaveQuota - sickTaken),
+          paid: Math.max(0, policyData.paidLeaveQuota - paidTaken),
+          total: Math.max(0, (policyData.casualLeaveQuota + policyData.sickLeaveQuota + policyData.paidLeaveQuota) - (casualTaken + sickTaken + paidTaken)),
+        };
 
         res.json({
           success: true,
@@ -1056,7 +1111,11 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
             role: emp.role,
             tierCode: effectiveTierCode,
           },
-          effectivePolicy: policyData,
+          effectivePolicy: {
+            ...policyData,
+            office: officeInfo,
+            leaveBalances,
+          },
         });
         return;
       }

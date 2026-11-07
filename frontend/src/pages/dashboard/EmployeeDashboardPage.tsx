@@ -20,6 +20,7 @@ import {
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { useAttendance } from '../../context/useAttendance';
 import { getDeviceName } from '../../services/deviceService';
+import { companyService } from '../../services/companyService';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -90,8 +91,31 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   // Live wall-clock
   const [liveTime, setLiveTime] = useState('');
   const [liveDate, setLiveDate] = useState('');
+  const [effectivePolicy, setEffectivePolicy] = useState<any>(null);
 
   const deviceName = getDeviceName();
+
+  const format12Hour = (time24?: string) => {
+    if (!time24) return '';
+    const [hStr, mStr] = time24.split(':');
+    let h = parseInt(hStr, 10);
+    const m = mStr || '00';
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    let h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    return `${h12}:${m} ${ampm}`;
+  };
+
+  // Load employee effective workplace policy & leave balances
+  useEffect(() => {
+    if (authenticatedEmployee?.id) {
+      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id).then((res) => {
+        if (res.success && res.effectivePolicy) {
+          setEffectivePolicy(res.effectivePolicy);
+        }
+      }).catch(() => {});
+    }
+  }, [authenticatedEmployee.id]);
 
   useEffect(() => {
     const update = () => {
@@ -409,8 +433,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   {formatTimer(elapsedSeconds)}
                 </p>
               ) : (
-                <p className="text-xs text-slate-400 mt-1">
-                  General Shift: 09:30 AM – 06:30 PM (Seasons Harmony, Kalyan West)
+                <p className="text-xs text-slate-500 mt-1">
+                  {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')} ({effectivePolicy?.office?.name || 'Seasons Harmony Office'})
                 </p>
               )}
             </div>
@@ -589,15 +613,15 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                   <span className="text-slate-600 font-medium">Casual Leave (CL)</span>
-                  <span className="font-bold text-slate-900">6 Days</span>
+                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.casual ?? effectivePolicy?.casualLeaveQuota ?? 8} Days</span>
                 </div>
                 <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
                   <span className="text-slate-600 font-medium">Sick Leave (SL)</span>
-                  <span className="font-bold text-slate-900">4 Days</span>
+                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.sick ?? effectivePolicy?.sickLeaveQuota ?? 6} Days</span>
                 </div>
                 <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-slate-600 font-medium">Privilege Leave (PL)</span>
-                  <span className="font-bold text-slate-900">12 Days</span>
+                  <span className="text-slate-600 font-medium">Paid Leave (PL)</span>
+                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.paid ?? effectivePolicy?.paidLeaveQuota ?? 12} Days</span>
                 </div>
               </div>
             </div>
@@ -612,7 +636,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     <Building2 className="w-3.5 h-3.5 text-teal-600" />
                     Office
                   </span>
-                  <span className="font-semibold text-slate-800">Seasons Harmony, Kalyan</span>
+                  <span className="font-semibold text-slate-800 text-right truncate max-w-[180px]">
+                    {effectivePolicy?.office?.name || 'Seasons Harmony Office'}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between">
@@ -620,7 +646,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     <Clock className="w-3.5 h-3.5 text-teal-600" />
                     Shift
                   </span>
-                  <span className="font-semibold text-slate-800">09:30 AM – 06:30 PM</span>
+                  <span className="font-semibold text-slate-800">
+                    {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between">
@@ -628,7 +656,11 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                     Geofence
                   </span>
-                  <span className="font-semibold text-emerald-700">150m Mandatory GPS</span>
+                  <span className={`font-semibold ${effectivePolicy && !effectivePolicy.geofenceEnforced ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    {effectivePolicy && !effectivePolicy.geofenceEnforced
+                      ? 'Exempt (Flexible Leadership)'
+                      : `${effectivePolicy?.office?.radiusMeters || 150}m Mandatory GPS`}
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between">
