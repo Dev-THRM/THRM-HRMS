@@ -22,6 +22,164 @@ export interface CompanyConfig {
   paidLeaveQuota: number;
 }
 
+export interface DashboardKPI {
+  totalEmployees: number;
+  presentToday: number;
+  lateToday: number;
+  halfDaysToday: number;
+  onLeaveToday: number;
+  wfhToday: number;
+  absentToday: number;
+  onTimeRate: string;
+}
+
+export interface EmployeeRosterItem {
+  id: string;
+  employeeCode: string;
+  name: string;
+  email: string;
+  phone: string;
+  department: string;
+  designation: string;
+  policyTierCode: string;
+  tierName: string;
+  shiftStart: string;
+  shiftEnd: string;
+  registeredDeviceName?: string | null;
+  registeredDeviceId?: string | null;
+  todayAttendance: {
+    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN';
+    checkIn: string | null;
+    checkOut: string | null;
+    totalWorkMinutes: number;
+    hoursWorked: string;
+    isLate: boolean;
+    isHalfDay: boolean;
+    isWfh: boolean;
+    deviceUsed?: string | null;
+    distanceMeters?: number | null;
+  };
+  monthlyMetrics: {
+    daysPresent: number;
+    halfDaysCount: number;
+    totalHours: number;
+    wfhDaysUsed: number;
+    maxWfhAllowed: number;
+    leavesTaken: {
+      casual: number;
+      sick: number;
+      paid: number;
+      unpaid: number;
+      halfDay: number;
+      total: number;
+    };
+    leaveQuotas: {
+      casual: number;
+      sick: number;
+      paid: number;
+      total: number;
+    };
+    leaveBalance: {
+      casual: number;
+      sick: number;
+      paid: number;
+      total: number;
+    };
+  };
+}
+
+export interface CompanyLeaveRecord {
+  id: string;
+  company_id: string;
+  employee_id: string;
+  leave_type: 'CASUAL' | 'SICK' | 'PAID' | 'UNPAID' | 'HALF_DAY';
+  start_date: string;
+  end_date: string;
+  days_count: number;
+  is_half_day: number | boolean;
+  half_day_session?: 'FIRST_HALF' | 'SECOND_HALF' | null;
+  reason?: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  created_formatted: string;
+  employee_name: string;
+  employee_code: string;
+  department: string;
+  designation: string;
+}
+
+export interface RecordLeavePayload {
+  companyId?: string;
+  employeeId: string;
+  leaveType: 'CASUAL' | 'SICK' | 'PAID' | 'UNPAID' | 'HALF_DAY';
+  startDate: string;
+  endDate?: string;
+  daysCount?: number;
+  isHalfDay?: boolean;
+  halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
+  reason?: string;
+  status?: 'APPROVED' | 'PENDING';
+}
+
+export interface AdminDashboardOverview {
+  kpi: DashboardKPI;
+  roster: EmployeeRosterItem[];
+}
+
+export interface PolicyTier {
+  id?: string;
+  companyId?: string;
+  tierCode: 'FULL_TIME' | 'INTERN' | 'DIRECTOR' | string;
+  tierName: string;
+  description: string;
+  shiftType: 'FIXED' | 'FLEXIBLE';
+  shiftStartTime: string;
+  shiftEndTime: string;
+  gracePeriodMinutes: number;
+  minHalfDayHours: number;
+  minFullDayHours: number;
+  geofenceEnforced: boolean;
+  allowedRadiusMeters: number;
+  maxDevicesPerEmployee: number;
+  allowDeviceResetByEmployee: boolean;
+  allowWfh: boolean;
+  maxWfhDaysMonthly: number;
+  requireWfhApproval: boolean;
+  maxBreaksPerDay: number;
+  maxBreakMinutesTotal: number;
+  casualLeaveQuota: number;
+  sickLeaveQuota: number;
+  paidLeaveQuota: number;
+}
+
+export interface CompanyEmployee {
+  id: string;
+  employeeCode: string;
+  name: string;
+  email: string;
+  phone: string;
+  department: string;
+  designation: string;
+  role: string;
+  policyTierCode: string;
+  shiftName?: string;
+  shiftStart?: string;
+  shiftEnd?: string;
+  registeredDeviceName?: string;
+  initialPassword?: string;
+}
+
+export interface OnboardEmployeePayload {
+  name: string;
+  email: string;
+  phone?: string;
+  department?: string;
+  designation?: string;
+  policyTierCode: string;
+  shiftStart?: string;
+  shiftEnd?: string;
+  initialPassword?: string;
+}
+
 export interface RegisteredCompany {
   id: string;
   name: string;
@@ -193,6 +351,185 @@ export const companyService = {
       return res;
     } catch {
       return { success: false, message: 'Could not connect to backend server.' };
+    }
+  },
+
+  /**
+   * Fetch all Policy Tiers for Company (Full-time, Interns, Directors)
+   */
+  async getPolicyTiers(companyId: string = 'default'): Promise<{ success: boolean; tiers: PolicyTier[]; message?: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/policies/${encodeURIComponent(companyId)}`);
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, tiers: [], message: 'Could not fetch policy tiers.' };
+    }
+  },
+
+  /**
+   * Update a specific Policy Tier
+   */
+  async updatePolicyTier(companyId: string, tierCode: string, data: Partial<PolicyTier>): Promise<{ success: boolean; tier?: PolicyTier; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/policies/${encodeURIComponent(companyId)}/${encodeURIComponent(tierCode)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not update policy tier.' };
+    }
+  },
+
+  /**
+   * Get all Employees of a Company with their assigned policy tiers
+   */
+  async getCompanyEmployees(companyId: string = 'default'): Promise<{ success: boolean; employees: CompanyEmployee[]; message?: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employees/${encodeURIComponent(companyId)}`);
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, employees: [], message: 'Could not fetch employees.' };
+    }
+  },
+
+  /**
+   * Assign Policy Tier or Custom Shift to an Employee
+   */
+  async updateEmployeePolicy(employeeId: string, data: { policyTierCode: string; shiftName?: string; shiftStart?: string; shiftEnd?: string }): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employee-policy/${encodeURIComponent(employeeId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not update employee policy.' };
+    }
+  },
+
+  /**
+   * Get the Effective Policy for an Employee (used by punch clock & dashboard)
+   */
+  async getEmployeeEffectivePolicy(employeeId: string): Promise<{ success: boolean; effectivePolicy: PolicyTier; employee?: any; message?: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employee-effective-policy/${encodeURIComponent(employeeId)}`);
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, effectivePolicy: null as any, message: 'Could not fetch effective policy.' };
+    }
+  },
+
+  /**
+   * Onboard / Register New Employee by Company Admin
+   */
+  async createCompanyEmployee(companyId: string, data: OnboardEmployeePayload): Promise<{ success: boolean; employee?: CompanyEmployee; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employees/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ companyId, ...data }),
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not onboard employee.' };
+    }
+  },
+
+  /**
+   * Reset / Clear Employee Device Binding
+   */
+  async resetEmployeeDevice(employeeId: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employees/reset-device/${encodeURIComponent(employeeId)}`, {
+        method: 'POST',
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not reset employee device.' };
+    }
+  },
+
+  /**
+   * Get Comprehensive Admin Dashboard Overview (KPIs, live attendance, shift timings, leave ledger)
+   */
+  async getCompanyDashboardOverview(companyId: string = 'default'): Promise<{
+    success: boolean;
+    kpi?: DashboardKPI;
+    roster?: EmployeeRosterItem[];
+    message?: string;
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/dashboard/overview/${encodeURIComponent(companyId)}`);
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not load admin dashboard overview.' };
+    }
+  },
+
+  /**
+   * Get Leave Records & History for Company
+   */
+  async getCompanyLeaves(companyId: string = 'default'): Promise<{
+    success: boolean;
+    leaves: CompanyLeaveRecord[];
+    message?: string;
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/leaves/${encodeURIComponent(companyId)}`);
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, leaves: [], message: 'Could not fetch leave records.' };
+    }
+  },
+
+  /**
+   * Record or Grant Leave / Half-Day for an Employee
+   */
+  async recordCompanyLeave(data: RecordLeavePayload): Promise<{
+    success: boolean;
+    message: string;
+    leaveId?: string;
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/leaves/record`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not record employee leave.' };
+    }
+  },
+
+  /**
+   * Remove / Cancel Leave Record
+   */
+  async deleteCompanyLeave(leaveId: string): Promise<{
+    success: boolean;
+    message: string;
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/leaves/${encodeURIComponent(leaveId)}`, {
+        method: 'DELETE',
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not delete leave record.' };
     }
   },
 };
