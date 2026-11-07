@@ -603,4 +603,1060 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
   }
 });
 
+// =========================================================================
+// 6. MULTI-TIER WORKPLACE POLICIES (Full-Time, Interns/Students, Directors)
+// =========================================================================
+
+const DEFAULT_TIERS = [
+  {
+    tierCode: 'FULL_TIME',
+    tierName: 'Regular Full-Time Staff',
+    description: 'Standard 9-hour shift for regular staff with strict 150m geofence and 1-device binding.',
+    shiftType: 'FIXED',
+    shiftStartTime: '09:30',
+    shiftEndTime: '18:30',
+    gracePeriodMinutes: 15,
+    minHalfDayHours: 4.0,
+    minFullDayHours: 8.0,
+    geofenceEnforced: true,
+    allowedRadiusMeters: 150,
+    maxDevicesPerEmployee: 1,
+    allowDeviceResetByEmployee: false,
+    allowWfh: true,
+    maxWfhDaysMonthly: 4,
+    requireWfhApproval: true,
+    maxBreaksPerDay: 2,
+    maxBreakMinutesTotal: 60,
+    casualLeaveQuota: 8,
+    sickLeaveQuota: 6,
+    paidLeaveQuota: 12,
+  },
+  {
+    tierCode: 'INTERN',
+    tierName: 'Interns & College Students',
+    description: 'Part-time and flexible timings accommodating college lectures, exams, and extended WFH.',
+    shiftType: 'FIXED',
+    shiftStartTime: '10:00',
+    shiftEndTime: '16:00',
+    gracePeriodMinutes: 30,
+    minHalfDayHours: 2.5,
+    minFullDayHours: 5.0,
+    geofenceEnforced: true,
+    allowedRadiusMeters: 200,
+    maxDevicesPerEmployee: 2,
+    allowDeviceResetByEmployee: true,
+    allowWfh: true,
+    maxWfhDaysMonthly: 12,
+    requireWfhApproval: true,
+    maxBreaksPerDay: 2,
+    maxBreakMinutesTotal: 45,
+    casualLeaveQuota: 4,
+    sickLeaveQuota: 4,
+    paidLeaveQuota: 0,
+  },
+  {
+    tierCode: 'DIRECTOR',
+    tierName: 'Directors & Executive Leadership',
+    description: 'Leadership tier with geofence exemption, multi-device support, and unlimited auto-approved WFH.',
+    shiftType: 'FLEXIBLE',
+    shiftStartTime: '09:00',
+    shiftEndTime: '18:00',
+    gracePeriodMinutes: 60,
+    minHalfDayHours: 3.0,
+    minFullDayHours: 4.0,
+    geofenceEnforced: false,
+    allowedRadiusMeters: 10000,
+    maxDevicesPerEmployee: 3,
+    allowDeviceResetByEmployee: true,
+    allowWfh: true,
+    maxWfhDaysMonthly: 31,
+    requireWfhApproval: false,
+    maxBreaksPerDay: 4,
+    maxBreakMinutesTotal: 90,
+    casualLeaveQuota: 12,
+    sickLeaveQuota: 10,
+    paidLeaveQuota: 20,
+  },
+];
+
+/**
+ * 6.1 Get all Policy Tiers for Company
+ * GET /api/company/policies/:companyId
+ */
+companyRouter.get('/policies/:companyId', async (req: Request, res: Response) => {
+  try {
+    const { companyId } = req.params;
+
+    if (getDbStatus()) {
+      const [rows]: any = await pool.query(
+        'SELECT * FROM company_policy_tiers WHERE company_id = ? ORDER BY created_at ASC',
+        [companyId]
+      );
+
+      if (rows && rows.length > 0) {
+        const formatted = rows.map((r: any) => ({
+          id: r.id,
+          companyId: r.company_id,
+          tierCode: r.tier_code,
+          tierName: r.tier_name,
+          description: r.description,
+          shiftType: r.shift_type,
+          shiftStartTime: String(r.shift_start_time).substring(0, 5),
+          shiftEndTime: String(r.shift_end_time).substring(0, 5),
+          gracePeriodMinutes: Number(r.grace_period_minutes),
+          minHalfDayHours: Number(r.min_half_day_hours),
+          minFullDayHours: Number(r.min_full_day_hours),
+          geofenceEnforced: Boolean(r.geofence_enforced),
+          allowedRadiusMeters: Number(r.allowed_radius_meters),
+          maxDevicesPerEmployee: Number(r.max_devices_per_employee),
+          allowDeviceResetByEmployee: Boolean(r.allow_device_reset_by_employee),
+          allowWfh: Boolean(r.allow_wfh),
+          maxWfhDaysMonthly: Number(r.max_wfh_days_monthly),
+          requireWfhApproval: Boolean(r.require_wfh_approval),
+          maxBreaksPerDay: Number(r.max_breaks_per_day),
+          maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+          casualLeaveQuota: Number(r.casual_leave_quota),
+          sickLeaveQuota: Number(r.sick_leave_quota),
+          paidLeaveQuota: Number(r.paid_leave_quota),
+        }));
+
+        res.json({ success: true, tiers: formatted });
+        return;
+      }
+
+      // If no tiers exist yet, seed the default 3 tiers for this company
+      for (const t of DEFAULT_TIERS) {
+        const tierId = `tier-${companyId}-${t.tierCode.toLowerCase()}`;
+        await pool.query(
+          `INSERT INTO company_policy_tiers (
+            id, company_id, tier_code, tier_name, description, shift_type,
+            shift_start_time, shift_end_time, grace_period_minutes,
+            min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
+            max_devices_per_employee, allow_device_reset_by_employee,
+            allow_wfh, max_wfh_days_monthly, require_wfh_approval,
+            max_breaks_per_day, max_break_minutes_total,
+            casual_leave_quota, sick_leave_quota, paid_leave_quota
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE tier_name = VALUES(tier_name)`,
+          [
+            tierId,
+            companyId,
+            t.tierCode,
+            t.tierName,
+            t.description,
+            t.shiftType,
+            `${t.shiftStartTime}:00`,
+            `${t.shiftEndTime}:00`,
+            t.gracePeriodMinutes,
+            t.minHalfDayHours,
+            t.minFullDayHours,
+            t.geofenceEnforced ? 1 : 0,
+            t.allowedRadiusMeters,
+            t.maxDevicesPerEmployee,
+            t.allowDeviceResetByEmployee ? 1 : 0,
+            t.allowWfh ? 1 : 0,
+            t.maxWfhDaysMonthly,
+            t.requireWfhApproval ? 1 : 0,
+            t.maxBreaksPerDay,
+            t.maxBreakMinutesTotal,
+            t.casualLeaveQuota,
+            t.sickLeaveQuota,
+            t.paidLeaveQuota,
+          ]
+        );
+      }
+
+      res.json({
+        success: true,
+        tiers: DEFAULT_TIERS.map((t) => ({ ...t, companyId, id: `tier-${companyId}-${t.tierCode.toLowerCase()}` })),
+      });
+      return;
+    }
+
+    res.json({ success: true, tiers: DEFAULT_TIERS.map((t) => ({ ...t, companyId })) });
+  } catch (err: any) {
+    console.error('Get company policies error:', err);
+    res.status(500).json({ success: false, message: 'Server error loading workplace policies.' });
+  }
+});
+
+/**
+ * 6.2 Update / Upsert Policy Tier
+ * PUT /api/company/policies/:companyId/:tierCode
+ */
+companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { companyId, tierCode } = req.params;
+    const data = req.body;
+    const tierId = `tier-${companyId}-${tierCode.toLowerCase()}`;
+
+    const shiftStartTime = data.shiftStartTime ? `${data.shiftStartTime}:00` : '09:30:00';
+    const shiftEndTime = data.shiftEndTime ? `${data.shiftEndTime}:00` : '18:30:00';
+
+    if (getDbStatus()) {
+      await pool.query(
+        `INSERT INTO company_policy_tiers (
+          id, company_id, tier_code, tier_name, description, shift_type,
+          shift_start_time, shift_end_time, grace_period_minutes,
+          min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
+          max_devices_per_employee, allow_device_reset_by_employee,
+          allow_wfh, max_wfh_days_monthly, require_wfh_approval,
+          max_breaks_per_day, max_break_minutes_total,
+          casual_leave_quota, sick_leave_quota, paid_leave_quota
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+          tier_name = VALUES(tier_name),
+          description = VALUES(description),
+          shift_type = VALUES(shift_type),
+          shift_start_time = VALUES(shift_start_time),
+          shift_end_time = VALUES(shift_end_time),
+          grace_period_minutes = VALUES(grace_period_minutes),
+          min_half_day_hours = VALUES(min_half_day_hours),
+          min_full_day_hours = VALUES(min_full_day_hours),
+          geofence_enforced = VALUES(geofence_enforced),
+          allowed_radius_meters = VALUES(allowed_radius_meters),
+          max_devices_per_employee = VALUES(max_devices_per_employee),
+          allow_device_reset_by_employee = VALUES(allow_device_reset_by_employee),
+          allow_wfh = VALUES(allow_wfh),
+          max_wfh_days_monthly = VALUES(max_wfh_days_monthly),
+          require_wfh_approval = VALUES(require_wfh_approval),
+          max_breaks_per_day = VALUES(max_breaks_per_day),
+          max_break_minutes_total = VALUES(max_break_minutes_total),
+          casual_leave_quota = VALUES(casual_leave_quota),
+          sick_leave_quota = VALUES(sick_leave_quota),
+          paid_leave_quota = VALUES(paid_leave_quota)`,
+        [
+          tierId,
+          companyId,
+          tierCode.toUpperCase(),
+          data.tierName || tierCode,
+          data.description || '',
+          data.shiftType || 'FIXED',
+          shiftStartTime,
+          shiftEndTime,
+          data.gracePeriodMinutes ?? 15,
+          data.minHalfDayHours ?? 4.0,
+          data.minFullDayHours ?? 8.0,
+          data.geofenceEnforced !== undefined ? (data.geofenceEnforced ? 1 : 0) : 1,
+          data.allowedRadiusMeters ?? 150,
+          data.maxDevicesPerEmployee ?? 1,
+          data.allowDeviceResetByEmployee ? 1 : 0,
+          data.allowWfh !== undefined ? (data.allowWfh ? 1 : 0) : 1,
+          data.maxWfhDaysMonthly ?? 4,
+          data.requireWfhApproval !== undefined ? (data.requireWfhApproval ? 1 : 0) : 1,
+          data.maxBreaksPerDay ?? 2,
+          data.maxBreakMinutesTotal ?? 60,
+          data.casualLeaveQuota ?? 8,
+          data.sickLeaveQuota ?? 6,
+          data.paidLeaveQuota ?? 12,
+        ]
+      );
+    }
+
+    res.json({
+      success: true,
+      message: `Policy tier "${data.tierName || tierCode}" updated successfully!`,
+      tier: {
+        id: tierId,
+        companyId,
+        tierCode: tierCode.toUpperCase(),
+        tierName: data.tierName || tierCode,
+        description: data.description || '',
+        shiftType: data.shiftType || 'FIXED',
+        shiftStartTime: shiftStartTime.substring(0, 5),
+        shiftEndTime: shiftEndTime.substring(0, 5),
+        gracePeriodMinutes: data.gracePeriodMinutes ?? 15,
+        minHalfDayHours: data.minHalfDayHours ?? 4.0,
+        minFullDayHours: data.minFullDayHours ?? 8.0,
+        geofenceEnforced: Boolean(data.geofenceEnforced ?? true),
+        allowedRadiusMeters: data.allowedRadiusMeters ?? 150,
+        maxDevicesPerEmployee: data.maxDevicesPerEmployee ?? 1,
+        allowDeviceResetByEmployee: Boolean(data.allowDeviceResetByEmployee),
+        allowWfh: Boolean(data.allowWfh ?? true),
+        maxWfhDaysMonthly: data.maxWfhDaysMonthly ?? 4,
+        requireWfhApproval: Boolean(data.requireWfhApproval ?? true),
+        maxBreaksPerDay: data.maxBreaksPerDay ?? 2,
+        maxBreakMinutesTotal: data.maxBreakMinutesTotal ?? 60,
+        casualLeaveQuota: data.casualLeaveQuota ?? 8,
+        sickLeaveQuota: data.sickLeaveQuota ?? 6,
+        paidLeaveQuota: data.paidLeaveQuota ?? 12,
+      },
+    });
+  } catch (err: any) {
+    console.error('Update policy tier error:', err);
+    res.status(500).json({ success: false, message: 'Server error saving policy tier.' });
+  }
+});
+
+/**
+ * 6.3 Get Employees of Company with their Assigned Policy Tier
+ * GET /api/company/employees/:companyId
+ */
+companyRouter.get('/employees/:companyId', async (req: Request, res: Response) => {
+  try {
+    const { companyId } = req.params;
+
+    if (getDbStatus()) {
+      const query = `
+        SELECT id, employee_code, name, email, phone, department, designation, role,
+               COALESCE(policy_tier_code, 
+                 CASE 
+                   WHEN LOWER(designation) LIKE '%director%' OR role = 'ADMIN' THEN 'DIRECTOR'
+                   WHEN LOWER(designation) LIKE '%intern%' OR LOWER(designation) LIKE '%trainee%' OR LOWER(designation) LIKE '%student%' THEN 'INTERN'
+                   ELSE 'FULL_TIME'
+                 END
+               ) as policy_tier_code,
+               shift_name, shift_start, shift_end, registered_device_name
+        FROM employees
+        WHERE company_id = ? OR company_id IS NULL
+        ORDER BY name ASC
+      `;
+
+      const [rows]: any = await pool.query(query, [companyId]);
+      res.json({
+        success: true,
+        employees: rows.map((e: any) => ({
+          id: e.id,
+          employeeCode: e.employee_code,
+          name: e.name,
+          email: e.email,
+          phone: e.phone,
+          department: e.department,
+          designation: e.designation,
+          role: e.role,
+          policyTierCode: e.policy_tier_code,
+          shiftName: e.shift_name,
+          shiftStart: e.shift_start ? String(e.shift_start).substring(0, 5) : '09:30',
+          shiftEnd: e.shift_end ? String(e.shift_end).substring(0, 5) : '18:30',
+          registeredDeviceName: e.registered_device_name,
+        })),
+      });
+      return;
+    }
+
+    res.json({ success: true, employees: [] });
+  } catch (err: any) {
+    console.error('Get company employees error:', err);
+    res.status(500).json({ success: false, message: 'Server error loading company employees.' });
+  }
+});
+
+/**
+ * 6.4 Update Employee Policy Tier & Custom Timings
+ * PUT /api/company/employee-policy/:employeeId
+ */
+companyRouter.put('/employee-policy/:employeeId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { employeeId } = req.params;
+    const { policyTierCode, shiftName, shiftStart, shiftEnd } = req.body;
+
+    if (getDbStatus()) {
+      const shiftStartTime = shiftStart ? `${shiftStart}:00` : null;
+      const shiftEndTime = shiftEnd ? `${shiftEnd}:00` : null;
+
+      await pool.query(
+        `UPDATE employees 
+         SET policy_tier_code = ?,
+             shift_name = COALESCE(?, shift_name),
+             shift_start = COALESCE(?, shift_start),
+             shift_end = COALESCE(?, shift_end)
+         WHERE id = ?`,
+        [policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, employeeId]
+      );
+
+      res.json({ success: true, message: 'Employee workplace policy updated successfully!' });
+      return;
+    }
+
+    res.json({ success: true, message: 'Policy updated (simulation).' });
+  } catch (err: any) {
+    console.error('Update employee policy error:', err);
+    res.status(500).json({ success: false, message: 'Server error updating employee policy.' });
+  }
+});
+
+/**
+ * 6.5 Get Effective Policy for an Employee (used by punch clock and dashboard)
+ * GET /api/company/employee-effective-policy/:employeeId
+ */
+companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request, res: Response) => {
+  try {
+    const { employeeId } = req.params;
+
+    if (getDbStatus()) {
+      const [empRows]: any = await pool.query(
+        `SELECT id, company_id, name, designation, role, policy_tier_code, shift_name, shift_start, shift_end 
+         FROM employees 
+         WHERE id = ? LIMIT 1`,
+        [employeeId]
+      );
+
+      if (empRows && empRows.length > 0) {
+        const emp = empRows[0];
+        const companyId = emp.company_id || 'default';
+
+        // Determine effective tier code
+        let effectiveTierCode = emp.policy_tier_code;
+        if (!effectiveTierCode) {
+          const desig = (emp.designation || '').toLowerCase();
+          if (desig.includes('director') || emp.role === 'ADMIN') {
+            effectiveTierCode = 'DIRECTOR';
+          } else if (desig.includes('intern') || desig.includes('trainee') || desig.includes('student')) {
+            effectiveTierCode = 'INTERN';
+          } else {
+            effectiveTierCode = 'FULL_TIME';
+          }
+        }
+
+        // Fetch policy tier from database
+        const [tierRows]: any = await pool.query(
+          `SELECT * FROM company_policy_tiers 
+           WHERE (company_id = ? OR company_id = 'default') AND tier_code = ? 
+           LIMIT 1`,
+          [companyId, effectiveTierCode]
+        );
+
+        let policyData: any = DEFAULT_TIERS.find((t) => t.tierCode === effectiveTierCode) || DEFAULT_TIERS[0];
+        if (tierRows && tierRows.length > 0) {
+          const r = tierRows[0];
+          policyData = {
+            tierCode: r.tier_code,
+            tierName: r.tier_name,
+            description: r.description,
+            shiftType: r.shift_type,
+            shiftStartTime: String(r.shift_start_time).substring(0, 5),
+            shiftEndTime: String(r.shift_end_time).substring(0, 5),
+            gracePeriodMinutes: Number(r.grace_period_minutes),
+            minHalfDayHours: Number(r.min_half_day_hours),
+            minFullDayHours: Number(r.min_full_day_hours),
+            geofenceEnforced: Boolean(r.geofence_enforced),
+            allowedRadiusMeters: Number(r.allowed_radius_meters),
+            maxDevicesPerEmployee: Number(r.max_devices_per_employee),
+            allowDeviceResetByEmployee: Boolean(r.allow_device_reset_by_employee),
+            allowWfh: Boolean(r.allow_wfh),
+            maxWfhDaysMonthly: Number(r.max_wfh_days_monthly),
+            requireWfhApproval: Boolean(r.require_wfh_approval),
+            maxBreaksPerDay: Number(r.max_breaks_per_day),
+            maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+          };
+        }
+
+        // If employee has custom shift timings, override shift
+        if (emp.shift_start && emp.shift_end) {
+          policyData.shiftStartTime = String(emp.shift_start).substring(0, 5);
+          policyData.shiftEndTime = String(emp.shift_end).substring(0, 5);
+        }
+
+        res.json({
+          success: true,
+          employee: {
+            id: emp.id,
+            name: emp.name,
+            designation: emp.designation,
+            role: emp.role,
+            tierCode: effectiveTierCode,
+          },
+          effectivePolicy: policyData,
+        });
+        return;
+      }
+    }
+
+    res.json({
+      success: true,
+      effectivePolicy: DEFAULT_TIERS[0],
+    });
+  } catch (err: any) {
+    console.error('Get employee effective policy error:', err);
+    res.status(500).json({ success: false, message: 'Server error getting employee policy.' });
+  }
+});
+
+/**
+ * 6.6 Onboard New Employee by Company Admin
+ * POST /api/company/employees/create
+ */
+companyRouter.post('/employees/create', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      companyId,
+      name,
+      email,
+      phone,
+      department,
+      designation,
+      policyTierCode,
+      shiftStart,
+      shiftEnd,
+      initialPassword,
+    } = req.body;
+
+    if (!name || !email) {
+      res.status(400).json({ success: false, message: 'Employee full name and work email are required.' });
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = name.trim();
+    const cleanTier = policyTierCode ? policyTierCode.toUpperCase() : 'FULL_TIME';
+    const finalDept = department?.trim() || 'Operations';
+    const finalDesig = designation?.trim() || (cleanTier === 'INTERN' ? 'Intern' : cleanTier === 'DIRECTOR' ? 'Director' : 'Executive');
+    const finalPassword = initialPassword?.trim() || 'Welcome@123';
+
+    if (getDbStatus()) {
+      // 1. Check if email already exists in employees
+      const [existingEmp]: any = await pool.query(
+        'SELECT id FROM employees WHERE email = ? LIMIT 1',
+        [cleanEmail]
+      );
+      if (existingEmp && existingEmp.length > 0) {
+        res.status(400).json({ success: false, message: 'An employee with this work email already exists.' });
+        return;
+      }
+
+      // 2. Check if email exists in companies table
+      const [existingComp]: any = await pool.query(
+        'SELECT id FROM companies WHERE admin_email = ? LIMIT 1',
+        [cleanEmail]
+      );
+      if (existingComp && existingComp.length > 0) {
+        res.status(400).json({ success: false, message: 'This email is already registered as a Company Admin.' });
+        return;
+      }
+
+      // 3. Resolve target company_id
+      let targetCompanyId = companyId;
+      if (!targetCompanyId || targetCompanyId === 'default') {
+        const [companies]: any = await pool.query('SELECT id FROM companies ORDER BY created_at ASC LIMIT 1');
+        if (companies && companies.length > 0) {
+          targetCompanyId = companies[0].id;
+        }
+      }
+
+      // 4. Generate unique employee code
+      const [countRows]: any = await pool.query('SELECT COUNT(*) as count FROM employees');
+      const count = (countRows[0]?.count || 0) + 1;
+      const employeeCode = `THRM-${String(count).padStart(4, '0')}`;
+
+      // 5. Generate phone if not provided
+      const finalPhone = phone?.trim() || `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
+
+      // 6. Set shift timings according to tier or custom
+      const shiftStartTime = shiftStart ? `${shiftStart}:00` : cleanTier === 'INTERN' ? '10:00:00' : '09:30:00';
+      const shiftEndTime = shiftEnd ? `${shiftEnd}:00` : cleanTier === 'INTERN' ? '16:00:00' : '18:30:00';
+      const shiftName = cleanTier === 'INTERN' ? 'Intern / Student Shift' : cleanTier === 'DIRECTOR' ? 'Leadership Flexible Shift' : 'General Shift';
+
+      // 7. Role
+      const role = cleanTier === 'DIRECTOR' || finalDesig.toLowerCase().includes('director') ? 'ADMIN' : 'EMPLOYEE';
+
+      const employeeId = `emp-${Date.now()}`;
+      const passwordHash = await bcrypt.hash(finalPassword, 10);
+
+      await pool.query(
+        `INSERT INTO employees (
+          id, company_id, employee_code, name, email, phone,
+          password_hash, department, designation, policy_tier_code,
+          role, status, shift_name, shift_start, shift_end,
+          registered_device_id, registered_device_name, device_registered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, NULL, NULL)`,
+        [
+          employeeId,
+          targetCompanyId,
+          employeeCode,
+          cleanName,
+          cleanEmail,
+          finalPhone,
+          passwordHash,
+          finalDept,
+          finalDesig,
+          cleanTier,
+          role,
+          shiftName,
+          shiftStartTime,
+          shiftEndTime,
+        ]
+      );
+
+      res.status(201).json({
+        success: true,
+        message: `Employee "${cleanName}" onboarded successfully as ${finalDesig}!`,
+        employee: {
+          id: employeeId,
+          companyId: targetCompanyId,
+          employeeCode,
+          name: cleanName,
+          email: cleanEmail,
+          phone: finalPhone,
+          department: finalDept,
+          designation: finalDesig,
+          policyTierCode: cleanTier,
+          role,
+          shiftName,
+          shiftStart: shiftStartTime.substring(0, 5),
+          shiftEnd: shiftEndTime.substring(0, 5),
+          registeredDeviceName: null,
+          initialPassword: finalPassword,
+        },
+      });
+      return;
+    }
+
+    // In-memory fallback
+    const employeeId = `emp-${Date.now()}`;
+    const employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
+    res.status(201).json({
+      success: true,
+      message: `Employee "${cleanName}" onboarded (offline simulation)!`,
+      employee: {
+        id: employeeId,
+        companyId: companyId || 'comp-default',
+        employeeCode,
+        name: cleanName,
+        email: cleanEmail,
+        department: finalDept,
+        designation: finalDesig,
+        policyTierCode: cleanTier,
+        initialPassword: finalPassword,
+      },
+    });
+  } catch (err: any) {
+    console.error('Onboard employee error:', err);
+    res.status(500).json({ success: false, message: 'Server error onboarding employee.' });
+  }
+});
+
+/**
+ * 6.7 Reset Employee Device Binding (Admin override when employee gets new phone)
+ * POST /api/company/employees/reset-device/:employeeId
+ */
+companyRouter.post('/employees/reset-device/:employeeId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { employeeId } = req.params;
+
+    if (getDbStatus()) {
+      await pool.query(
+        `UPDATE employees 
+         SET registered_device_id = NULL, 
+             registered_device_name = NULL, 
+             device_registered_at = NULL 
+         WHERE id = ?`,
+        [employeeId]
+      );
+
+      res.json({ success: true, message: 'Device binding cleared! The employee can now bind a new device on next login.' });
+      return;
+    }
+
+    res.json({ success: true, message: 'Device reset simulation.' });
+  } catch (err: any) {
+    console.error('Reset employee device error:', err);
+    res.status(500).json({ success: false, message: 'Server error resetting employee device.' });
+  }
+});
+
+/**
+ * 7.1 Company Owner / Admin Dashboard Overview
+ * GET /api/company/dashboard/overview/:companyId
+ */
+companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { companyId } = req.params;
+
+    if (getDbStatus()) {
+      // 1. Fetch all employees for this company
+      const [employees]: any = await pool.query(
+        `SELECT e.id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation,
+                e.policy_tier_code, e.shift_name, e.shift_start, e.shift_end,
+                e.registered_device_name, e.registered_device_id
+         FROM employees e
+         WHERE e.company_id = ? OR ? = 'default' OR e.company_id IS NULL
+         ORDER BY e.name ASC`,
+        [companyId, companyId]
+      );
+
+      // 2. Fetch all policy tiers for this company
+      const [tiers]: any = await pool.query(
+        `SELECT * FROM company_policy_tiers WHERE company_id = ? OR company_id = 'default'`,
+        [companyId]
+      );
+      const tierMap: Record<string, any> = {};
+      tiers.forEach((t: any) => {
+        tierMap[t.tier_code] = t;
+      });
+
+      // 3. Fetch today's attendance records
+      const [todayRecords]: any = await pool.query(
+        `SELECT ar.employee_id, ar.status, 
+                DATE_FORMAT(ar.first_check_in, '%h:%i %p') as check_in_formatted,
+                ar.first_check_in,
+                DATE_FORMAT(ar.last_check_out, '%h:%i %p') as check_out_formatted,
+                ar.last_check_out,
+                ar.total_work_minutes
+         FROM attendance_records ar
+         WHERE ar.work_date = CURDATE()`
+      );
+      const todayRecordMap: Record<string, any> = {};
+      todayRecords.forEach((r: any) => {
+        todayRecordMap[r.employee_id] = r;
+      });
+
+      // 4. Fetch today's latest punches for device and distance
+      const [todayPunches]: any = await pool.query(
+        `SELECT ap.employee_id, ap.punch_type, ap.device_name, ap.distance_from_office_meters,
+                ap.is_remote_exception, DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time
+         FROM attendance_punches ap
+         WHERE DATE(ap.punch_timestamp) = CURDATE()
+         ORDER BY ap.punch_timestamp DESC`
+      );
+      const latestPunchMap: Record<string, any> = {};
+      todayPunches.forEach((p: any) => {
+        if (!latestPunchMap[p.employee_id]) {
+          latestPunchMap[p.employee_id] = p;
+        }
+      });
+
+      // 5. Fetch monthly attendance metrics for each employee
+      const [monthlyAttendance]: any = await pool.query(
+        `SELECT employee_id,
+                COUNT(DISTINCT work_date) as days_present,
+                SUM(CASE WHEN status = 'HALF_DAY' OR (total_work_minutes > 0 AND total_work_minutes < 300) THEN 1 ELSE 0 END) as half_days,
+                ROUND(IFNULL(SUM(total_work_minutes), 0) / 60, 1) as total_hours
+         FROM attendance_records
+         WHERE MONTH(work_date) = MONTH(CURDATE()) AND YEAR(work_date) = YEAR(CURDATE())
+         GROUP BY employee_id`
+      );
+      const monthlyAttMap: Record<string, any> = {};
+      monthlyAttendance.forEach((m: any) => {
+        monthlyAttMap[m.employee_id] = m;
+      });
+
+      // 6. Fetch approved leaves for this month and year
+      const [leaves]: any = await pool.query(
+        `SELECT employee_id, leave_type, is_half_day, days_count, 
+                DATE_FORMAT(start_date, '%Y-%m-%d') as start_date, 
+                DATE_FORMAT(end_date, '%Y-%m-%d') as end_date
+         FROM employee_leaves
+         WHERE (company_id = ? OR ? = 'default')
+           AND status = 'APPROVED'
+           AND YEAR(start_date) = YEAR(CURDATE())`,
+        [companyId, companyId]
+      );
+      const leaveStatsMap: Record<string, { casual: number; sick: number; paid: number; unpaid: number; halfDay: number }> = {};
+      leaves.forEach((l: any) => {
+        if (!leaveStatsMap[l.employee_id]) {
+          leaveStatsMap[l.employee_id] = { casual: 0, sick: 0, paid: 0, unpaid: 0, halfDay: 0 };
+        }
+        const count = Number(l.days_count) || (l.is_half_day ? 0.5 : 1);
+        if (l.is_half_day || l.leave_type === 'HALF_DAY') {
+          leaveStatsMap[l.employee_id].halfDay += count;
+        } else if (l.leave_type === 'CASUAL') {
+          leaveStatsMap[l.employee_id].casual += count;
+        } else if (l.leave_type === 'SICK') {
+          leaveStatsMap[l.employee_id].sick += count;
+        } else if (l.leave_type === 'PAID') {
+          leaveStatsMap[l.employee_id].paid += count;
+        } else if (l.leave_type === 'UNPAID') {
+          leaveStatsMap[l.employee_id].unpaid += count;
+        }
+      });
+
+      // 7. Assemble Employee Roster
+      let presentTodayCount = 0;
+      let lateTodayCount = 0;
+      let halfDaysTodayCount = 0;
+      let onLeaveTodayCount = 0;
+      let wfhTodayCount = 0;
+
+      const roster = employees.map((emp: any) => {
+        const tierCode = emp.policy_tier_code || 'FULL_TIME';
+        const tier = tierMap[tierCode] || DEFAULT_TIERS.find((t) => t.tierCode === tierCode) || DEFAULT_TIERS[0];
+        const todayRec = todayRecordMap[emp.id];
+        const latestPunch = latestPunchMap[emp.id];
+        const monthly = monthlyAttMap[emp.id] || { days_present: 0, half_days: 0, total_hours: 0 };
+        const empLeaves = leaveStatsMap[emp.id] || { casual: 0, sick: 0, paid: 0, unpaid: 0, halfDay: 0 };
+
+        const shiftStart = emp.shift_start ? String(emp.shift_start).substring(0, 5) : String(tier.shift_start_time || '10:30').substring(0, 5);
+        let shiftEnd = emp.shift_end ? String(emp.shift_end).substring(0, 5) : String(tier.shift_end_time || '19:00').substring(0, 5);
+        if (shiftEnd && parseInt(shiftEnd.split(':')[0], 10) < 12 && parseInt(shiftStart.split(':')[0], 10) >= 8) {
+          const h = parseInt(shiftEnd.split(':')[0], 10);
+          shiftEnd = `${String(h + 12).padStart(2, '0')}:${shiftEnd.split(':')[1]}`;
+        }
+
+        // Determine today's status
+        let todayStatus = 'NOT_IN';
+        let isLate = false;
+        let isHalfDay = false;
+        let isWfh = Boolean(latestPunch?.is_remote_exception);
+
+        // Check if employee is on leave today
+        const todayStr = new Date().toISOString().split('T')[0];
+        const isOnLeave = leaves.some(
+          (l: any) => l.employee_id === emp.id && !l.is_half_day && todayStr >= l.start_date && todayStr <= l.end_date
+        );
+
+        if (isOnLeave) {
+          todayStatus = 'ON_LEAVE';
+          onLeaveTodayCount++;
+        } else if (todayRec?.first_check_in) {
+          presentTodayCount++;
+          if (isWfh) wfhTodayCount++;
+
+          // Check if late (first_check_in > shift_start + grace_period)
+          const grace = Number(tier.grace_period_minutes) || 15;
+          const [shH, shM] = shiftStart.split(':').map(Number);
+          const shiftStartMin = shH * 60 + shM;
+          const [cinH, cinM] = String(todayRec.first_check_in).split(':').map(Number);
+          const checkInMin = cinH * 60 + cinM;
+
+          if (checkInMin > shiftStartMin + grace) {
+            isLate = true;
+            lateTodayCount++;
+          }
+
+          // Check if half day (work minutes < min_full_day_hours * 60)
+          const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
+          if (todayRec.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin) {
+            isHalfDay = true;
+            halfDaysTodayCount++;
+          }
+
+          if (isHalfDay) todayStatus = 'HALF_DAY';
+          else if (isWfh) todayStatus = 'WFH';
+          else if (isLate) todayStatus = 'LATE';
+          else todayStatus = 'PRESENT';
+        }
+
+        const totalHoursWorked = todayRec?.total_work_minutes
+          ? `${(todayRec.total_work_minutes / 60).toFixed(1)}h`
+          : todayRec?.first_check_in
+          ? 'Active'
+          : '0h';
+
+        // Quotas
+        const clQuota = Number(tier.casual_leave_quota) || 8;
+        const slQuota = Number(tier.sick_leave_quota) || 6;
+        const plQuota = Number(tier.paid_leave_quota) || 12;
+        const totalQuota = clQuota + slQuota + plQuota;
+        const totalLeavesTaken = empLeaves.casual + empLeaves.sick + empLeaves.paid;
+        const remainingLeaves = Math.max(0, totalQuota - totalLeavesTaken);
+
+        return {
+          id: emp.id,
+          employeeCode: emp.employee_code,
+          name: emp.name,
+          email: emp.email,
+          phone: emp.phone,
+          department: emp.department || 'Operations',
+          designation: emp.designation || 'Staff',
+          policyTierCode: tierCode,
+          tierName: tier.tier_name || tierCode,
+          shiftStart,
+          shiftEnd,
+          registeredDeviceName: emp.registered_device_name,
+          registeredDeviceId: emp.registered_device_id,
+          todayAttendance: {
+            status: todayStatus,
+            checkIn: todayRec?.check_in_formatted || null,
+            checkOut: todayRec?.check_out_formatted || null,
+            totalWorkMinutes: todayRec?.total_work_minutes || 0,
+            hoursWorked: totalHoursWorked,
+            isLate,
+            isHalfDay,
+            isWfh,
+            deviceUsed: latestPunch?.device_name || emp.registered_device_name || null,
+            distanceMeters: latestPunch?.distance_from_office_meters ? Math.round(Number(latestPunch.distance_from_office_meters)) : null,
+          },
+          monthlyMetrics: {
+            daysPresent: Number(monthly.days_present) || (todayRec?.first_check_in ? 1 : 0),
+            halfDaysCount: (Number(monthly.half_days) || 0) + (empLeaves.halfDay || 0),
+            totalHours: Number(monthly.total_hours) || 0,
+            wfhDaysUsed: isWfh ? 1 : 0,
+            maxWfhAllowed: Number(tier.max_wfh_days_monthly) || 4,
+            leavesTaken: {
+              casual: empLeaves.casual,
+              sick: empLeaves.sick,
+              paid: empLeaves.paid,
+              unpaid: empLeaves.unpaid,
+              halfDay: empLeaves.halfDay,
+              total: totalLeavesTaken,
+            },
+            leaveQuotas: {
+              casual: clQuota,
+              sick: slQuota,
+              paid: plQuota,
+              total: totalQuota,
+            },
+            leaveBalance: {
+              casual: Math.max(0, clQuota - empLeaves.casual),
+              sick: Math.max(0, slQuota - empLeaves.sick),
+              paid: Math.max(0, plQuota - empLeaves.paid),
+              total: remainingLeaves,
+            },
+          },
+        };
+      });
+
+      const totalEmployees = employees.length;
+      const absentTodayCount = Math.max(0, totalEmployees - presentTodayCount - onLeaveTodayCount);
+
+      res.json({
+        success: true,
+        kpi: {
+          totalEmployees,
+          presentToday: presentTodayCount,
+          lateToday: lateTodayCount,
+          halfDaysToday: halfDaysTodayCount,
+          onLeaveToday: onLeaveTodayCount,
+          wfhToday: wfhTodayCount,
+          absentToday: absentTodayCount,
+          onTimeRate: presentTodayCount > 0 ? `${Math.round(((presentTodayCount - lateTodayCount) / presentTodayCount) * 100)}%` : '100%',
+        },
+        roster,
+      });
+      return;
+    }
+
+    res.json({ success: true, kpi: {}, roster: [] });
+  } catch (err: any) {
+    console.error('Company dashboard overview error:', err);
+    res.status(500).json({ success: false, message: 'Server error loading admin dashboard.' });
+  }
+});
+
+/**
+ * 7.2 Get Leaves Recorded for Company
+ * GET /api/company/leaves/:companyId
+ */
+companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { companyId } = req.params;
+
+    if (getDbStatus()) {
+      const [rows]: any = await pool.query(
+        `SELECT l.id, l.company_id, l.employee_id, l.leave_type, 
+                DATE_FORMAT(l.start_date, '%Y-%m-%d') as start_date,
+                DATE_FORMAT(l.end_date, '%Y-%m-%d') as end_date,
+                l.days_count, l.is_half_day, l.half_day_session, l.reason, l.status,
+                DATE_FORMAT(l.created_at, '%b %d, %Y') as created_formatted,
+                e.name as employee_name, e.employee_code, e.department, e.designation
+         FROM employee_leaves l
+         JOIN employees e ON l.employee_id = e.id
+         WHERE l.company_id = ? OR ? = 'default'
+         ORDER BY l.start_date DESC
+         LIMIT 100`,
+        [companyId, companyId]
+      );
+
+      res.json({ success: true, leaves: rows || [] });
+      return;
+    }
+
+    res.json({ success: true, leaves: [] });
+  } catch (err: any) {
+    console.error('Get company leaves error:', err);
+    res.status(500).json({ success: false, message: 'Server error fetching leaves.' });
+  }
+});
+
+/**
+ * 7.3 Record or Grant Leave / Half-Day for Employee
+ * POST /api/company/leaves/record
+ */
+companyRouter.post('/leaves/record', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      companyId,
+      employeeId,
+      leaveType,
+      startDate,
+      endDate,
+      daysCount,
+      isHalfDay,
+      halfDaySession,
+      reason,
+      status,
+    } = req.body;
+
+    if (!employeeId || !startDate) {
+      res.status(400).json({ success: false, message: 'Employee ID and start date are required.' });
+      return;
+    }
+
+    const leaveId = `leave-${Date.now()}`;
+    const cleanCompanyId = companyId || 'default';
+    const finalEndDate = endDate || startDate;
+    const finalDaysCount = isHalfDay ? 0.5 : (daysCount ? Number(daysCount) : 1.0);
+    const finalType = leaveType || (isHalfDay ? 'HALF_DAY' : 'CASUAL');
+    const finalStatus = status || 'APPROVED';
+
+    if (getDbStatus()) {
+      await pool.query(
+        `INSERT INTO employee_leaves (
+          id, company_id, employee_id, leave_type, start_date, end_date,
+          days_count, is_half_day, half_day_session, reason, status, approved_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ADMIN')`,
+        [
+          leaveId,
+          cleanCompanyId,
+          employeeId,
+          finalType,
+          startDate,
+          finalEndDate,
+          finalDaysCount,
+          isHalfDay ? 1 : 0,
+          halfDaySession || null,
+          reason || 'Recorded by Admin',
+          finalStatus,
+        ]
+      );
+
+      // If approved, update attendance_records for that day
+      if (finalStatus === 'APPROVED') {
+        const attStatus = isHalfDay || finalType === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE';
+        const recId = `rec-${employeeId}-${startDate}`;
+        await pool.query(
+          `INSERT INTO attendance_records (id, employee_id, work_date, status)
+           VALUES (?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE status = ?`,
+          [recId, employeeId, startDate, attStatus, attStatus]
+        );
+      }
+
+      res.status(201).json({
+        success: true,
+        message: `${isHalfDay ? 'Half-Day' : finalType + ' Leave'} recorded successfully!`,
+        leaveId,
+      });
+      return;
+    }
+
+    res.status(201).json({ success: true, message: 'Leave recorded (simulation).' });
+  } catch (err: any) {
+    console.error('Record leave error:', err);
+    res.status(500).json({ success: false, message: 'Server error recording leave.' });
+  }
+});
+
+/**
+ * 7.4 Delete / Cancel Leave
+ * DELETE /api/company/leaves/:leaveId
+ */
+companyRouter.delete('/leaves/:leaveId', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { leaveId } = req.params;
+
+    if (getDbStatus()) {
+      await pool.query('DELETE FROM employee_leaves WHERE id = ?', [leaveId]);
+      res.json({ success: true, message: 'Leave record removed successfully.' });
+      return;
+    }
+
+    res.json({ success: true, message: 'Leave removed (simulation).' });
+  } catch (err: any) {
+    console.error('Delete leave error:', err);
+    res.status(500).json({ success: false, message: 'Server error removing leave.' });
+  }
+});
+
+
 
