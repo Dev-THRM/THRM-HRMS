@@ -228,8 +228,10 @@ export const MOCK_PAYROLL: PayrollRecord[] = [
 
 export const MOCK_DEPARTMENTS: DepartmentMetric[] = [
   { id: 'dep-1', name: 'Engineering', headName: 'Aarav Sharma', employeeCount: 38, openPositions: 6 },
-  { id: 'dep-2', name: 'People Operations', headName: 'Priya Iyer', employeeCount: 8, openPositions: 2 },
-  { id: 'dep-3', name: 'Product & Design', headName: 'Rohan Mehta', employeeCount: 14, openPositions: 3 },
-  { id: 'dep-4', name: 'Digital Marketing', headName: 'Ananya Verma', employeeCount: 18, openPositions: 4 },
-  { id: 'dep-5', name: 'Finance & Operations', headName: 'Vikram Rajput', employeeCount: 6, openPositions: 1 },
+  { id: 'dep-2', name: 'Content', headName: 'Simran Kaur', employeeCount: 12, openPositions: 3 },
+  { id: 'dep-3', name: 'Social Media', headName: 'Devansh Saxena', employeeCount: 8, openPositions: 2 },
+  { id: 'dep-4', name: 'People Operations', headName: 'Priya Iyer', employeeCount: 8, openPositions: 2 },
+  { id: 'dep-5', name: 'Product & Design', headName: 'Rohan Mehta', employeeCount: 14, openPositions: 3 },
+  { id: 'dep-6', name: 'Digital Marketing', headName: 'Ananya Verma', employeeCount: 18, openPositions: 4 },
+  { id: 'dep-7', name: 'Finance & Operations', headName: 'Vikram Rajput', employeeCount: 6, openPositions: 1 },
 ];

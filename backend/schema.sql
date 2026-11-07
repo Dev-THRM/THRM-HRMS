@@ -59,6 +59,36 @@ CREATE TABLE IF NOT EXISTS `company_settings` (
   INDEX `idx_company` (`company_id`)
 ) ENGINE=InnoDB;
 
+-- 2.1 Multi-Tier Workplace Policies (Full-Time, Interns/Students, Directors/Leadership)
+CREATE TABLE IF NOT EXISTS `company_policy_tiers` (
+  `id` VARCHAR(50) PRIMARY KEY,
+  `company_id` VARCHAR(36) NOT NULL,
+  `tier_code` VARCHAR(50) NOT NULL, -- 'FULL_TIME', 'INTERN', 'DIRECTOR', 'CUSTOM'
+  `tier_name` VARCHAR(100) NOT NULL,
+  `description` VARCHAR(255) NULL,
+  `shift_type` ENUM('FIXED', 'FLEXIBLE') DEFAULT 'FIXED',
+  `shift_start_time` TIME DEFAULT '09:30:00',
+  `shift_end_time` TIME DEFAULT '18:30:00',
+  `grace_period_minutes` INT DEFAULT 15,
+  `min_half_day_hours` DECIMAL(3, 1) DEFAULT 4.0,
+  `min_full_day_hours` DECIMAL(3, 1) DEFAULT 8.0,
+  `geofence_enforced` TINYINT(1) DEFAULT 1,
+  `allowed_radius_meters` INT DEFAULT 150,
+  `max_devices_per_employee` INT DEFAULT 1,
+  `allow_device_reset_by_employee` TINYINT(1) DEFAULT 0,
+  `allow_wfh` TINYINT(1) DEFAULT 1,
+  `max_wfh_days_monthly` INT DEFAULT 4,
+  `require_wfh_approval` TINYINT(1) DEFAULT 1,
+  `max_breaks_per_day` INT DEFAULT 2,
+  `max_break_minutes_total` INT DEFAULT 60,
+  `casual_leave_quota` INT DEFAULT 8,
+  `sick_leave_quota` INT DEFAULT 6,
+  `paid_leave_quota` INT DEFAULT 12,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY `uk_company_tier` (`company_id`, `tier_code`)
+) ENGINE=InnoDB;
+
 -- 3. Office Geofence Locations (Default 150m radius)
 CREATE TABLE IF NOT EXISTS `office_locations` (
   `id` VARCHAR(36) PRIMARY KEY,
@@ -87,6 +117,7 @@ CREATE TABLE IF NOT EXISTS `employees` (
   `pin_hash` VARCHAR(255) NULL,
   `department` VARCHAR(100) NOT NULL,
   `designation` VARCHAR(100) NOT NULL,
+  `policy_tier_code` VARCHAR(50) DEFAULT 'FULL_TIME',
   `role` ENUM('EMPLOYEE', 'MANAGER', 'ADMIN') DEFAULT 'EMPLOYEE',
   `status` ENUM('ACTIVE', 'INACTIVE', 'ON_LEAVE') DEFAULT 'ACTIVE',
   `shift_name` VARCHAR(100) DEFAULT 'General Shift',
@@ -164,6 +195,27 @@ CREATE TABLE IF NOT EXISTS `attendance_punches` (
   FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE,
   INDEX `idx_punch_employee` (`employee_id`),
   INDEX `idx_punch_timestamp` (`punch_timestamp`)
+) ENGINE=InnoDB;
+
+-- 6. Employee Leaves & Approvals (Casual, Sick, Paid, Half-Day, LOP)
+CREATE TABLE IF NOT EXISTS `employee_leaves` (
+  `id` VARCHAR(36) PRIMARY KEY,
+  `company_id` VARCHAR(36) NOT NULL,
+  `employee_id` VARCHAR(36) NOT NULL,
+  `leave_type` ENUM('CASUAL', 'SICK', 'PAID', 'UNPAID', 'HALF_DAY') NOT NULL,
+  `start_date` DATE NOT NULL,
+  `end_date` DATE NOT NULL,
+  `days_count` DECIMAL(3, 1) NOT NULL DEFAULT 1.0,
+  `is_half_day` TINYINT(1) DEFAULT 0,
+  `half_day_session` ENUM('FIRST_HALF', 'SECOND_HALF') NULL,
+  `reason` VARCHAR(255) NULL,
+  `status` ENUM('PENDING', 'APPROVED', 'REJECTED') DEFAULT 'APPROVED',
+  `approved_by` VARCHAR(36) NULL,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_leave_emp` (`employee_id`),
+  INDEX `idx_leave_company` (`company_id`),
+  INDEX `idx_leave_dates` (`start_date`, `end_date`),
+  FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 -- ============================================================
