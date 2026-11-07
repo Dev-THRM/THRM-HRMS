@@ -449,7 +449,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-16 sm:pb-0">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-20 sm:pb-0">
       
       {/* TOP NAVIGATION BAR */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">

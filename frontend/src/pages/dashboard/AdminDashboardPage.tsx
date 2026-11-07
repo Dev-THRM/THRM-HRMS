@@ -357,7 +357,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between font-sans text-slate-900 selection:bg-teal-500 selection:text-white pb-16 sm:pb-0">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between font-sans text-slate-900 selection:bg-teal-500 selection:text-white pb-20 md:pb-0">
       
       {/* 1. TOP NAVIGATION HEADER */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
@@ -1426,9 +1426,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       )}
 
       {/* FOOTER */}
-      <footer className="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-400">
+      <footer className="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-400 hidden sm:block">
         THRM Enterprise HRMS • Seasons Harmony HQ, Kalyan West • High Integrity Anti-Proxy Engine
       </footer>
+
+      {/* MOBILE BOTTOM NAVIGATION BAR */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 py-2 px-6 flex items-center justify-around z-40 shadow-lg">
+        <button
+          type="button"
+          onClick={() => onNavigate('dashboard')}
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            currentView === 'dashboard' ? 'text-teal-700 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <CalendarDays className="w-4 h-4" />
+          <span>Dashboard</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('config')}
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            currentView === 'config' ? 'text-teal-700 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          <span>Config</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('punch')}
+          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
+            currentView === 'punch' ? 'text-teal-700 font-bold' : 'text-slate-400 hover:text-slate-600'
+          }`}
+        >
+          <Clock className="w-4 h-4" />
+          <span>Punch</span>
+        </button>
+      </nav>
     </div>
   );
 };
