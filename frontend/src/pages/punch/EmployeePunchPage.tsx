@@ -13,7 +13,9 @@ import {
   ShieldCheck,
   Monitor,
   Sliders,
-  CalendarDays
+  CalendarDays,
+  Crown,
+  GraduationCap
 } from 'lucide-react';
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
@@ -70,9 +72,23 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     shiftTiming: '09:30 AM – 06:30 PM',
   });
 
+  // Effective Policy for logged-in employee (Full-Time, Intern, Director)
+  const [effectivePolicy, setEffectivePolicy] = useState<{
+    tierCode: string;
+    tierName: string;
+    geofenceEnforced: boolean;
+    allowedRadiusMeters: number;
+    allowWfh: boolean;
+    maxWfhDaysMonthly: number;
+    minFullDayHours: number;
+    minHalfDayHours: number;
+    shiftStartTime?: string;
+    shiftEndTime?: string;
+  } | null>(null);
+
   const deviceName = getDeviceName();
 
-  // Dynamically load company settings
+  // Dynamically load company settings & employee effective policy
   useEffect(() => {
     const compId = authenticatedEmployee.companyId || 'default';
     companyService.getCompanyConfig(compId).then((res) => {
@@ -87,7 +103,24 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
         });
       }
     }).catch(() => {});
-  }, [authenticatedEmployee.companyId]);
+
+    if (authenticatedEmployee?.id) {
+      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id).then((res) => {
+        if (res.success && res.effectivePolicy) {
+          setEffectivePolicy(res.effectivePolicy);
+          if (res.effectivePolicy.shiftStartTime && res.effectivePolicy.shiftEndTime) {
+            setOfficeConfig((prev) => ({
+              ...prev,
+              shiftTiming: `${res.effectivePolicy.shiftStartTime} – ${res.effectivePolicy.shiftEndTime}`,
+            }));
+          }
+          if (!res.effectivePolicy.geofenceEnforced) {
+            setIsInsideGeofence(true);
+          }
+        }
+      }).catch(() => {});
+    }
+  }, [authenticatedEmployee.id, authenticatedEmployee.companyId]);
 
   useEffect(() => {
     const update = () => {
@@ -149,7 +182,19 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   };
 
   const handlePunchIn = () => {
+    // If employee tier has geofence exemption (e.g. Director)
+    if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
+      const res = punchIn(false);
+      showToast(`${res.message} (Leadership Geofence Exempt)`);
+      return;
+    }
+
     if (!isInsideGeofence) {
+      if (effectivePolicy?.allowWfh) {
+        const res = punchIn(true);
+        showToast(`${res.message} (Work From Home)`);
+        return;
+      }
       showToast('Must be within office premises to punch in');
       return;
     }
@@ -362,6 +407,37 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               <h2 className="text-4xl sm:text-5xl font-extrabold font-mono text-slate-900 tracking-tight">
                 {liveTime || '09:00:00 AM'}
               </h2>
+
+              {effectivePolicy && (
+                <div className="pt-2 flex items-center justify-center">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full border ${
+                      effectivePolicy.tierCode === 'DIRECTOR'
+                        ? 'bg-amber-50 text-amber-800 border-amber-200'
+                        : effectivePolicy.tierCode === 'INTERN'
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : 'bg-teal-50 text-teal-800 border-teal-200'
+                    }`}
+                  >
+                    {effectivePolicy.tierCode === 'DIRECTOR' ? (
+                      <>
+                        <Crown className="w-3.5 h-3.5 text-amber-600" />
+                        <span>Director Tier • Geofence Exempt</span>
+                      </>
+                    ) : effectivePolicy.tierCode === 'INTERN' ? (
+                      <>
+                        <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
+                        <span>Intern Policy • {effectivePolicy.minFullDayHours}h Target</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                        <span>Full-Time Staff • 8.0h Target</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+              )}
             </div>
 
             {/* Punch Action Centerpiece */}
@@ -513,9 +589,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                     Geofence
                   </span>
-                  <span className={`font-semibold ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {isInsideGeofence ? `Within ${officeConfig.radiusMeters}m` : `Outside ${officeConfig.radiusMeters}m`}
-                  </span>
+                  {effectivePolicy && !effectivePolicy.geofenceEnforced ? (
+                    <span className="font-bold text-amber-700 flex items-center gap-1">
+                      <Crown className="w-3 h-3 text-amber-600" />
+                      <span>Exempt (Director)</span>
+                    </span>
+                  ) : (
+                    <span className={`font-semibold ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      {isInsideGeofence ? `Within ${officeConfig.radiusMeters}m` : `Outside ${officeConfig.radiusMeters}m`}
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between text-xs">

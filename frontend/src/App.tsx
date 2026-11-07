@@ -3,6 +3,7 @@ import { AttendanceProvider } from './context/AttendanceContext';
 import { EmployeeAuthPage } from './pages/auth/EmployeeAuthPage';
 import { EmployeePunchPage } from './pages/punch/EmployeePunchPage';
 import { EmployeeDashboardPage } from './pages/dashboard/EmployeeDashboardPage';
+import { AdminDashboardPage } from './pages/dashboard/AdminDashboardPage';
 import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
 import { authService, type AuthenticatedEmployee } from './services/authService';
 
@@ -14,16 +15,13 @@ export function App() {
   });
 
   const [currentView, setCurrentView] = useState<'punch' | 'dashboard' | 'config'>(() => {
-    const stored = authService.getStoredEmployee();
-    return stored?.role === 'ADMIN' ? 'config' : 'dashboard';
+    return 'dashboard';
   });
 
   const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => {
     setEmployee(authenticatedEmp);
     if (initialView) {
       setCurrentView(initialView);
-    } else if (authenticatedEmp.role === 'ADMIN') {
-      setCurrentView('config');
     } else {
       setCurrentView('dashboard');
     }
@@ -38,12 +36,21 @@ export function App() {
     <AttendanceProvider>
       {employee ? (
         currentView === 'dashboard' ? (
-          <EmployeeDashboardPage
-            authenticatedEmployee={employee}
-            onLogout={handleLogout}
-            currentView={currentView}
-            onNavigate={setCurrentView}
-          />
+          employee.role === 'ADMIN' ? (
+            <AdminDashboardPage
+              authenticatedEmployee={employee}
+              onLogout={handleLogout}
+              currentView={currentView}
+              onNavigate={setCurrentView}
+            />
+          ) : (
+            <EmployeeDashboardPage
+              authenticatedEmployee={employee}
+              onLogout={handleLogout}
+              currentView={currentView}
+              onNavigate={setCurrentView}
+            />
+          )
         ) : currentView === 'punch' ? (
           <EmployeePunchPage
             authenticatedEmployee={employee}

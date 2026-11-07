@@ -3,7 +3,6 @@ import {
   Lock, 
   Mail, 
   User,
-  Briefcase,
   Building2,
   ArrowRight, 
   Eye, 
@@ -12,10 +11,10 @@ import {
   AlertCircle,
   Smartphone,
   MapPin,
-  KeyRound,
   Monitor,
   CheckCircle2,
-  Phone
+  Phone,
+  ShieldCheck
 } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { companyService } from '../../services/companyService';
@@ -34,9 +33,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   // Portal Mode: 'employee' or 'company'
   const [portalType, setPortalType] = useState<'employee' | 'company'>('employee');
 
-  // Employee Tabs: 'signin' | 'register'
-  const [activeTab, setActiveTab] = useState<'signin' | 'register'>('signin');
-
   // Company Tabs: 'register' | 'signin'
   const [companyTab, setCompanyTab] = useState<'register' | 'signin'>('register');
 
@@ -54,15 +50,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-
-  // Employee Register State
-  const [regName, setRegName] = useState('');
-  const [regEmail, setRegEmail] = useState('');
-  const [regPassword, setRegPassword] = useState('');
-  const [regDepartment, setRegDepartment] = useState('');
-  const [regDesignation, setRegDesignation] = useState('');
-  const [regPin, setRegPin] = useState('');
-  const [showRegPassword, setShowRegPassword] = useState(false);
 
   // Company Register State
   const [compName, setCompName] = useState('');
@@ -113,45 +100,16 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         onAuthenticated(result.data);
       }
     } else {
-      setErrorMessage(result.message);
+      const msg = result.message || '';
+      if (msg.toLowerCase().includes('not found') || msg.toLowerCase().includes('inactive')) {
+        setErrorMessage('Account not found. Please contact your company HR/Admin to register your employee account first.');
+      } else {
+        setErrorMessage(msg);
+      }
     }
   };
 
-  // 2. Handle Employee Register
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!regName.trim() || !regEmail.trim() || !regPassword) {
-      setErrorMessage('Name, work email, and password are required.');
-      return;
-    }
-
-    if (regPin && regPin.length !== 4) {
-      setErrorMessage('Quick PIN must be exactly 4 digits.');
-      return;
-    }
-
-    setIsLoading(true);
-    setErrorMessage(null);
-
-    const result = await authService.register({
-      name: regName.trim(),
-      email: regEmail.trim(),
-      password: regPassword,
-      department: regDepartment.trim() || 'General',
-      designation: regDesignation.trim() || 'Employee',
-      pin: regPin.trim() || undefined,
-    });
-
-    setIsLoading(false);
-
-    if (result.success && result.data) {
-      onAuthenticated(result.data);
-    } else {
-      setErrorMessage(result.message);
-    }
-  };
-
-  // 3. Handle Company Registration
+  // 2. Handle Company Registration
   const handleCompanyRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!compName.trim() || !compAdminEmail.trim() || !compAdminPassword || !compAdminName.trim()) {
@@ -230,7 +188,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       };
       const token = companyService.getToken() || '';
       authService.saveSession(token, adminEmployee);
-      onAuthenticated(adminEmployee, 'config');
+      onAuthenticated(adminEmployee, 'dashboard');
     } else {
       setErrorMessage(result.message);
     }
@@ -709,39 +667,16 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
               /* ======================================================== */
               <div className="space-y-4">
                 
-                {/* Employee Tab Toggle: Sign In / Register (When not in PIN mode) */}
-                {authMode !== 'pin' && !isSettingPin && (
-                  <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-2xl text-xs font-semibold">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('signin');
-                        setErrorMessage(null);
-                      }}
-                      className={`py-2 rounded-xl transition-all cursor-pointer ${
-                        activeTab === 'signin'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      Sign In
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveTab('register');
-                        setErrorMessage(null);
-                      }}
-                      className={`py-2 rounded-xl transition-all cursor-pointer ${
-                        activeTab === 'register'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      Register
-                    </button>
+                {/* Employee Provisioning Notice */}
+                <div className="p-3 bg-teal-50/80 border border-teal-100 rounded-2xl flex items-start gap-2.5 text-xs text-teal-950">
+                  <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block text-teal-900">Company-Provisioned Accounts</span>
+                    <span className="text-teal-800/90 text-[11px] leading-relaxed block mt-0.5">
+                      Employee accounts are registered by your company HR/Admin according to your position and workplace policy tier. Please sign in below.
+                    </span>
                   </div>
-                )}
+                </div>
 
                 {/* Subtitle */}
                 <div>
@@ -750,18 +685,14 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       ? 'Create 4-Digit PIN'
                       : authMode === 'pin'
                       ? 'Enter PIN'
-                      : activeTab === 'register'
-                      ? 'Register Account'
-                      : 'Sign In'}
+                      : 'Employee Sign In'}
                   </h1>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {isSettingPin
                       ? 'Set 4 digits for instant unlock next time'
                       : authMode === 'pin'
                       ? 'Enter your 4-digit PIN'
-                      : activeTab === 'register'
-                      ? 'Create credentials to bind your personal device'
-                      : 'Enter credentials to record attendance'}
+                      : 'Enter credentials to mark attendance'}
                   </p>
                 </div>
 
@@ -869,7 +800,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                         type="button"
                         onClick={() => {
                           setAuthMode('password');
-                          setActiveTab('signin');
                           setErrorMessage(null);
                         }}
                         className="text-teal-600 font-semibold hover:underline cursor-pointer"
@@ -883,7 +813,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                           authService.logout();
                           setRememberedEmployee(null);
                           setAuthMode('password');
-                          setActiveTab('signin');
                         }}
                         className="text-slate-400 hover:text-slate-600 cursor-pointer"
                       >
@@ -891,106 +820,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       </button>
                     </div>
                   </div>
-                ) : activeTab === 'register' ? (
-                  /* FLOW 3: REGISTER NEW EMPLOYEE */
-                  <form onSubmit={handleRegister} className="space-y-3">
-                    <div>
-                      <div className="relative">
-                        <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          required
-                          value={regName}
-                          onChange={(e) => setRegName(e.target.value)}
-                          placeholder="Full Name (e.g. Rahul Verma)"
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="relative">
-                        <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="email"
-                          required
-                          value={regEmail}
-                          onChange={(e) => setRegEmail(e.target.value)}
-                          placeholder="Work Email"
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="relative">
-                        <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={regDepartment}
-                          onChange={(e) => setRegDepartment(e.target.value)}
-                          placeholder="Department"
-                          className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                      </div>
-                      <div className="relative">
-                        <Briefcase className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={regDesignation}
-                          onChange={(e) => setRegDesignation(e.target.value)}
-                          placeholder="Designation"
-                          className="w-full pl-9 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="relative">
-                        <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type={showRegPassword ? 'text' : 'password'}
-                          required
-                          value={regPassword}
-                          onChange={(e) => setRegPassword(e.target.value)}
-                          placeholder="Password"
-                          className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowRegPassword(!showRegPassword)}
-                          className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                        >
-                          {showRegPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="password"
-                          maxLength={4}
-                          value={regPin}
-                          onChange={(e) => setRegPin(e.target.value.replace(/\D/g, ''))}
-                          placeholder="Optional 4-Digit Quick PIN"
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isLoading}
-                      className="w-full py-3 rounded-xl bg-gradient-to-r from-[#0D9488] to-teal-600 hover:from-teal-600 hover:to-teal-700 text-white font-bold text-xs shadow-md shadow-teal-700/20 active:scale-98 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <span>{isLoading ? 'Creating Account...' : 'Register & Bind Device'}</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </form>
                 ) : (
-                  /* FLOW 4: SIGN IN WITH PASSWORD */
+                  /* FLOW 3: EMPLOYEE SIGN IN WITH PASSWORD */
                   <form onSubmit={handlePasswordLogin} className="space-y-4">
                     <div>
                       <div className="relative">
@@ -1000,7 +831,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                           required
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder="Work Email or Employee ID"
+                          placeholder="Work Email or Employee ID (e.g. THRM-0001)"
                           className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
                         />
                       </div>
@@ -1035,6 +866,26 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       <span>{isLoading ? 'Signing In...' : 'Sign In'}</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
+
+                    <div className="text-center pt-2 space-y-1">
+                      <p className="text-[11px] text-slate-400">
+                        Don't have login credentials?{' '}
+                        <span className="text-slate-600 font-medium">
+                          Contact your HR / Admin to onboard your employee profile.
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPortalType('company');
+                          setCompanyTab('signin');
+                          setErrorMessage(null);
+                        }}
+                        className="text-[11px] text-teal-600 font-semibold hover:underline block mx-auto cursor-pointer"
+                      >
+                        Company Admin Login / Organization Portal →
+                      </button>
+                    </div>
                   </form>
                 )}
 
