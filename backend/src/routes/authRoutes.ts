@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { pool, getDbStatus } from '../config/db';
+import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 
 export const authRouter = Router();
 
@@ -193,10 +194,10 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
       return;
     }
 
-    // Anti-Proxy 1-Device Rule Enforcement
+    // Anti-Proxy Configurable Device Rule Enforcement
     let isFirstDeviceBinding = false;
     if (!user.registered_device_id) {
-      // First time login on phone -> Bind this device permanently
+      // First time login on device -> Bind this device
       isFirstDeviceBinding = true;
       user.registered_device_id = deviceId;
       user.registered_device_name = deviceName || 'Primary Mobile Device';
@@ -214,22 +215,30 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
         }
       }
     } else if (user.registered_device_id !== deviceId) {
-      // Trying to punch from someone else's phone or another device!
-      res.status(403).json({
-        success: false,
-        deviceMismatch: true,
-        message: `Security Alert: This account is already registered to "${user.registered_device_name || 'another device'}". Anti-proxy policy allows only 1 registered phone per employee. Contact HR to reset your registered device.`,
-      });
-      return;
+      const policy = await getEmployeePolicySettings(user.id);
+      const deviceCheck = await verifyEmployeeDevicePolicy(
+        user,
+        deviceId,
+        policy.maxDevicesPerEmployee
+      );
+      if (!deviceCheck.allowed) {
+        res.status(403).json({
+          success: false,
+          deviceMismatch: true,
+          message: deviceCheck.message,
+        });
+        return;
+      }
     }
 
     // Generate JWT Token
     const token = jwt.sign(
       {
         id: user.id,
+        companyId: user.company_id,
         employeeCode: user.employee_code,
         email: user.email,
-        deviceId: user.registered_device_id,
+        deviceId: deviceId || user.registered_device_id,
       },
       JWT_SECRET as jwt.Secret,
       { expiresIn: '30d' }
@@ -253,6 +262,8 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
       hasPin: Boolean(user.pin_hash || (MOCK_USERS[user.email]?.pin)),
       employee: {
         id: user.id,
+        companyId: user.company_id,
+        role: user.role,
         employeeCode: user.employee_code,
         name: user.name,
         email: user.email,
@@ -311,22 +322,31 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    // Verify 1-Device Rule
+    // Verify Configurable Device Policy
     if (deviceId && user.registered_device_id && user.registered_device_id !== deviceId) {
-      res.status(403).json({
-        success: false,
-        deviceMismatch: true,
-        message: 'Security Alert: PIN unlock cannot proceed from an unregistered device.',
-      });
-      return;
+      const policy = await getEmployeePolicySettings(user.id);
+      const deviceCheck = await verifyEmployeeDevicePolicy(
+        user,
+        deviceId,
+        policy.maxDevicesPerEmployee
+      );
+      if (!deviceCheck.allowed) {
+        res.status(403).json({
+          success: false,
+          deviceMismatch: true,
+          message: deviceCheck.message || 'Security Alert: PIN unlock cannot proceed from an unregistered device.',
+        });
+        return;
+      }
     }
 
     const token = jwt.sign(
       {
         id: user.id,
+        companyId: user.company_id,
         employeeCode: user.employee_code,
         email: user.email,
-        deviceId: user.registered_device_id,
+        deviceId: deviceId || user.registered_device_id,
       },
       JWT_SECRET as jwt.Secret,
       { expiresIn: '30d' }
@@ -338,6 +358,8 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
       token,
       employee: {
         id: user.id,
+        companyId: user.company_id,
+        role: user.role,
         employeeCode: user.employee_code,
         name: user.name,
         email: user.email,

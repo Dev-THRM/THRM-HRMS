@@ -40,14 +40,14 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
     const cleanEmail = adminEmail.trim().toLowerCase();
     const cleanCode = (companyCode || companyName.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().substring(0, 10)).trim().toLowerCase();
 
-    // Default coordinates: Seasons Harmony, Kalyan West
-    const defaultLat = Number(process.env.OFFICE_LAT) || 19.25467392;
-    const defaultLng = Number(process.env.OFFICE_LNG) || 73.12683299;
+    // Use provided office location & coordinates (fallback to unset 0,0 until configured in Company Settings)
+    const defaultLat = Number(process.env.OFFICE_LAT) || 0;
+    const defaultLng = Number(process.env.OFFICE_LNG) || 0;
     const finalLat = latitude !== undefined && latitude !== null && latitude !== '' ? Number(latitude) : defaultLat;
     const finalLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : defaultLng;
     const finalRadius = radiusMeters ? Number(radiusMeters) : 150;
-    const finalAddress = address?.trim() || '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301';
-    const finalPhone = phone?.trim() || '+91 98765 00000';
+    const finalAddress = address?.trim() || '';
+    const finalPhone = phone?.trim() || '';
 
     if (getDbStatus()) {
       // 1. Check if company code or email is already registered
@@ -396,10 +396,10 @@ companyRouter.get('/lookup/:code', async (req: Request, res: Response) => {
 });
 
 const DEFAULT_CONFIG = {
-  officeName: 'Seasons Harmony Office',
-  officeAddress: '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
-  latitude: 19.25467392,
-  longitude: 73.12683299,
+  officeName: 'Main Office',
+  officeAddress: '',
+  latitude: 0,
+  longitude: 0,
   geofenceRadiusMeters: 150,
   maxDevicesPerEmployee: 1,
   allowDeviceResetByEmployee: false,
@@ -611,7 +611,7 @@ const DEFAULT_TIERS = [
   {
     tierCode: 'FULL_TIME',
     tierName: 'Regular Full-Time Staff',
-    description: 'Standard 9-hour shift for regular staff with strict 150m geofence and 1-device binding.',
+    description: 'Standard full-time shift policy with configurable geofence radius and device rules.',
     shiftType: 'FIXED',
     shiftStartTime: '09:30',
     shiftEndTime: '18:30',
@@ -1008,12 +1008,13 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           }
         }
 
-        // Fetch policy tier from database
+        // Fetch policy tier from database (prefer company-specific over default)
         const [tierRows]: any = await pool.query(
           `SELECT * FROM company_policy_tiers 
            WHERE (company_id = ? OR company_id = 'default') AND tier_code = ? 
+           ORDER BY (company_id = ?) DESC
            LIMIT 1`,
-          [companyId, effectiveTierCode]
+          [companyId, effectiveTierCode, companyId]
         );
 
         let policyData: any = DEFAULT_TIERS.find((t) => t.tierCode === effectiveTierCode) || DEFAULT_TIERS[0];
@@ -1061,17 +1062,19 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           policyData.shiftEndTime = sEnd;
         }
 
-        // Fetch office settings
+        // Fetch office settings (prefer company-specific over default)
         const [settingRows]: any = await pool.query(
           `SELECT office_name, office_address, geofence_radius_meters 
            FROM company_settings 
-           WHERE company_id = ? OR company_id = 'default' LIMIT 1`,
-          [companyId]
+           WHERE company_id = ? OR company_id = 'default'
+           ORDER BY (company_id = ?) DESC
+           LIMIT 1`,
+          [companyId, companyId]
         );
 
         const officeInfo = {
-          name: settingRows?.[0]?.office_name || 'Seasons Harmony Office',
-          address: settingRows?.[0]?.office_address || '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
+          name: settingRows?.[0]?.office_name || 'Main Office',
+          address: settingRows?.[0]?.office_address || '',
           radiusMeters: Number(settingRows?.[0]?.geofence_radius_meters) || Number(policyData.allowedRadiusMeters) || 150,
         };
 

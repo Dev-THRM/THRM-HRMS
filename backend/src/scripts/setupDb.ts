@@ -24,8 +24,8 @@ async function setupDatabase() {
     console.log('⚡ [Setup] Executing schema.sql on MySQL...');
     await connection.query(sql);
 
-    console.log('✅ [Setup] Database "thrm_hrms" and all tables created successfully!');
-    console.log('🏢 [Setup] Office Geofence (150m) & Default Employees seeded.');
+    console.log('✅ [Setup] Database and all tables created successfully!');
+    console.log('🏢 [Setup] Configurable GPS Geofence & workplace policy tables ready.');
   } catch (err: any) {
     console.error('❌ [Setup] Database initialization failed:', err.message);
   } finally {

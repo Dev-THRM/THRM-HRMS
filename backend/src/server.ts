@@ -32,7 +32,7 @@ app.get('/api/health', (_req, res) => {
 // Start Server
 app.listen(PORT, async () => {
   console.log(`🚀 [Server] Running on http://localhost:${PORT}`);
-  console.log(`🛡️ [Security] 1-Device Rule: ACTIVE | GPS Geofence: 150m Mandatory`);
+  console.log(`🛡️ [Security] Configurable Device Policy & GPS Geofence: ACTIVE`);
   await testDbConnection();
 });
 

@@ -1,14 +1,15 @@
 import { Router, Request, Response } from 'express';
 import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
+import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 
 export const punchRouter = Router();
 
-// Office Geofence Defaults (Seasons Harmony, Kalyan West)
-const OFFICE_COORDS = {
-  name: 'Seasons Harmony Office',
-  latitude: Number(process.env.OFFICE_LAT) || 19.25467392,
-  longitude: Number(process.env.OFFICE_LNG) || 73.12683299,
+// Fallback office settings when DB has not been configured yet
+const DEFAULT_OFFICE_COORDS = {
+  name: 'Main Office',
+  latitude: Number(process.env.OFFICE_LAT) || 0,
+  longitude: Number(process.env.OFFICE_LNG) || 0,
   radiusMeters: Number(process.env.OFFICE_RADIUS_METERS) || 150,
 };
 
@@ -19,9 +20,23 @@ const MOCK_PUNCHES: Record<string, any[]> = {};
  * Get Office Geofence Info
  * GET /api/attendance/office
  */
-punchRouter.get('/office', async (_req: Request, res: Response) => {
+punchRouter.get('/office', async (req: Request, res: Response) => {
+  const companyId = (req.query.companyId as string) || 'default';
   if (getDbStatus()) {
     try {
+      const [settingsRows]: any = await pool.query(
+        `SELECT office_name as name, office_address as address, latitude, longitude, geofence_radius_meters as radius_meters
+         FROM company_settings
+         WHERE company_id = ? OR company_id = 'default'
+         ORDER BY (company_id = ?) DESC
+         LIMIT 1`,
+        [companyId, companyId]
+      );
+      if (settingsRows && settingsRows.length > 0) {
+        res.json({ success: true, office: settingsRows[0] });
+        return;
+      }
+
       const [rows]: any = await pool.query(
         'SELECT name, latitude, longitude, radius_meters FROM office_locations WHERE is_active = 1 LIMIT 1'
       );
@@ -33,64 +48,78 @@ punchRouter.get('/office', async (_req: Request, res: Response) => {
       console.warn('Failed reading office location from MySQL:', e);
     }
   }
-  res.json({ success: true, office: OFFICE_COORDS });
+  res.json({ success: true, office: DEFAULT_OFFICE_COORDS });
 });
 
 /**
- * Punch In / Punch Out with Mandatory 150m GPS & 1-Device Verification
+ * Punch In / Punch Out with Configurable GPS Geofence & Device Policy Verification
  * POST /api/attendance/punch
  */
 punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { employeeId, punchType, latitude, longitude, deviceId, deviceName } = req.body;
+    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh } = req.body;
 
     if (!employeeId || !punchType) {
       res.status(400).json({ success: false, message: 'Employee ID and Punch Type are required.' });
       return;
     }
 
-    if (latitude === undefined || longitude === undefined) {
+    const policy = await getEmployeePolicySettings(employeeId);
+
+    if (policy.geofenceEnforced && !isWfh && (latitude === undefined || longitude === undefined)) {
       res.status(400).json({
         success: false,
-        message: 'GPS coordinates are mandatory for employee attendance. Please allow location access.',
+        message: 'GPS coordinates are mandatory for office attendance. Please allow location access.',
       });
       return;
     }
 
-    // 1. Calculate GPS Distance to Office (150m Mandatory Geofence)
-    const distanceMeters = calculateDistanceMeters(
-      Number(latitude),
-      Number(longitude),
-      OFFICE_COORDS.latitude,
-      OFFICE_COORDS.longitude
-    );
+    if (isWfh && !policy.allowWfh) {
+      res.status(403).json({
+        success: false,
+        message: 'Work From Home (WFH) is not enabled for your workplace policy tier.',
+      });
+      return;
+    }
 
-    const isGeofenceValid = distanceMeters <= OFFICE_COORDS.radiusMeters;
+    // 1. Calculate GPS Distance to Company's Configured Office Coordinates
+    const hasConfiguredCoords = policy.officeLat !== 0 || policy.officeLng !== 0;
+    const distanceMeters =
+      hasConfiguredCoords && latitude !== undefined && longitude !== undefined
+        ? calculateDistanceMeters(Number(latitude), Number(longitude), policy.officeLat, policy.officeLng)
+        : 0;
+
+    const isGeofenceValid =
+      !policy.geofenceEnforced || Boolean(isWfh) || !hasConfiguredCoords || distanceMeters <= policy.allowedRadiusMeters;
 
     if (!isGeofenceValid) {
       res.status(403).json({
         success: false,
         geofenceBlocked: true,
         distanceMeters,
-        allowedRadiusMeters: OFFICE_COORDS.radiusMeters,
-        message: `Geofence Blocked: You are ~${Math.round(distanceMeters)}m away from office. Mobile punch requires physical presence within ${OFFICE_COORDS.radiusMeters}m of office.`,
+        allowedRadiusMeters: policy.allowedRadiusMeters,
+        message: `Geofence Blocked: You are ~${Math.round(distanceMeters)}m away from ${policy.officeName}. Punch requires presence within ${policy.allowedRadiusMeters}m.`,
       });
       return;
     }
 
-    // 2. Anti-Proxy 1-Device Check
+    // 2. Configurable Anti-Proxy Device Policy Check
     if (getDbStatus()) {
       const [userRows]: any = await pool.query(
-        'SELECT registered_device_id, registered_device_name FROM employees WHERE id = ?',
+        'SELECT id, registered_device_id, registered_device_name FROM employees WHERE id = ?',
         [employeeId]
       );
       if (userRows && userRows.length > 0) {
-        const user = userRows[0];
-        if (user.registered_device_id && user.registered_device_id !== deviceId) {
+        const deviceCheck = await verifyEmployeeDevicePolicy(
+          userRows[0],
+          deviceId,
+          policy.maxDevicesPerEmployee
+        );
+        if (!deviceCheck.allowed) {
           res.status(403).json({
             success: false,
             deviceMismatch: true,
-            message: `Anti-Proxy Security: This punch was rejected because it originated from an unregistered device. Expected: "${user.registered_device_name}".`,
+            message: deviceCheck.message,
           });
           return;
         }
@@ -112,10 +141,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           punchId,
           employeeId,
           punchType,
-          latitude,
-          longitude,
+          latitude ?? 0,
+          longitude ?? 0,
           distanceMeters,
-          1,
+          isGeofenceValid ? 1 : 0,
           deviceId || 'unknown',
           deviceName || 'Mobile',
         ]
@@ -123,12 +152,13 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
       // Maintain daily attendance_records
       const recordId = `rec-${employeeId}-${now.toISOString().split('T')[0]}`;
+      const recordStatus = isWfh ? 'WFH' : 'PRESENT';
       if (punchType === 'IN') {
         await pool.query(
           `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
-           VALUES (?, ?, CURDATE(), 'PRESENT', CURTIME())
-           ON DUPLICATE KEY UPDATE first_check_in = IFNULL(first_check_in, CURTIME()), status = 'PRESENT'`,
-          [recordId, employeeId]
+           VALUES (?, ?, CURDATE(), ?, CURTIME())
+           ON DUPLICATE KEY UPDATE first_check_in = IFNULL(first_check_in, CURTIME()), status = ?`,
+          [recordId, employeeId, recordStatus, recordStatus]
         );
       } else if (punchType === 'OUT') {
         await pool.query(

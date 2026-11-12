@@ -34,10 +34,10 @@ CREATE TABLE IF NOT EXISTS `companies` (
 CREATE TABLE IF NOT EXISTS `company_settings` (
   `id` VARCHAR(36) PRIMARY KEY,
   `company_id` VARCHAR(36) NOT NULL UNIQUE,
-  `office_name` VARCHAR(150) NOT NULL DEFAULT 'Seasons Harmony Office',
-  `office_address` VARCHAR(255) NOT NULL DEFAULT '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
-  `latitude` DECIMAL(10, 8) NOT NULL DEFAULT 19.25467392,
-  `longitude` DECIMAL(11, 8) NOT NULL DEFAULT 73.12683299,
+  `office_name` VARCHAR(150) NOT NULL DEFAULT 'Main Office',
+  `office_address` VARCHAR(255) NOT NULL DEFAULT '',
+  `latitude` DECIMAL(10, 8) NOT NULL DEFAULT 0.00000000,
+  `longitude` DECIMAL(11, 8) NOT NULL DEFAULT 0.00000000,
   `geofence_radius_meters` INT NOT NULL DEFAULT 150,
   `max_devices_per_employee` INT NOT NULL DEFAULT 1,
   `allow_device_reset_by_employee` TINYINT(1) NOT NULL DEFAULT 0,
@@ -217,20 +217,5 @@ CREATE TABLE IF NOT EXISTS `employee_leaves` (
   INDEX `idx_leave_dates` (`start_date`, `end_date`),
   FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
-
--- ============================================================
--- SEED DATA: Office Location (150m Mandatory Geofence)
--- ============================================================
-
-INSERT INTO `office_locations` (`id`, `name`, `address`, `latitude`, `longitude`, `radius_meters`, `wifi_ssid`)
-VALUES (
-  'loc-01',
-  'Seasons Harmony Office',
-  '1st FLR OFFICE NO-02 SEASONS HARMONY NR AYUSH NX KALYAN WEST Kalyan West, Maharashtra 421301',
-  19.25467392,
-  73.12683299,
-  150,
-  'THRM-Corp-5G'
-) ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `address` = VALUES(`address`), `latitude` = VALUES(`latitude`), `longitude` = VALUES(`longitude`), `radius_meters` = 150;
 
 
