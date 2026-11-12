@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import type { AttendanceRecord } from '../types';
 import { authService } from '../services/authService';
 import { getOrCreateDeviceId, getDeviceName } from '../services/deviceService';
-import { OFFICE_COORDINATES } from '../services/geoService';
+import { getCurrentGpsPosition } from '../services/geoService';
 import { API_BASE } from '../config/api';
 import { 
   AttendanceContext, 
@@ -22,8 +22,6 @@ const DEFAULT_EMPLOYEE: EmployeeProfile = {
   shift: 'General Shift',
   shiftTiming: '09:30 AM – 06:30 PM',
 };
-
-const OFFICE_NAME = 'Beturkar Pada, Kalyan';
 
 function getTodayKey(employeeId: string): string {
   return `thrm_punch_${employeeId || 'guest'}_${new Date().toISOString().split('T')[0]}`;
@@ -140,7 +138,13 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return [];
   });
 
-  // Office Location / Geofence Simulation
+  // Office Location / Geofence State
+  const [officeInfo, setOfficeInfo] = useState({
+    name: 'Main Office',
+    latitude: 0,
+    longitude: 0,
+    radiusMeters: 150,
+  });
   const [isInOfficeGeofence, setIsInOfficeGeofence] = useState<boolean>(true);
   const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number>(14);
   const [officeWifiConnected, setOfficeWifiConnected] = useState<boolean>(true);
@@ -160,10 +164,24 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   }, []);
 
-  // Fetch today's punches from MySQL backend on mount / employee change
+  // Fetch today's punches & office config from MySQL backend on mount / employee change
   useEffect(() => {
     const emp = authService.getStoredEmployee();
     if (!emp) return;
+
+    fetch(`${API_BASE}/company/config/${emp.companyId || 'default'}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.config) {
+          setOfficeInfo({
+            name: data.config.officeName || 'Main Office',
+            latitude: Number(data.config.latitude) || 0,
+            longitude: Number(data.config.longitude) || 0,
+            radiusMeters: Number(data.config.geofenceRadiusMeters) || 150,
+          });
+        }
+      })
+      .catch(() => {});
 
     // Check backend for today's punches
     fetch(`${API_BASE}/attendance/today/${emp.id}`)
@@ -233,12 +251,47 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
   };
 
+  const sendPunchToServer = async (
+    employeeId: string,
+    punchType: 'IN' | 'OUT',
+    deviceId: string,
+    deviceName: string,
+    isWfh: boolean
+  ) => {
+    let latitude = officeInfo.latitude;
+    let longitude = officeInfo.longitude;
+
+    try {
+      const pos = await getCurrentGpsPosition();
+      latitude = pos.latitude;
+      longitude = pos.longitude;
+    } catch {
+      // Fallback to configured office coordinates when browser GPS is unavailable
+    }
+
+    fetch(`${API_BASE}/attendance/punch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        employeeId,
+        punchType,
+        latitude,
+        longitude,
+        deviceId,
+        deviceName,
+        isWfh,
+      }),
+    }).catch(() => {
+      // Backend error handled gracefully
+    });
+  };
+
   // 1. Punch In
   const punchIn = (isRemote = false, _note?: string) => {
     if (!isInOfficeGeofence && !isRemote) {
       return {
         success: false,
-        message: 'You are outside the office geofence! Must be within 150m of the office.',
+        message: `You are outside the office geofence! Must be within ${officeInfo.radiusMeters}m of the office.`,
       };
     }
 
@@ -257,11 +310,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newPunch: PunchAuditItem = {
       id: `p-${nowTs}`,
       type: 'IN',
-      label: 'Punch In',
+      label: isRemote ? 'Punch In (WFH)' : 'Punch In',
       time: timeStr,
-      location: 'Office Geofence (150m Verified)',
+      location: isRemote ? 'Remote / WFH' : 'Office Geofence Verified',
       verified: true,
-      network: 'Office Network',
+      network: isRemote ? 'Remote Network' : 'Office Network',
       device: deviceName,
     };
 
@@ -279,20 +332,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Record to Backend API / MySQL
     if (emp) {
-      fetch(`${API_BASE}/attendance/punch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: emp.id,
-          punchType: 'IN',
-          latitude: OFFICE_COORDINATES.latitude,
-          longitude: OFFICE_COORDINATES.longitude,
-          deviceId,
-          deviceName,
-        }),
-      }).catch(() => {
-        // Backend error handled gracefully
-      });
+      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, isRemote);
     }
 
     return {
@@ -341,20 +381,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Record to Backend API / MySQL
     if (emp) {
-      fetch(`${API_BASE}/attendance/punch`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          employeeId: emp.id,
-          punchType: 'OUT',
-          latitude: OFFICE_COORDINATES.latitude,
-          longitude: OFFICE_COORDINATES.longitude,
-          deviceId,
-          deviceName,
-        }),
-      }).catch(() => {
-        // Handled
-      });
+      void sendPunchToServer(emp.id, 'OUT', deviceId, deviceName, false);
     }
 
     return {
@@ -459,7 +486,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         todayPunches,
         breaks,
         isInOfficeGeofence,
-        officeName: OFFICE_NAME,
+        officeName: officeInfo.name,
         currentDistanceMeters,
         officeWifiConnected,
         toggleSimulatedLocation,

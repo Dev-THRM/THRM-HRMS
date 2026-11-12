@@ -1,6 +1,6 @@
 /**
  * Real-Time GPS Geofencing Service
- * Calculates distance to office and validates mandatory 150m boundary.
+ * Calculates distance to configured office coordinates and validates geofence boundaries.
  */
 
 export interface GeofenceStatus {
@@ -14,11 +14,11 @@ export interface GeofenceStatus {
 }
 
 export const OFFICE_COORDINATES = {
-  name: 'Seasons Harmony Office',
-  address: '1st FLR OFFICE NO-02 SEASONS HARMONY NR AYUSH NX KALYAN WEST Kalyan West, Maharashtra 421301',
-  latitude: 19.25467392,
-  longitude: 73.12683299,
-  radiusMeters: 150, // Mandatory 150m geofence
+  name: 'Main Office',
+  address: '',
+  latitude: 0,
+  longitude: 0,
+  radiusMeters: 150,
 };
 
 /**

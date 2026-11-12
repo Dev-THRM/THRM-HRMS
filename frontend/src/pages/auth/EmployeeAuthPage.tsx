@@ -11,13 +11,14 @@ import {
   AlertCircle,
   Smartphone,
   MapPin,
-  Monitor,
+  Crosshair,
   CheckCircle2,
   Phone,
   ShieldCheck
 } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { companyService } from '../../services/companyService';
+import { getCurrentGpsPosition } from '../../services/geoService';
 
 interface EmployeeAuthPageProps {
   onAuthenticated: (employee: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => void;
@@ -43,9 +44,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     return stored && token ? 'pin' : 'password';
   });
 
-  // Device view preview (Desktop / Mobile switcher)
-  const [previewMode, setPreviewMode] = useState<'auto' | 'mobile' | 'desktop'>('auto');
-
   // Employee Sign In State
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -58,9 +56,10 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [compAdminEmail, setCompAdminEmail] = useState('');
   const [compAdminPassword, setCompAdminPassword] = useState('');
   const [compPhone, setCompPhone] = useState('');
-  const [compAddress, setCompAddress] = useState('1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301');
-  const [compLat, setCompLat] = useState('19.25467392');
-  const [compLng, setCompLng] = useState('73.12683299');
+  const [compAddress, setCompAddress] = useState('');
+  const [compLat, setCompLat] = useState('');
+  const [compLng, setCompLng] = useState('');
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
   const [showCompPassword, setShowCompPassword] = useState(false);
 
   // Company Sign In State
@@ -241,74 +240,28 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     }
   };
 
-  const isForcedMobile = previewMode === 'mobile';
-  const isForcedDesktop = previewMode === 'desktop';
+  const handleDetectRegisterGps = async () => {
+    setIsDetectingGps(true);
+    setErrorMessage(null);
+    try {
+      const pos = await getCurrentGpsPosition();
+      setCompLat(pos.latitude.toFixed(8));
+      setCompLng(pos.longitude.toFixed(8));
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to detect GPS coordinates. You can enter them manually.');
+    } finally {
+      setIsDetectingGps(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4 sm:p-6 lg:p-8 selection:bg-teal-500 selection:text-white font-sans text-slate-900">
-      
-      {/* Top Device View Switcher */}
-      <div className="flex justify-end max-w-4xl mx-auto w-full pb-2">
-        <div className="inline-flex items-center gap-1 bg-white border border-slate-200/80 rounded-full p-1 shadow-xs text-xs">
-          <button
-            type="button"
-            onClick={() => setPreviewMode('auto')}
-            className={`px-3 py-1 rounded-full font-medium transition-all cursor-pointer ${
-              previewMode === 'auto'
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            Auto View
-          </button>
-          <button
-            type="button"
-            onClick={() => setPreviewMode('desktop')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-full font-medium transition-all cursor-pointer ${
-              isForcedDesktop
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Monitor className="w-3.5 h-3.5" />
-            <span>Desktop</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setPreviewMode('mobile')}
-            className={`flex items-center gap-1.5 px-3 py-1 rounded-full font-medium transition-all cursor-pointer ${
-              isForcedMobile
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <Smartphone className="w-3.5 h-3.5" />
-            <span>Mobile</span>
-          </button>
-        </div>
-      </div>
 
       {/* Main Container */}
       <div className="flex-1 flex items-center justify-center">
-        <div
-          className={`w-full bg-white rounded-3xl border border-slate-200/80 shadow-xl overflow-hidden transition-all duration-300 ${
-            isForcedMobile
-              ? 'max-w-sm'
-              : isForcedDesktop
-              ? 'max-w-3xl grid grid-cols-2'
-              : 'max-w-sm md:max-w-3xl md:grid md:grid-cols-2'
-          }`}
-        >
+        <div className="w-full max-w-sm md:max-w-3xl md:grid md:grid-cols-2 bg-white rounded-3xl border border-slate-200/80 shadow-xl overflow-hidden transition-all duration-300">
           {/* DESKTOP BRAND SIDEBAR */}
-          <div
-            className={`flex-col justify-between p-8 lg:p-10 bg-gradient-to-br from-teal-50/70 via-slate-50 to-white border-r border-slate-100 ${
-              isForcedMobile
-                ? 'hidden'
-                : isForcedDesktop
-                ? 'flex'
-                : 'hidden md:flex'
-            }`}
-          >
+          <div className="hidden md:flex flex-col justify-between p-8 lg:p-10 bg-gradient-to-br from-teal-50/70 via-slate-50 to-white border-r border-slate-100">
             <div>
               <div className="flex items-center gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#0D9488] to-teal-500 text-white font-black text-base flex items-center justify-center shadow-md shadow-teal-700/20">
@@ -329,7 +282,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 <p className="text-xs text-slate-500">
                   {portalType === 'company'
                     ? 'Register your organization, set your office coordinates, and enable self-service attendance for employees.'
-                    : 'Register or sign in with your employee account to record attendance.'}
+                    : 'Sign in with your employee account to record attendance.'}
                 </p>
               </div>
 
@@ -337,16 +290,16 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 <div className="flex items-center gap-2.5 text-xs text-slate-700 bg-white/80 p-3 rounded-2xl border border-slate-200/60 shadow-xs">
                   <Building2 className="w-4 h-4 text-teal-600 shrink-0" />
                   <span className="font-semibold">
-                    {portalType === 'company' ? 'Company Code & Workspace' : 'Indiranagar & Kalyan Hubs'}
+                    {portalType === 'company' ? 'Company Code & Workspace' : 'Configured Office Workspace'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2.5 text-xs text-slate-700 bg-white/80 p-3 rounded-2xl border border-slate-200/60 shadow-xs">
                   <MapPin className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span className="font-semibold">150m Office GPS Geofence</span>
+                  <span className="font-semibold">Configurable GPS Geofence</span>
                 </div>
                 <div className="flex items-center gap-2.5 text-xs text-slate-700 bg-white/80 p-3 rounded-2xl border border-slate-200/60 shadow-xs">
                   <Smartphone className="w-4 h-4 text-teal-600 shrink-0" />
-                  <span className="font-semibold">Anti-Proxy 1-Device Rule</span>
+                  <span className="font-semibold">Configurable Device Security</span>
                 </div>
               </div>
             </div>
@@ -354,7 +307,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
             <div className="pt-6 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
               <span className="flex items-center gap-1">
                 <Building2 className="w-3.5 h-3.5" />
-                Seasons Harmony, Kalyan
+                Multi-Policy HRMS
               </span>
               <span className="text-emerald-600 font-medium">● MySQL Connected</span>
             </div>
@@ -364,15 +317,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
           <div className="p-7 sm:p-9 flex flex-col justify-center space-y-5">
             
             {/* Mobile Brand Badge */}
-            <div
-              className={`text-center space-y-2 ${
-                isForcedMobile
-                  ? 'block'
-                  : isForcedDesktop
-                  ? 'hidden'
-                  : 'block md:hidden'
-              }`}
-            >
+            <div className="block md:hidden text-center space-y-2">
               <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 text-white font-extrabold text-lg flex items-center justify-center mx-auto shadow-md shadow-teal-700/20">
                 TH
               </div>
@@ -573,14 +518,27 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
                     {/* Office Location & Coordinates */}
                     <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between px-0.5">
+                        <span className="text-[11px] font-semibold text-slate-600">Office Location & GPS</span>
+                        <button
+                          type="button"
+                          onClick={handleDetectRegisterGps}
+                          disabled={isDetectingGps}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-600 hover:text-teal-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <Crosshair className="w-3 h-3" />
+                          <span>{isDetectingGps ? 'Detecting...' : 'Detect Current GPS'}</span>
+                        </button>
+                      </div>
+
                       <div className="relative">
                         <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={compAddress}
                           onChange={(e) => setCompAddress(e.target.value)}
-                          placeholder="Office Address"
-                          className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-800 focus:bg-white focus:border-teal-500 outline-none font-medium"
+                          placeholder="Office Address (e.g. Floor, Building, City)"
+                          className="w-full pl-10 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium"
                         />
                       </div>
 
@@ -589,15 +547,15 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                           type="text"
                           value={compLat}
                           onChange={(e) => setCompLat(e.target.value)}
-                          placeholder="Latitude"
-                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-teal-500"
+                          placeholder="Latitude (e.g. 19.0760)"
+                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 placeholder:text-slate-400 outline-none focus:border-teal-500"
                         />
                         <input
                           type="text"
                           value={compLng}
                           onChange={(e) => setCompLng(e.target.value)}
-                          placeholder="Longitude"
-                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 outline-none focus:border-teal-500"
+                          placeholder="Longitude (e.g. 72.8777)"
+                          className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-slate-800 placeholder:text-slate-400 outline-none focus:border-teal-500"
                         />
                       </div>
                     </div>
@@ -898,7 +856,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
       {/* Subtle Footer */}
       <div className="text-center text-[11px] text-slate-400 py-2">
-        THRM Workplace Attendance • Seasons Harmony, Kalyan West
+        THRM Workplace Attendance • Configurable Multi-Company HRMS
       </div>
     </div>
   );

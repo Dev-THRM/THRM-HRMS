@@ -12,7 +12,6 @@ import {
   ShieldCheck, 
   Send, 
   X, 
-  Monitor, 
   Calendar,
   Hourglass,
   Sliders
@@ -65,9 +64,6 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     startBreak,
     resumeFromBreak,
   } = useAttendance();
-
-  // Preview Mode
-  const [previewMode, setPreviewMode] = useState<'auto' | 'mobile' | 'desktop'>('auto');
 
   // History & Summary State
   const [history, setHistory] = useState<AttendanceHistoryItem[]>([]);
@@ -168,8 +164,14 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   };
 
   const handleQuickPunchIn = () => {
+    if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
+      const res = punchIn(false);
+      showToast(`${res.message} (Geofence Exempt)`);
+      return;
+    }
     if (!isInOfficeGeofence) {
-      showToast('Must be within 150m office geofence to punch in');
+      const radius = effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters;
+      showToast(radius ? `Must be within ${radius}m office geofence to punch in` : 'Must be within office geofence to punch in');
       return;
     }
     const res = punchIn(false);
@@ -203,9 +205,6 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     const s = sec % 60;
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
-
-  const isForcedMobile = previewMode === 'mobile';
-  const isForcedDesktop = previewMode === 'desktop';
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-16 md:pb-0">
@@ -272,45 +271,6 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 
           {/* Right Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
-            
-            {/* View Switcher Pill */}
-            <div className="hidden lg:inline-flex items-center gap-1 bg-slate-50 border border-slate-200/80 rounded-full p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setPreviewMode('auto')}
-                className={`px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  previewMode === 'auto'
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Auto
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode('desktop')}
-                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  isForcedDesktop
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Monitor className="w-3 h-3" />
-                <span>Desktop</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode('mobile')}
-                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  isForcedMobile
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Smartphone className="w-3 h-3" />
-                <span>Mobile</span>
-              </button>
-            </div>
 
             {/* Geofence Status Pill */}
             <div className="flex items-center gap-1">
@@ -433,7 +393,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 </p>
               ) : (
                 <p className="text-xs text-slate-500 mt-1">
-                  {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')} ({effectivePolicy?.office?.name || 'Seasons Harmony Office'})
+                  {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')} ({effectivePolicy?.office?.name || 'Main Office'})
                 </p>
               )}
             </div>
@@ -636,7 +596,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     Office
                   </span>
                   <span className="font-semibold text-slate-800 text-right truncate max-w-[180px]">
-                    {effectivePolicy?.office?.name || 'Seasons Harmony Office'}
+                    {effectivePolicy?.office?.name || 'Main Office'}
                   </span>
                 </div>
 
@@ -658,7 +618,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   <span className={`font-semibold ${effectivePolicy && !effectivePolicy.geofenceEnforced ? 'text-amber-700' : 'text-emerald-700'}`}>
                     {effectivePolicy && !effectivePolicy.geofenceEnforced
                       ? 'Exempt (Flexible Leadership)'
-                      : `${effectivePolicy?.office?.radiusMeters || 150}m Mandatory GPS`}
+                      : effectivePolicy?.allowedRadiusMeters || effectivePolicy?.office?.radiusMeters
+                        ? `${effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters}m GPS Geofence`
+                        : 'GPS Geofence Active'}
                   </span>
                 </div>
 
@@ -814,7 +776,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 
       {/* Subtle Footer */}
       <footer className="text-center text-[11px] text-slate-400 py-3 border-t border-slate-200/60 bg-white hidden sm:block">
-        THRM Employee Self-Service Dashboard • Seasons Harmony, Kalyan West
+        THRM Employee Self-Service Dashboard
       </footer>
 
     </div>

@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Building2, 
   MapPin, 
   Clock, 
   Hourglass, 
@@ -43,12 +42,12 @@ interface CompanyConfigPageProps {
   onNavigate: (view: 'punch' | 'dashboard' | 'config') => void;
 }
 
-const DEFAULT_KALYAN_CONFIG: CompanyConfig = {
+const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   companyId: 'default',
-  officeName: 'Seasons Harmony Office',
-  officeAddress: '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
-  latitude: 19.25467392,
-  longitude: 73.12683299,
+  officeName: '',
+  officeAddress: '',
+  latitude: 0,
+  longitude: 0,
   geofenceRadiusMeters: 150,
   maxDevicesPerEmployee: 1,
   allowDeviceResetByEmployee: false,
@@ -74,7 +73,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   onNavigate,
 }) => {
   // Global Office & Geofence
-  const [config, setConfig] = useState<CompanyConfig>(DEFAULT_KALYAN_CONFIG);
+  const [config, setConfig] = useState<CompanyConfig>(DEFAULT_COMPANY_CONFIG);
   
   // Multi-Tier Workplace Policies
   const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>([]);
@@ -415,18 +414,6 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     }
   };
 
-  const handleResetKalyanHq = () => {
-    setConfig((prev) => ({
-      ...prev,
-      officeName: 'Seasons Harmony Office',
-      officeAddress: '1st FLR OFFICE NO-02, SEASONS HARMONY, NR AYUSH NX, KALYAN WEST, Kalyan West, Maharashtra 421301',
-      latitude: 19.25467392,
-      longitude: 73.12683299,
-      geofenceRadiusMeters: 150,
-    }));
-    showToast('Reset coordinates to Seasons Harmony, Kalyan West');
-  };
-
   const getShiftDurationHours = (start?: string, end?: string) => {
     const [startH, startM] = (start || '09:30').split(':').map(Number);
     const [endH, endM] = (end || '18:30').split(':').map(Number);
@@ -619,14 +606,6 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 <Crosshair className={`w-3.5 h-3.5 ${isDetectingGps ? 'animate-spin' : ''}`} />
                 <span>{isDetectingGps ? 'Detecting...' : 'Detect Live GPS'}</span>
               </button>
-              <button
-                type="button"
-                onClick={handleResetKalyanHq}
-                className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
-              >
-                <Building2 className="w-3.5 h-3.5 text-slate-500" />
-                <span>Kalyan HQ Preset</span>
-              </button>
             </div>
           </div>
 
@@ -635,18 +614,20 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1">Office Name</label>
               <input
                 type="text"
+                placeholder="e.g. Headquarters / Main Office"
                 value={config.officeName}
                 onChange={(e) => setConfig({ ...config, officeName: e.target.value })}
-                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Office Address</label>
               <input
                 type="text"
+                placeholder="Floor, Building, Street, City"
                 value={config.officeAddress}
                 onChange={(e) => setConfig({ ...config, officeAddress: e.target.value })}
-                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
             <div>
@@ -654,9 +635,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               <input
                 type="number"
                 step="any"
-                value={config.latitude}
+                placeholder="e.g. 19.0760"
+                value={config.latitude || ''}
                 onChange={(e) => setConfig({ ...config, latitude: parseFloat(e.target.value) || 0 })}
-                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
             <div>
@@ -664,9 +646,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               <input
                 type="number"
                 step="any"
-                value={config.longitude}
+                placeholder="e.g. 72.8777"
+                value={config.longitude || ''}
                 onChange={(e) => setConfig({ ...config, longitude: parseFloat(e.target.value) || 0 })}
-                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
           </div>
@@ -695,7 +678,15 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-xs text-slate-900">Regular Full-Time</h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">Strict 150m GPS, 9h Shift, 1-Device</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {(() => {
+                  const ft = policyTiers.find((t) => t.tierCode === 'FULL_TIME');
+                  if (!ft) return 'Configurable GPS, Shift & Device Policy';
+                  const gpsLabel = ft.geofenceEnforced ? `${ft.allowedRadiusMeters}m GPS` : 'GPS Exempt';
+                  const devLabel = ft.maxDevicesPerEmployee >= 99 ? 'Unlimited Devices' : `${ft.maxDevicesPerEmployee} Device${ft.maxDevicesPerEmployee > 1 ? 's' : ''}`;
+                  return `${gpsLabel}, ${ft.minFullDayHours}h Target, ${devLabel}`;
+                })()}
+              </p>
             </div>
           </button>
 
@@ -1046,7 +1037,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     >
                       <option value={1}>1 Device (Strict)</option>
                       <option value={2}>2 Devices (Mobile + PC)</option>
-                      <option value={3}>3 Devices (Leadership)</option>
+                      <option value={3}>3 Devices</option>
+                      <option value={5}>5 Devices</option>
+                      <option value={99}>Unlimited Devices</option>
                     </select>
                   </div>
 

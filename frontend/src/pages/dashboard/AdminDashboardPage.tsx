@@ -900,10 +900,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-teal-600" />
-                    <span>Office Geofence & Floor Monitor (Kalyan West HQ)</span>
+                    <span>Office Geofence & Floor Monitor</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Live tracking of on-site staff within 150m geofence vs approved remote/WFH workers.
+                    Live tracking of on-site staff within your configured office geofence vs approved remote/WFH workers.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
@@ -1427,7 +1427,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       {/* FOOTER */}
       <footer className="bg-white border-t border-slate-200 py-3 text-center text-xs text-slate-400 hidden sm:block">
-        THRM Enterprise HRMS • Seasons Harmony HQ, Kalyan West • High Integrity Anti-Proxy Engine
+        THRM Enterprise HRMS • Anti-Proxy & Policy Attendance Engine
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}

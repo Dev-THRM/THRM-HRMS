@@ -11,7 +11,6 @@ import {
   Building2,
   Clock,
   ShieldCheck,
-  Monitor,
   Sliders,
   CalendarDays,
   Crown,
@@ -20,7 +19,7 @@ import {
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { getDeviceName } from '../../services/deviceService';
-import { OFFICE_COORDINATES, calculateDistance, getCurrentGpsPosition } from '../../services/geoService';
+import { calculateDistance, getCurrentGpsPosition } from '../../services/geoService';
 import { companyService } from '../../services/companyService';
 
 interface EmployeePunchPageProps {
@@ -54,9 +53,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const [liveDate, setLiveDate] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
 
-  // Forced preview toggle (desktop vs mobile preview on desktop screens)
-  const [previewMode, setPreviewMode] = useState<'auto' | 'mobile' | 'desktop'>('auto');
-
   // Geofence state
   const [isInsideGeofence, setIsInsideGeofence] = useState<boolean>(true);
   const [isLocating, setIsLocating] = useState<boolean>(false);
@@ -64,12 +60,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   // Office configuration state (dynamically loaded from company settings)
   const [officeConfig, setOfficeConfig] = useState({
-    name: OFFICE_COORDINATES.name,
-    address: OFFICE_COORDINATES.address,
-    latitude: OFFICE_COORDINATES.latitude,
-    longitude: OFFICE_COORDINATES.longitude,
-    radiusMeters: OFFICE_COORDINATES.radiusMeters,
-    shiftTiming: '09:30 AM – 06:30 PM',
+    name: 'Main Office',
+    address: '',
+    latitude: 0,
+    longitude: 0,
+    radiusMeters: 150,
+    shiftTiming: '09:30 – 18:30',
   });
 
   // Effective Policy for logged-in employee (Full-Time, Intern, Director)
@@ -93,14 +89,15 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     const compId = authenticatedEmployee.companyId || 'default';
     companyService.getCompanyConfig(compId).then((res) => {
       if (res.success && res.config) {
-        setOfficeConfig({
-          name: res.config.officeName || OFFICE_COORDINATES.name,
-          address: res.config.officeAddress || OFFICE_COORDINATES.address,
-          latitude: res.config.latitude || OFFICE_COORDINATES.latitude,
-          longitude: res.config.longitude || OFFICE_COORDINATES.longitude,
-          radiusMeters: res.config.geofenceRadiusMeters || OFFICE_COORDINATES.radiusMeters,
-          shiftTiming: `${res.config.shiftStartTime || '09:30'} – ${res.config.shiftEndTime || '18:30'}`,
-        });
+        setOfficeConfig((prev) => ({
+          ...prev,
+          name: res.config!.officeName || 'Main Office',
+          address: res.config!.officeAddress || '',
+          latitude: res.config!.latitude || 0,
+          longitude: res.config!.longitude || 0,
+          radiusMeters: res.config!.geofenceRadiusMeters || prev.radiusMeters,
+          shiftTiming: `${res.config!.shiftStartTime || '09:30'} – ${res.config!.shiftEndTime || '18:30'}`,
+        }));
       }
     }).catch(() => {});
 
@@ -108,12 +105,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id).then((res) => {
         if (res.success && res.effectivePolicy) {
           setEffectivePolicy(res.effectivePolicy);
-          if (res.effectivePolicy.shiftStartTime && res.effectivePolicy.shiftEndTime) {
-            setOfficeConfig((prev) => ({
-              ...prev,
-              shiftTiming: `${res.effectivePolicy.shiftStartTime} – ${res.effectivePolicy.shiftEndTime}`,
-            }));
-          }
+          setOfficeConfig((prev) => ({
+            ...prev,
+            radiusMeters: res.effectivePolicy.allowedRadiusMeters ?? prev.radiusMeters,
+            shiftTiming:
+              res.effectivePolicy.shiftStartTime && res.effectivePolicy.shiftEndTime
+                ? `${res.effectivePolicy.shiftStartTime} – ${res.effectivePolicy.shiftEndTime}`
+                : prev.shiftTiming,
+          }));
           if (!res.effectivePolicy.geofenceEnforced) {
             setIsInsideGeofence(true);
           }
@@ -214,9 +213,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const isForcedMobile = previewMode === 'mobile';
-  const isForcedDesktop = previewMode === 'desktop';
-
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-16 sm:pb-0">
       
@@ -284,45 +280,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
           {/* Center/Right Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
-            
-            {/* View Switcher Pill */}
-            <div className="hidden lg:inline-flex items-center gap-1 bg-slate-50 border border-slate-200/80 rounded-full p-1 text-xs">
-              <button
-                type="button"
-                onClick={() => setPreviewMode('auto')}
-                className={`px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  previewMode === 'auto'
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Auto
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode('desktop')}
-                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  isForcedDesktop
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Monitor className="w-3 h-3" />
-                <span>Desktop</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPreviewMode('mobile')}
-                className={`flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium transition-all cursor-pointer ${
-                  isForcedMobile
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Smartphone className="w-3 h-3" />
-                <span>Mobile</span>
-              </button>
-            </div>
 
             {/* Geofence Status Pill */}
             <div className="flex items-center gap-1">
@@ -381,26 +338,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       {/* MAIN BODY: ADAPTS RESPONSIVELY TO DESKTOP & MOBILE */}
       <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 md:py-8 flex flex-col justify-center">
         
-        <div
-          className={`w-full mx-auto transition-all duration-300 ${
-            isForcedMobile
-              ? 'max-w-sm space-y-4'
-              : isForcedDesktop
-              ? 'grid grid-cols-12 gap-6'
-              : 'grid grid-cols-1 md:grid-cols-12 gap-6 max-w-sm md:max-w-5xl'
-          }`}
-        >
+        <div className="w-full mx-auto transition-all duration-300 grid grid-cols-1 md:grid-cols-12 gap-6 max-w-sm md:max-w-5xl">
 
           {/* MAIN PUNCH ACTION CARD (Spans full on mobile, 7 cols on desktop) */}
-          <div
-            className={`bg-white rounded-3xl border border-slate-200/80 shadow-xl p-6 sm:p-8 flex flex-col justify-between text-center relative overflow-hidden ${
-              isForcedMobile
-                ? 'w-full'
-                : isForcedDesktop
-                ? 'col-span-7 lg:col-span-8 min-h-[460px]'
-                : 'w-full md:col-span-7 lg:col-span-8 md:min-h-[460px]'
-            }`}
-          >
+          <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xl p-6 sm:p-8 flex flex-col justify-between text-center relative overflow-hidden w-full md:col-span-7 lg:col-span-8 md:min-h-[460px]">
             {/* Live Clock Header */}
             <div className="space-y-1">
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">{liveDate}</p>
@@ -422,7 +363,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     {effectivePolicy.tierCode === 'DIRECTOR' ? (
                       <>
                         <Crown className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Director Tier • Geofence Exempt</span>
+                        <span>
+                          Director Tier • {effectivePolicy.geofenceEnforced ? `${effectivePolicy.allowedRadiusMeters}m Geofence` : 'Geofence Exempt'}
+                        </span>
                       </>
                     ) : effectivePolicy.tierCode === 'INTERN' ? (
                       <>
@@ -432,7 +375,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     ) : (
                       <>
                         <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-                        <span>Full-Time Staff • 8.0h Target</span>
+                        <span>Full-Time Staff • {effectivePolicy.minFullDayHours}h Target</span>
                       </>
                     )}
                   </span>
@@ -463,7 +406,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </button>
 
                   <p className="text-xs font-semibold text-slate-500">
-                    {isInsideGeofence ? '● Within office boundary' : '● Outside office boundary (150m required)'}
+                    {isInsideGeofence ? '● Within office boundary' : `● Outside office boundary (${officeConfig.radiusMeters}m required)`}
                   </p>
                 </div>
               )}
@@ -559,15 +502,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           </div>
 
           {/* SIDE INFORMATION & TIMELINE PANEL (Desktop right column, Mobile lower stack) */}
-          <div
-            className={`space-y-4 ${
-              isForcedMobile
-                ? 'w-full'
-                : isForcedDesktop
-                ? 'col-span-5 lg:col-span-4'
-                : 'w-full md:col-span-5 lg:col-span-4'
-            }`}
-          >
+          <div className="space-y-4 w-full md:col-span-5 lg:col-span-4">
             
             {/* Device & Location Status Card */}
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
