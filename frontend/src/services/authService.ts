@@ -1,4 +1,5 @@
 import { getOrCreateDeviceId, getDeviceName } from './deviceService';
+import { API_BASE } from '../config/api';
 
 export interface AuthenticatedEmployee {
   id: string;
@@ -24,8 +25,6 @@ export interface AuthState {
   hasPin: boolean;
   isLockedWithPin: boolean;
 }
-
-const API_BASE = 'http://localhost:5000/api';
 
 const TOKEN_KEY = 'thrm_auth_token';
 const EMPLOYEE_KEY = 'thrm_auth_employee';
@@ -118,7 +117,7 @@ export const authService = {
 
       return { success: false, message: res.message || 'Registration failed.' };
     } catch {
-      return { success: false, message: 'Could not connect to backend server. Make sure the server is running on port 5000.' };
+      return { success: false, message: `Could not connect to backend server at ${API_BASE}` };
     }
   },
 
@@ -155,7 +154,7 @@ export const authService = {
     } catch {
       return {
         success: false,
-        message: 'Could not connect to backend server at http://localhost:5000.',
+        message: `Could not connect to backend server at ${API_BASE}`,
       };
     }
   },

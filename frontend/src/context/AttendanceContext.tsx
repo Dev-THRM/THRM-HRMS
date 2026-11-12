@@ -3,6 +3,7 @@ import type { AttendanceRecord } from '../types';
 import { authService } from '../services/authService';
 import { getOrCreateDeviceId, getDeviceName } from '../services/deviceService';
 import { OFFICE_COORDINATES } from '../services/geoService';
+import { API_BASE } from '../config/api';
 import { 
   AttendanceContext, 
   type PunchState, 
@@ -10,8 +11,6 @@ import {
   type BreakRecord, 
   type EmployeeProfile 
 } from './AttendanceContextValue';
-
-const API_BASE = 'http://localhost:5000/api';
 
 const DEFAULT_EMPLOYEE: EmployeeProfile = {
   id: '',

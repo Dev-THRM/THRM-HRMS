@@ -21,6 +21,7 @@ import type { AuthenticatedEmployee } from '../../services/authService';
 import { useAttendance } from '../../context/useAttendance';
 import { getDeviceName } from '../../services/deviceService';
 import { companyService } from '../../services/companyService';
+import { API_BASE } from '../../config/api';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -46,8 +47,6 @@ interface AttendanceSummary {
   onTimeRate: string;
   shift: string;
 }
-
-const API_BASE = 'http://localhost:5000/api';
 
 export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   authenticatedEmployee,

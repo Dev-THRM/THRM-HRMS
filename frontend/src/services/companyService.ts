@@ -1,3 +1,5 @@
+import { API_BASE } from '../config/api';
+
 export interface CompanyConfig {
   companyId: string;
   officeName: string;
@@ -200,7 +202,6 @@ export interface CompanyAdmin {
   role: 'ADMIN';
 }
 
-const API_BASE = 'http://localhost:5000/api';
 const COMPANY_TOKEN_KEY = 'thrm_company_token';
 const COMPANY_DATA_KEY = 'thrm_company_data';
 const COMPANY_ADMIN_KEY = 'thrm_company_admin';
