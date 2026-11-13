@@ -28,9 +28,7 @@ interface EmployeeAuthPageProps {
 
 export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthenticated }) => {
   const [rememberedEmployee, setRememberedEmployee] = useState<AuthenticatedEmployee | null>(() => {
-    const stored = authService.getStoredEmployee();
-    const token = authService.getToken();
-    return stored && token ? stored : null;
+    return authService.getRememberedEmployee();
   });
 
   // Portal Mode: 'employee' or 'company'
@@ -39,11 +37,11 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   // Company Tabs: 'register' | 'signin'
   const [companyTab, setCompanyTab] = useState<'register' | 'signin'>('register');
 
-  // Employee Sign In mode: password or PIN
+  // Employee Sign In mode: defaults to PIN if a user is remembered on this device
   const [authMode, setAuthMode] = useState<'password' | 'pin'>(() => {
-    const stored = authService.getStoredEmployee();
-    const token = authService.getToken();
-    return stored && token ? 'pin' : 'password';
+    const remembered = authService.getRememberedEmployee();
+    const hasPin = authService.hasPinConfigured();
+    return remembered && hasPin ? 'pin' : 'password';
   });
 
   // Employee Sign In State
@@ -99,11 +97,13 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     setIsLoading(false);
 
     if (result.success && result.data) {
-      if (!authService.hasPinConfigured()) {
-        setRememberedEmployee(result.data);
-        setIsSettingPin(true);
-      } else {
+      setRememberedEmployee(result.data);
+      // If user already has a PIN in database OR on device, proceed directly!
+      if (result.hasPin || authService.hasPinConfigured()) {
         onAuthenticated(result.data);
+      } else {
+        // First-time setup: prompt once to configure 4-digit quick PIN
+        setIsSettingPin(true);
       }
     } else {
       const msg = result.message || '';
@@ -233,7 +233,10 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     if (updated.length === 4) {
       const pinStr = updated.join('');
       if (rememberedEmployee) {
+        setIsLoading(true);
         await authService.setPin(rememberedEmployee.id, pinStr);
+        setIsLoading(false);
+        setIsSettingPin(false);
         onAuthenticated(rememberedEmployee);
       }
     }
@@ -675,15 +678,15 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                   <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                     {isSettingPin
                       ? 'Create 4-Digit PIN'
-                      : authMode === 'pin'
-                      ? 'Enter PIN'
+                      : authMode === 'pin' && rememberedEmployee
+                      ? `Welcome, ${rememberedEmployee.name.split(' ')[0]}!`
                       : 'Employee Sign In'}
                   </h1>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {isSettingPin
                       ? 'Set 4 digits for instant unlock next time'
-                      : authMode === 'pin'
-                      ? 'Enter your 4-digit PIN'
+                      : authMode === 'pin' && rememberedEmployee
+                      ? 'Enter your 4-digit PIN to sign in'
                       : 'Enter credentials to mark attendance'}
                   </p>
                 </div>
@@ -742,7 +745,20 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                   </div>
                 ) : authMode === 'pin' && rememberedEmployee ? (
                   /* FLOW 2: PIN UNLOCK */
-                  <div className="space-y-6 text-center">
+                  <div className="space-y-5 text-center">
+                    {/* User Profile Badge */}
+                    <div className="flex flex-col items-center gap-1.5 -mt-1">
+                      <div className="w-13 h-13 rounded-2xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 text-white font-extrabold text-base flex items-center justify-center shadow-md shadow-teal-700/20">
+                        {rememberedEmployee.avatarText || rememberedEmployee.name.substring(0, 2).toUpperCase()}
+                      </div>
+                      <div>
+                        <h3 className="font-bold text-slate-900 text-sm leading-snug">{rememberedEmployee.name}</h3>
+                        <p className="text-[11px] text-slate-400 font-medium">
+                          {rememberedEmployee.employeeCode} {rememberedEmployee.designation ? `• ${rememberedEmployee.designation}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
                     <div className="flex justify-center gap-3">
                       {[0, 1, 2, 3].map((idx) => (
                         <div
@@ -792,6 +808,9 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                         type="button"
                         onClick={() => {
                           setAuthMode('password');
+                          if (rememberedEmployee.email) {
+                            setIdentifier(rememberedEmployee.email);
+                          }
                           setErrorMessage(null);
                         }}
                         className="text-teal-600 font-semibold hover:underline cursor-pointer"
@@ -802,9 +821,13 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       <button
                         type="button"
                         onClick={() => {
-                          authService.logout();
+                          authService.clearRememberedEmployee();
                           setRememberedEmployee(null);
                           setAuthMode('password');
+                          setPinDigits([]);
+                          setIdentifier('');
+                          setPassword('');
+                          setErrorMessage(null);
                         }}
                         className="text-slate-400 hover:text-slate-600 cursor-pointer"
                       >
@@ -876,7 +899,19 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       <ArrowRight className="w-4 h-4" />
                     </button>
 
-                    <div className="text-center pt-2 space-y-1">
+                    <div className="text-center pt-2 space-y-2">
+                      {rememberedEmployee && authService.hasPinConfigured() && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAuthMode('pin');
+                            setErrorMessage(null);
+                          }}
+                          className="text-xs text-teal-700 font-semibold hover:underline block mx-auto cursor-pointer"
+                        >
+                          ← Unlock with 4-Digit PIN instead
+                        </button>
+                      )}
                       <p className="text-[11px] text-slate-400">
                         Don't have login credentials?{' '}
                         <span className="text-slate-600 font-medium">

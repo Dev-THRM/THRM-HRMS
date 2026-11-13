@@ -28,15 +28,17 @@ export interface AuthState {
 
 const TOKEN_KEY = 'thrm_auth_token';
 const EMPLOYEE_KEY = 'thrm_auth_employee';
+const REMEMBERED_KEY = 'thrm_remembered_employee';
+const HAS_PIN_KEY = 'thrm_auth_has_pin';
 const PIN_KEY = 'thrm_auth_pin_code';
 
 export const authService = {
-  // Get stored token
+  // Get active session token
   getToken(): string | null {
     return localStorage.getItem(TOKEN_KEY);
   },
 
-  // Get stored employee profile
+  // Get active session employee profile
   getStoredEmployee(): AuthenticatedEmployee | null {
     const raw = localStorage.getItem(EMPLOYEE_KEY);
     if (!raw) return null;
@@ -47,33 +49,55 @@ export const authService = {
     }
   },
 
-  // Check if PIN is configured
-  hasPinConfigured(): boolean {
-    return Boolean(localStorage.getItem(PIN_KEY));
+  // Get remembered employee on this device (persists across logout for quick PIN unlock)
+  getRememberedEmployee(): AuthenticatedEmployee | null {
+    const raw = localStorage.getItem(REMEMBERED_KEY) || localStorage.getItem(EMPLOYEE_KEY);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
   },
 
-  // Get stored PIN
+  // Check if PIN is configured for the remembered employee
+  hasPinConfigured(): boolean {
+    return localStorage.getItem(HAS_PIN_KEY) === 'true' || Boolean(localStorage.getItem(PIN_KEY));
+  },
+
+  // Get stored PIN (fallback)
   getStoredPin(): string | null {
     return localStorage.getItem(PIN_KEY);
   },
 
   // Save session to localStorage
-  saveSession(token: string, employee: AuthenticatedEmployee, pin?: string) {
+  saveSession(token: string, employee: AuthenticatedEmployee, pin?: string, hasPin?: boolean) {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(employee));
+    // Persist remembered employee on this device for Quick PIN unlock
+    localStorage.setItem(REMEMBERED_KEY, JSON.stringify(employee));
+    if (hasPin !== undefined) {
+      localStorage.setItem(HAS_PIN_KEY, hasPin ? 'true' : 'false');
+    }
     if (pin) {
       localStorage.setItem(PIN_KEY, pin);
+      localStorage.setItem(HAS_PIN_KEY, 'true');
     }
   },
 
-  // Clear session (Logout)
-  // NOTE: We intentionally do NOT delete the per-employee punch cache on logout.
-  // Each employee's punch state is keyed by their own ID, so there is no bleed-over
-  // between accounts. The backend MySQL is the source of truth; the cache is only
-  // a UI performance hint that is overridden by the backend fetch on the next login.
+  // Clear active session (Logout)
+  // Keeps remembered employee on this device so they can unlock with their existing PIN
   logout() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(EMPLOYEE_KEY);
+  },
+
+  // Explicitly forget employee on this device (Switch Account)
+  clearRememberedEmployee() {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(EMPLOYEE_KEY);
+    localStorage.removeItem(REMEMBERED_KEY);
+    localStorage.removeItem(HAS_PIN_KEY);
     localStorage.removeItem(PIN_KEY);
   },
 
@@ -123,7 +147,7 @@ export const authService = {
   /**
    * 1. Initial Login (Work Email / Code + Password)
    */
-  async login(identifier: string, password: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; deviceMismatch?: boolean }> {
+  async login(identifier: string, password: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; hasPin?: boolean; deviceMismatch?: boolean }> {
     const deviceId = getOrCreateDeviceId();
     const deviceName = getDeviceName();
 
@@ -141,8 +165,9 @@ export const authService = {
           ...res.employee,
           avatarText: res.employee.name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
         };
-        this.saveSession(res.token, emp);
-        return { success: true, message: res.message, data: emp };
+        const hasPin = Boolean(res.hasPin);
+        this.saveSession(res.token, emp, undefined, hasPin);
+        return { success: true, message: res.message, data: emp, hasPin };
       }
 
       return {
@@ -204,6 +229,7 @@ export const authService = {
    */
   async setPin(employeeId: string, pin: string): Promise<{ success: boolean; message: string }> {
     localStorage.setItem(PIN_KEY, pin);
+    localStorage.setItem(HAS_PIN_KEY, 'true');
     try {
       await fetch(`${API_BASE}/auth/set-pin`, {
         method: 'POST',
