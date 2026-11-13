@@ -543,7 +543,7 @@ authRouter.post('/forgot-password', async (req: Request, res: Response): Promise
 
     // Build the reset link pointing at the frontend
     const requestOrigin = req.get('origin');
-    const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://aqua-cobra-498785.hostingersite.com').replace(/\/+$/, '');
+    const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
     const resetLink = `${frontendUrl}?action=reset-password&token=${resetToken}`;
 
     await sendPasswordResetEmail(user.email, user.name, resetLink);

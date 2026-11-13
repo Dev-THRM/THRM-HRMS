@@ -431,7 +431,14 @@ export const companyService = {
   /**
    * Onboard / Register New Employee by Company Admin
    */
-  async createCompanyEmployee(companyId: string, data: OnboardEmployeePayload): Promise<{ success: boolean; employee?: CompanyEmployee; message: string }> {
+  async createCompanyEmployee(companyId: string, data: OnboardEmployeePayload): Promise<{
+    success: boolean;
+    employee?: CompanyEmployee;
+    emailSent?: boolean;
+    emailError?: string;
+    changePasswordUrl?: string;
+    message: string;
+  }> {
     try {
       const response = await fetch(`${API_BASE}/company/employees/create`, {
         method: 'POST',

@@ -102,6 +102,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     shiftStart?: string;
     shiftEnd?: string;
     initialPassword: string;
+    emailSent?: boolean;
+    changePasswordUrl?: string;
   } | null>(null);
 
   const [onboardForm, setOnboardForm] = useState({
@@ -335,7 +337,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     try {
       const res = await companyService.createCompanyEmployee(companyId, onboardForm);
       if (res.success && res.employee) {
-        showToast(`Employee "${res.employee.name}" onboarded successfully!`);
+        showToast(res.message || `Employee "${res.employee.name}" onboarded successfully!`);
         setEmployees((prev) => [...prev, res.employee!]);
         setNewlyOnboarded({
           name: res.employee.name,
@@ -346,6 +348,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           shiftStart: res.employee.shiftStart,
           shiftEnd: res.employee.shiftEnd,
           initialPassword: onboardForm.initialPassword || 'Welcome@123',
+          emailSent: res.emailSent,
+          changePasswordUrl: res.changePasswordUrl,
         });
         // reset form for subsequent entries
         setOnboardForm({
@@ -390,7 +394,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
   const handleCopyCredentials = () => {
     if (!newlyOnboarded) return;
-    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${newlyOnboarded.shiftStart || '09:30'} - ${newlyOnboarded.shiftEnd || '18:30'}\nLogin at: ${window.location.origin}`;
+    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${newlyOnboarded.shiftStart || '09:30'} - ${newlyOnboarded.shiftEnd || '18:30'}${newlyOnboarded.changePasswordUrl ? `\nChange Password Link: ${newlyOnboarded.changePasswordUrl}` : ''}\nLogin at: ${window.location.origin}`;
     navigator.clipboard.writeText(credText);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2500);
@@ -1415,9 +1419,32 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     </div>
                     <h3 className="text-lg font-bold text-slate-900">Employee Onboarded Successfully!</h3>
                     <p className="text-xs text-slate-500">
-                      The employee account has been created and mapped to their workplace policy. Share these credentials with the employee.
+                      The employee account has been created and mapped to their workplace policy.
                     </p>
                   </div>
+
+                  {/* Email Delivery Status Banner */}
+                  {newlyOnboarded.emailSent ? (
+                    <div className="bg-emerald-50 border border-emerald-200/90 rounded-2xl p-3.5 text-xs text-emerald-950 flex items-start gap-2.5">
+                      <Mail className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-emerald-900">Welcome Email Sent!</span>
+                        <p className="text-[11px] text-emerald-800 mt-0.5 leading-relaxed">
+                          An automated welcome email with login credentials and a direct password setup link was sent to <strong>{newlyOnboarded.email}</strong>.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs text-slate-700 flex items-start gap-2.5">
+                      <Mail className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold text-slate-900">Account Credentials Ready</span>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          You can copy and share the credentials and password change link below with the employee.
+                        </p>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Credentials Box */}
                   <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-3 font-sans">
@@ -1458,6 +1485,18 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         </span>
                       </div>
                     </div>
+
+                    {newlyOnboarded.changePasswordUrl && (
+                      <div className="pt-2 border-t border-slate-200/60">
+                        <span className="text-[10px] text-slate-400 block font-medium">Password Setup Link (Valid 7 Days)</span>
+                        <input
+                          type="text"
+                          readOnly
+                          value={newlyOnboarded.changePasswordUrl}
+                          className="w-full mt-1 text-[11px] font-mono bg-white border border-slate-200 rounded-lg px-2 py-1 text-teal-800 select-all"
+                        />
+                      </div>
+                    )}
 
                     <div className="pt-2 border-t border-slate-200/60 text-[11px] text-slate-500 flex items-center gap-1.5">
                       <Smartphone className="w-3.5 h-3.5 text-teal-600 shrink-0" />

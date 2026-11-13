@@ -1,7 +1,9 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
+import { sendEmployeeOnboardingEmail } from '../utils/mailer';
 
 export const companyRouter = Router();
 
@@ -1263,9 +1265,71 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
         ]
       );
 
+      // 8. Generate a 7-day secure token so the employee can set/change their own password
+      let changePasswordUrl = '';
+      let emailSent = false;
+      let emailError: string | null = null;
+
+      try {
+        await pool.query(`
+          CREATE TABLE IF NOT EXISTS password_reset_tokens (
+            id VARCHAR(36) PRIMARY KEY,
+            employee_id VARCHAR(36) NOT NULL,
+            token_hash VARCHAR(64) NOT NULL UNIQUE,
+            expires_at DATETIME NOT NULL,
+            used TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_token (token_hash),
+            INDEX idx_employee (employee_id)
+          ) ENGINE=InnoDB
+        `);
+
+        const setupToken = crypto.randomBytes(32).toString('hex');
+        const tokenHash = crypto.createHash('sha256').update(setupToken).digest('hex');
+        const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+
+        await pool.query(
+          'INSERT INTO password_reset_tokens (id, employee_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+          [`prt-${Date.now()}-${Math.floor(Math.random() * 1000)}`, employeeId, tokenHash, expiresAt]
+        );
+
+        const requestOrigin = req.get('origin');
+        const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
+        changePasswordUrl = `${frontendUrl}?action=reset-password&token=${setupToken}`;
+        const loginUrl = frontendUrl;
+
+        // 9. Send welcome onboarding email with credentials & password setup link
+        try {
+          await sendEmployeeOnboardingEmail({
+            toEmail: cleanEmail,
+            employeeName: cleanName,
+            employeeCode,
+            initialPassword: finalPassword,
+            department: finalDept,
+            designation: finalDesig,
+            shiftTiming: `${shiftStartTime.substring(0, 5)} - ${shiftEndTime.substring(0, 5)}`,
+            policyTier: cleanTier,
+            loginUrl,
+            changePasswordUrl,
+          });
+          emailSent = true;
+          console.log(`✉️ [Onboarding] Welcome email with credentials & password link delivered to ${cleanEmail}`);
+        } catch (mailErr: any) {
+          emailError = mailErr?.message || 'Email delivery failed';
+          console.warn(`⚠️ [Onboarding] Welcome email could not be sent to ${cleanEmail}:`, emailError);
+        }
+      } catch (tokenErr) {
+        console.warn('⚠️ [Onboarding] Token setup error:', tokenErr);
+      }
+
       res.status(201).json({
         success: true,
-        message: `Employee "${cleanName}" onboarded successfully as ${finalDesig}!`,
+        message: emailSent
+          ? `Employee "${cleanName}" onboarded successfully! Welcome email sent to ${cleanEmail}.`
+          : `Employee "${cleanName}" onboarded successfully as ${finalDesig}!`,
+        emailSent,
+        emailError,
+        changePasswordUrl: changePasswordUrl || undefined,
         employee: {
           id: employeeId,
           companyId: targetCompanyId,
@@ -1290,9 +1354,16 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
     // In-memory fallback
     const employeeId = `emp-${Date.now()}`;
     const employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const setupToken = crypto.randomBytes(32).toString('hex');
+    const requestOrigin = req.get('origin');
+    const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
+    const changePasswordUrl = `${frontendUrl}?action=reset-password&token=${setupToken}`;
+
     res.status(201).json({
       success: true,
       message: `Employee "${cleanName}" onboarded (offline simulation)!`,
+      emailSent: false,
+      changePasswordUrl,
       employee: {
         id: employeeId,
         companyId: companyId || 'comp-default',
