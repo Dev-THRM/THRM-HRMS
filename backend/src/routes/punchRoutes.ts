@@ -103,12 +103,44 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    // 2. Configurable Anti-Proxy Device Policy Check
+    // 2. Configurable Anti-Proxy Device Policy Check & Account Resolution
     if (getDbStatus()) {
-      const [userRows]: any = await pool.query(
+      let [userRows]: any = await pool.query(
         'SELECT id, registered_device_id, registered_device_name FROM employees WHERE id = ?',
         [employeeId]
       );
+
+      // If user is a Company Admin punching in, ensure they exist in employees table so foreign key succeeds
+      if (!userRows || userRows.length === 0) {
+        const [compRows]: any = await pool.query(
+          'SELECT id, company_name, admin_name, admin_email, phone, password_hash FROM companies WHERE id = ? OR id = ? LIMIT 1',
+          [employeeId, employeeId.replace(/^admin-/, '')]
+        );
+        if (compRows && compRows.length > 0) {
+          const comp = compRows[0];
+          await pool.query(
+            `INSERT INTO employees (
+              id, company_id, employee_code, name, email, phone,
+              password_hash, department, designation, policy_tier_code,
+              role, status, shift_name, shift_start, shift_end,
+              registered_device_id, registered_device_name, device_registered_at
+            ) VALUES (?, ?, 'ADMIN', ?, ?, ?, ?, 'Management', 'Company Owner & Admin', 'DIRECTOR', 'ADMIN', 'ACTIVE', 'Leadership Flexible Shift', '09:30:00', '18:30:00', ?, ?, NOW())
+            ON DUPLICATE KEY UPDATE name = VALUES(name)`,
+            [
+              employeeId,
+              comp.id,
+              comp.admin_name,
+              comp.admin_email,
+              comp.phone || `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`,
+              comp.password_hash || '$2a$10$defaultAdminPasswordHash',
+              deviceId || null,
+              deviceName || 'Admin Device',
+            ]
+          );
+          userRows = [{ id: employeeId, registered_device_id: deviceId, registered_device_name: deviceName }];
+        }
+      }
+
       if (userRows && userRows.length > 0) {
         const deviceCheck = await verifyEmployeeDevicePolicy(
           userRows[0],
@@ -201,7 +233,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     });
   } catch (err: any) {
     console.error('Punch endpoint error:', err);
-    res.status(500).json({ success: false, message: 'Server error processing attendance punch.' });
+    res.status(500).json({ success: false, message: err?.sqlMessage || err?.message || 'Server error processing attendance punch.' });
   }
 });
 

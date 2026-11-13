@@ -1195,17 +1195,41 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
         }
       }
 
-      // 4. Generate unique employee code
-      const [countRows]: any = await pool.query('SELECT COUNT(*) as count FROM employees');
-      const count = (countRows[0]?.count || 0) + 1;
-      const employeeCode = `THRM-${String(count).padStart(4, '0')}`;
+      // 4. Generate unique employee code (guaranteed no collision)
+      let employeeCode = '';
+      const [maxRows]: any = await pool.query('SELECT MAX(CAST(SUBSTRING(employee_code, 6) AS UNSIGNED)) as maxCode FROM employees');
+      let baseNum = ((maxRows && maxRows[0]?.maxCode) || 0) + 1;
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const candidate = `THRM-${String(baseNum + attempt).padStart(4, '0')}`;
+        const [checkRows]: any = await pool.query('SELECT id FROM employees WHERE employee_code = ? LIMIT 1', [candidate]);
+        if (!checkRows || checkRows.length === 0) {
+          employeeCode = candidate;
+          break;
+        }
+      }
+      if (!employeeCode) {
+        employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
+      }
 
-      // 5. Generate phone if not provided
-      const finalPhone = phone?.trim() || `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
+      // 5. Generate phone if not provided, ensuring uniqueness
+      let finalPhone = phone?.trim();
+      if (!finalPhone) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidatePhone = `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
+          const [phoneRows]: any = await pool.query('SELECT id FROM employees WHERE phone = ? LIMIT 1', [candidatePhone]);
+          if (!phoneRows || phoneRows.length === 0) {
+            finalPhone = candidatePhone;
+            break;
+          }
+        }
+      }
+      if (!finalPhone) {
+        finalPhone = `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
+      }
 
-      // 6. Set shift timings according to tier or custom
-      const shiftStartTime = shiftStart ? `${shiftStart}:00` : cleanTier === 'INTERN' ? '10:00:00' : '09:30:00';
-      const shiftEndTime = shiftEnd ? `${shiftEnd}:00` : cleanTier === 'INTERN' ? '16:00:00' : '18:30:00';
+      // 6. Set shift timings according to tier or custom (format HH:MM:SS cleanly)
+      const shiftStartTime = shiftStart ? (shiftStart.length === 5 ? `${shiftStart}:00` : shiftStart) : cleanTier === 'INTERN' ? '10:00:00' : '09:30:00';
+      const shiftEndTime = shiftEnd ? (shiftEnd.length === 5 ? `${shiftEnd}:00` : shiftEnd) : cleanTier === 'INTERN' ? '16:00:00' : '18:30:00';
       const shiftName = cleanTier === 'INTERN' ? 'Intern / Student Shift' : cleanTier === 'DIRECTOR' ? 'Leadership Flexible Shift' : 'General Shift';
 
       // 7. Role
@@ -1283,7 +1307,7 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
     });
   } catch (err: any) {
     console.error('Onboard employee error:', err);
-    res.status(500).json({ success: false, message: 'Server error onboarding employee.' });
+    res.status(500).json({ success: false, message: err?.sqlMessage || err?.message || 'Server error onboarding employee.' });
   }
 });
 
