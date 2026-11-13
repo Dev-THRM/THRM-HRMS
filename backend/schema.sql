@@ -218,4 +218,18 @@ CREATE TABLE IF NOT EXISTS `employee_leaves` (
   FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+-- 7. Password Reset Tokens (Email link with 1-hour expiration)
+CREATE TABLE IF NOT EXISTS `password_reset_tokens` (
+  `id` VARCHAR(36) PRIMARY KEY,
+  `employee_id` VARCHAR(36) NOT NULL,
+  `token_hash` VARCHAR(64) NOT NULL UNIQUE,
+  `expires_at` DATETIME NOT NULL,
+  `used` TINYINT(1) NOT NULL DEFAULT 0,
+  `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE,
+  INDEX `idx_token` (`token_hash`),
+  INDEX `idx_employee` (`employee_id`)
+) ENGINE=InnoDB;
+
+
 

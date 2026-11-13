@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
+import { sendPasswordResetEmail } from '../utils/mailer';
 
 export const authRouter = Router();
 
@@ -467,5 +469,154 @@ authRouter.get('/me', async (req: Request, res: Response): Promise<void> => {
   } catch (err: any) {
     console.error('Me endpoint error:', err);
     res.status(500).json({ success: false, message: 'Server error validating session.' });
+  }
+});
+
+/**
+ * 5. Forgot Password — Generate token and send reset email
+ * POST /api/auth/forgot-password
+ */
+authRouter.post('/forgot-password', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { email } = req.body;
+    if (!email || typeof email !== 'string') {
+      res.status(400).json({ success: false, message: 'Work email address is required.' });
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+
+    // Always respond with the same message to prevent user enumeration
+    const genericResponse = {
+      success: true,
+      message: 'If this email is registered, a password-reset link has been sent.',
+    };
+
+    if (!getDbStatus()) {
+      res.json(genericResponse);
+      return;
+    }
+
+    // Look up the employee
+    const [rows]: any = await pool.query(
+      'SELECT id, name, email FROM employees WHERE email = ? AND status = "ACTIVE" LIMIT 1',
+      [cleanEmail]
+    );
+
+    if (!rows || rows.length === 0) {
+      // Don't reveal whether the account exists
+      res.json(genericResponse);
+      return;
+    }
+
+    const user = rows[0];
+
+    // Generate a cryptographically secure token
+    const resetToken = crypto.randomBytes(32).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
+
+    // Store token hash in DB (create table if needed)
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id VARCHAR(36) PRIMARY KEY,
+        employee_id VARCHAR(36) NOT NULL,
+        token_hash VARCHAR(64) NOT NULL UNIQUE,
+        expires_at DATETIME NOT NULL,
+        used TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_token (token_hash),
+        INDEX idx_employee (employee_id)
+      ) ENGINE=InnoDB
+    `);
+
+    // Invalidate any previous unused tokens for this employee
+    await pool.query(
+      'UPDATE password_reset_tokens SET used = 1 WHERE employee_id = ? AND used = 0',
+      [user.id]
+    );
+
+    await pool.query(
+      'INSERT INTO password_reset_tokens (id, employee_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
+      [`prt-${Date.now()}`, user.id, tokenHash, expiresAt]
+    );
+
+    // Build the reset link pointing at the frontend
+    const requestOrigin = req.get('origin');
+    const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://aqua-cobra-498785.hostingersite.com').replace(/\/+$/, '');
+    const resetLink = `${frontendUrl}?action=reset-password&token=${resetToken}`;
+
+    await sendPasswordResetEmail(user.email, user.name, resetLink);
+
+    res.json(genericResponse);
+  } catch (err: any) {
+    console.error('Forgot password error:', err);
+    res.status(500).json({ success: false, message: 'Server error sending reset email.' });
+  }
+});
+
+/**
+ * 6. Reset Password — Validate token and update password
+ * POST /api/auth/reset-password
+ */
+authRouter.post('/reset-password', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { token, newPassword } = req.body;
+
+    if (!token || !newPassword) {
+      res.status(400).json({ success: false, message: 'Reset token and new password are required.' });
+      return;
+    }
+
+    if (newPassword.length < 8) {
+      res.status(400).json({ success: false, message: 'Password must be at least 8 characters.' });
+      return;
+    }
+
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database unavailable. Please try again later.' });
+      return;
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+
+    const [rows]: any = await pool.query(
+      `SELECT prt.id, prt.employee_id, prt.expires_at, prt.used,
+              e.name, e.email
+       FROM password_reset_tokens prt
+       JOIN employees e ON e.id = prt.employee_id
+       WHERE prt.token_hash = ?
+       LIMIT 1`,
+      [tokenHash]
+    );
+
+    if (!rows || rows.length === 0) {
+      res.status(400).json({ success: false, message: 'Invalid or expired reset link.' });
+      return;
+    }
+
+    const record = rows[0];
+
+    if (record.used) {
+      res.status(400).json({ success: false, message: 'This reset link has already been used.' });
+      return;
+    }
+
+    if (new Date(record.expires_at) < new Date()) {
+      res.status(400).json({ success: false, message: 'This reset link has expired. Please request a new one.' });
+      return;
+    }
+
+    // Hash and save the new password
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await pool.query('UPDATE employees SET password_hash = ? WHERE id = ?', [passwordHash, record.employee_id]);
+
+    // Mark token as used
+    await pool.query('UPDATE password_reset_tokens SET used = 1 WHERE id = ?', [record.id]);
+
+    res.json({ success: true, message: `Password updated successfully for ${record.name}. You can now sign in.` });
+  } catch (err: any) {
+    console.error('Reset password error:', err);
+    res.status(500).json({ success: false, message: 'Server error resetting password.' });
   }
 });

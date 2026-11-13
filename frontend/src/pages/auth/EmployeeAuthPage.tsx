@@ -14,11 +14,13 @@ import {
   Crosshair,
   CheckCircle2,
   Phone,
-  ShieldCheck
+  ShieldCheck,
+  KeyRound
 } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { companyService } from '../../services/companyService';
 import { getCurrentGpsPosition } from '../../services/geoService';
+import { API_BASE } from '../../config/api';
 
 interface EmployeeAuthPageProps {
   onAuthenticated: (employee: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => void;
@@ -76,6 +78,11 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Forgot Password
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotSent, setForgotSent] = useState(false);
 
   // 1. Handle Employee Login
   const handlePasswordLogin = async (e: React.FormEvent) => {
@@ -237,6 +244,33 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       setNewPinDigits((prev) => prev.slice(0, -1));
     } else {
       setPinDigits((prev) => prev.slice(0, -1));
+    }
+  };
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forgotEmail.trim()) {
+      setErrorMessage('Please enter your work email address.');
+      return;
+    }
+    setIsLoading(true);
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`${API_BASE}/auth/forgot-password`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotEmail.trim() }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setForgotSent(true);
+      } else {
+        setErrorMessage(data.message || 'Failed to send reset email.');
+      }
+    } catch {
+      setErrorMessage('Could not connect to server. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -780,7 +814,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                   </div>
                 ) : (
                   /* FLOW 3: EMPLOYEE SIGN IN WITH PASSWORD */
-                  <form onSubmit={handlePasswordLogin} className="space-y-4">
+                  <>
+                    <form onSubmit={handlePasswordLogin} className="space-y-4">
                     <div>
                       <div className="relative">
                         <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -816,6 +851,22 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       </div>
                     </div>
 
+                    {/* Forgot Password link */}
+                    <div className="text-right -mt-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotPassword(true);
+                          setForgotEmail(identifier.includes('@') ? identifier : '');
+                          setForgotSent(false);
+                          setErrorMessage(null);
+                        }}
+                        className="text-[11px] text-teal-600 font-semibold hover:underline cursor-pointer"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+
                     <button
                       type="submit"
                       disabled={isLoading}
@@ -845,6 +896,78 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       </button>
                     </div>
                   </form>
+
+                  {/* ── FORGOT PASSWORD MODAL ── */}
+                  {showForgotPassword && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm">
+                      <div className="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-2xl p-7 space-y-5">
+                        <div className="flex items-center gap-3">
+                          <div className="w-9 h-9 rounded-xl bg-teal-50 flex items-center justify-center">
+                            <KeyRound className="w-4 h-4 text-teal-600" />
+                          </div>
+                          <div>
+                            <h3 className="font-bold text-slate-900 text-sm">Reset Password</h3>
+                            <p className="text-[11px] text-slate-400">We'll email you a secure reset link</p>
+                          </div>
+                        </div>
+
+                        {forgotSent ? (
+                          <div className="space-y-4 text-center py-2">
+                            <div className="w-12 h-12 rounded-full bg-emerald-50 flex items-center justify-center mx-auto">
+                              <CheckCircle2 className="w-6 h-6 text-emerald-500" />
+                            </div>
+                            <div>
+                              <p className="text-sm font-bold text-slate-900">Check your inbox</p>
+                              <p className="text-xs text-slate-500 mt-1">
+                                If <strong>{forgotEmail}</strong> is registered, a reset link has been sent. It expires in 1 hour.
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => { setShowForgotPassword(false); setForgotSent(false); setErrorMessage(null); }}
+                              className="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs cursor-pointer hover:bg-slate-200 transition-all"
+                            >
+                              Back to Sign In
+                            </button>
+                          </div>
+                        ) : (
+                          <form onSubmit={handleForgotPassword} className="space-y-4">
+                            {errorMessage && (
+                              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                                <AlertCircle className="w-4 h-4 shrink-0" /><span>{errorMessage}</span>
+                              </div>
+                            )}
+                            <div className="relative">
+                              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                type="email"
+                                required
+                                value={forgotEmail}
+                                onChange={(e) => setForgotEmail(e.target.value)}
+                                placeholder="Your work email address"
+                                className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
+                              />
+                            </div>
+                            <button
+                              type="submit"
+                              disabled={isLoading}
+                              className="w-full py-3 rounded-xl bg-gradient-to-r from-[#0D9488] to-teal-600 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                            >
+                              <span>{isLoading ? 'Sending...' : 'Send Reset Link'}</span>
+                              <ArrowRight className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setShowForgotPassword(false); setErrorMessage(null); }}
+                              className="w-full py-2 text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </form>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  </>
                 )}
 
               </div>

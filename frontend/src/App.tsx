@@ -5,9 +5,21 @@ import { EmployeePunchPage } from './pages/punch/EmployeePunchPage';
 import { EmployeeDashboardPage } from './pages/dashboard/EmployeeDashboardPage';
 import { AdminDashboardPage } from './pages/dashboard/AdminDashboardPage';
 import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
+import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { authService, type AuthenticatedEmployee } from './services/authService';
 
+/** Check if the URL contains a password-reset action from the email link */
+function getResetToken(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('action') === 'reset-password') {
+    return params.get('token');
+  }
+  return null;
+}
+
 export function App() {
+  const resetToken = getResetToken();
+
   const [employee, setEmployee] = useState<AuthenticatedEmployee | null>(() => {
     const stored = authService.getStoredEmployee();
     const token = authService.getToken();
@@ -31,6 +43,20 @@ export function App() {
     authService.logout();
     setEmployee(null);
   };
+
+  // If the user landed via a password-reset email link, show the reset page immediately
+  if (resetToken) {
+    return (
+      <ResetPasswordPage
+        token={resetToken}
+        onDone={() => {
+          // Clear the query params and show the login screen
+          window.history.replaceState({}, '', window.location.pathname);
+          window.location.reload();
+        }}
+      />
+    );
+  }
 
   return (
     // Key on employee.id so AttendanceProvider fully remounts on every account switch,
