@@ -20,6 +20,10 @@ export async function testDbConnection(): Promise<boolean> {
   try {
     const connection = await pool.getConnection();
     await connection.ping();
+
+    // Auto-migrate schema: ensure employees.phone is nullable
+    await connection.query('ALTER TABLE employees MODIFY COLUMN phone VARCHAR(20) NULL DEFAULT NULL').catch(() => {});
+
     connection.release();
     isDbConnected = true;
     console.log('✅ [MySQL] Connected successfully to database:', process.env.DB_NAME || 'thrm_hrms');

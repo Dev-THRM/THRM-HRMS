@@ -5,6 +5,7 @@ import {
   CheckCircle2, 
   MapPin, 
   Smartphone, 
+  Phone,
   Building2, 
   LogOut, 
   Play, 
@@ -14,9 +15,11 @@ import {
   X, 
   Calendar,
   Hourglass,
-  Sliders
+  Sliders,
+  Edit3,
+  User
 } from 'lucide-react';
-import type { AuthenticatedEmployee } from '../../services/authService';
+import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { useAttendance } from '../../context/useAttendance';
 import { getDeviceName } from '../../services/deviceService';
 import { companyService } from '../../services/companyService';
@@ -82,6 +85,31 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   const [leaveDate, setLeaveDate] = useState('');
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveSubmitted, setLeaveSubmitted] = useState(false);
+
+  // Edit Profile / Phone Modal State
+  const [employeePhone, setEmployeePhone] = useState<string | null>(authenticatedEmployee.phone || null);
+  const [showEditProfileModal, setShowEditProfileModal] = useState(false);
+  const [phoneDraft, setPhoneDraft] = useState(authenticatedEmployee.phone || '');
+  const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
+
+  const handleSavePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsUpdatingProfile(true);
+    try {
+      const res = await authService.updateProfile({ phone: phoneDraft.trim() || null });
+      if (res.success) {
+        setEmployeePhone(res.phone ?? null);
+        setShowEditProfileModal(false);
+        showToast('Profile phone number updated successfully!');
+      } else {
+        showToast(res.message || 'Failed to update phone number.');
+      }
+    } catch {
+      showToast('Error updating profile.');
+    } finally {
+      setIsUpdatingProfile(false);
+    }
+  };
 
   // Live wall-clock
   const [liveTime, setLiveTime] = useState('');
@@ -587,9 +615,32 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 
             {/* Workplace Details Card */}
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workplace Info</p>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workplace Info & Profile</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhoneDraft(employeePhone || '');
+                    setShowEditProfileModal(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-800 bg-teal-50 hover:bg-teal-100 px-2 py-0.5 rounded-lg border border-teal-200 transition-colors cursor-pointer"
+                >
+                  <Edit3 className="w-3 h-3" />
+                  <span>{employeePhone ? 'Edit Phone' : '+ Add Phone'}</span>
+                </button>
+              </div>
 
               <div className="space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-teal-600" />
+                    Phone
+                  </span>
+                  <span className="font-semibold text-slate-800">
+                    {employeePhone || <span className="text-amber-600 font-medium italic text-[11px]">Not provided</span>}
+                  </span>
+                </div>
+
                 <div className="flex items-center justify-between">
                   <span className="text-slate-500 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-teal-600" />
@@ -728,6 +779,89 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 <Send className="w-3.5 h-3.5" />
                 <span>{leaveSubmitted ? 'Submitting...' : 'Submit Request'}</span>
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT PROFILE / PHONE NUMBER MODAL */}
+      {showEditProfileModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+          <div className="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
+                  <User className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Personal Details</h3>
+                  <p className="text-[11px] text-slate-400">View and update your contact phone</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditProfileModal(false)}
+                className="p-1 rounded-full text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Employee ID</span>
+                <span className="font-mono font-bold text-teal-700">{authenticatedEmployee.employeeCode}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Name</span>
+                <span className="font-bold text-slate-800">{authenticatedEmployee.name}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Work Email</span>
+                <span className="font-medium text-slate-800">{authenticatedEmployee.email}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Department</span>
+                <span className="font-medium text-slate-800">{authenticatedEmployee.department}</span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSavePhone} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Mobile / Phone Number
+                </label>
+                <div className="relative">
+                  <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="tel"
+                    value={phoneDraft}
+                    onChange={(e) => setPhoneDraft(e.target.value)}
+                    placeholder="e.g. +91 98765 43210 (or leave empty)"
+                    className="w-full pl-8 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none font-medium"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Used by company management for official alerts.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowEditProfileModal(false)}
+                  className="w-1/2 py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isUpdatingProfile}
+                  className="w-1/2 py-2.5 rounded-xl bg-[#0D9488] hover:bg-teal-700 text-white text-xs font-bold transition-all shadow-md shadow-teal-700/20 cursor-pointer disabled:opacity-50"
+                >
+                  {isUpdatingProfile ? 'Saving...' : 'Save Phone'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

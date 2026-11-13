@@ -6,7 +6,7 @@ export interface AuthenticatedEmployee {
   employeeCode: string;
   name: string;
   email: string;
-  phone: string;
+  phone?: string | null;
   department: string;
   designation: string;
   avatarText: string;
@@ -240,5 +240,38 @@ export const authService = {
       // Ignored
     }
     return { success: true, message: 'Quick PIN saved successfully!' };
+  },
+
+  /**
+   * 4. Update Profile (Phone number, etc.)
+   */
+  async updateProfile(data: { phone?: string | null }): Promise<{ success: boolean; message: string; phone?: string | null }> {
+    const token = this.getToken();
+    if (!token) {
+      return { success: false, message: 'You are not signed in.' };
+    }
+
+    try {
+      const response = await fetch(`${API_BASE}/auth/profile`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(data),
+      });
+      const res = await response.json();
+      if (res.success) {
+        const emp = this.getStoredEmployee();
+        if (emp) {
+          emp.phone = res.phone ?? null;
+          localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(emp));
+          localStorage.setItem(REMEMBERED_KEY, JSON.stringify(emp));
+        }
+      }
+      return res;
+    } catch {
+      return { success: false, message: 'Failed to update profile. Check connection.' };
+    }
   },
 };

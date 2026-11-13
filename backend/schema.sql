@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS `employees` (
   `employee_code` VARCHAR(50) NOT NULL UNIQUE,
   `name` VARCHAR(150) NOT NULL,
   `email` VARCHAR(150) NOT NULL UNIQUE,
-  `phone` VARCHAR(20) NOT NULL UNIQUE,
+  `phone` VARCHAR(20) NULL DEFAULT NULL UNIQUE,
   `password_hash` VARCHAR(255) NOT NULL,
   `pin_hash` VARCHAR(255) NULL,
   `department` VARCHAR(100) NOT NULL,

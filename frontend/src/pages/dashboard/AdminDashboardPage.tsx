@@ -1615,7 +1615,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                   <div>
                     <span className="text-slate-400 text-[10px] block">Contact</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.email}</span>
+                    <span className="font-semibold text-slate-800 block truncate">{selectedEmployee.email}</span>
+                    {selectedEmployee.phone ? (
+                      <span className="font-mono text-[11px] text-teal-700 block">{selectedEmployee.phone}</span>
+                    ) : (
+                      <span className="text-[10px] text-slate-400 italic block">No phone added</span>
+                    )}
                   </div>
                 </div>
               </div>

@@ -22,6 +22,7 @@ import {
   Copy,
   RotateCcw,
   Smartphone,
+  Phone,
   Mail,
   User,
   Lock
@@ -96,6 +97,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   const [newlyOnboarded, setNewlyOnboarded] = useState<{
     name: string;
     email: string;
+    phone?: string | null;
     employeeCode: string;
     designation: string;
     policyTierCode: string;
@@ -342,6 +344,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
         setNewlyOnboarded({
           name: res.employee.name,
           email: res.employee.email,
+          phone: res.employee.phone || (onboardForm.phone.trim() || null),
           employeeCode: res.employee.employeeCode,
           designation: res.employee.designation,
           policyTierCode: res.employee.policyTierCode,
@@ -394,7 +397,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
   const handleCopyCredentials = () => {
     if (!newlyOnboarded) return;
-    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${newlyOnboarded.shiftStart || '09:30'} - ${newlyOnboarded.shiftEnd || '18:30'}${newlyOnboarded.changePasswordUrl ? `\nChange Password Link: ${newlyOnboarded.changePasswordUrl}` : ''}\nLogin at: ${window.location.origin}`;
+    const phoneLine = newlyOnboarded.phone ? `\nPhone: ${newlyOnboarded.phone}` : '\nPhone: Not provided';
+    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}${phoneLine}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${newlyOnboarded.shiftStart || '09:30'} - ${newlyOnboarded.shiftEnd || '18:30'}${newlyOnboarded.changePasswordUrl ? `\nChange Password Link: ${newlyOnboarded.changePasswordUrl}` : ''}\nLogin at: ${window.location.origin}`;
     navigator.clipboard.writeText(credText);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2500);
@@ -1473,12 +1477,18 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         <span className="font-mono text-slate-800 text-[11px] truncate block">{newlyOnboarded.email}</span>
                       </div>
                       <div>
+                        <span className="text-[10px] text-slate-400 block">Phone Number</span>
+                        <span className="font-mono text-slate-800 text-[11px]">
+                          {newlyOnboarded.phone || <span className="text-slate-400 italic font-sans">Not set (Employee can add)</span>}
+                        </span>
+                      </div>
+                      <div>
                         <span className="text-[10px] text-slate-400 block">Temporary Password</span>
                         <span className="font-mono font-bold text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200 inline-block">
                           {newlyOnboarded.initialPassword}
                         </span>
                       </div>
-                      <div>
+                      <div className="col-span-2">
                         <span className="text-[10px] text-slate-400 block">Shift Timing</span>
                         <span className="font-mono text-slate-700 text-[11px]">
                           {newlyOnboarded.shiftStart || '09:30'} – {newlyOnboarded.shiftEnd || '18:30'}
@@ -1561,7 +1571,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
                   {/* Basic Details */}
                   <div className="space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           Full Name <span className="text-rose-500">*</span>
@@ -1591,6 +1601,22 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                             value={onboardForm.email}
                             onChange={(e) => setOnboardForm({ ...onboardForm, email: e.target.value })}
                             placeholder="e.g. rahul@company.com"
+                            className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Phone Number <span className="text-slate-400 font-normal">(Optional)</span>
+                        </label>
+                        <div className="relative">
+                          <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="tel"
+                            value={onboardForm.phone}
+                            onChange={(e) => setOnboardForm({ ...onboardForm, phone: e.target.value })}
+                            placeholder="e.g. +91 98765 43210"
                             className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none"
                           />
                         </div>

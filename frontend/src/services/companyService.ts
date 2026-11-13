@@ -40,7 +40,7 @@ export interface EmployeeRosterItem {
   employeeCode: string;
   name: string;
   email: string;
-  phone: string;
+  phone?: string | null;
   department: string;
   designation: string;
   policyTierCode: string;
@@ -158,7 +158,7 @@ export interface CompanyEmployee {
   employeeCode: string;
   name: string;
   email: string;
-  phone: string;
+  phone?: string | null;
   department: string;
   designation: string;
   role: string;

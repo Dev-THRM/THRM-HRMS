@@ -1213,20 +1213,15 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
         employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
       }
 
-      // 5. Generate phone if not provided, ensuring uniqueness
-      let finalPhone = phone?.trim();
-      if (!finalPhone) {
-        for (let attempt = 0; attempt < 5; attempt++) {
-          const candidatePhone = `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
-          const [phoneRows]: any = await pool.query('SELECT id FROM employees WHERE phone = ? LIMIT 1', [candidatePhone]);
-          if (!phoneRows || phoneRows.length === 0) {
-            finalPhone = candidatePhone;
-            break;
-          }
+      // 5. Phone: keep null if not provided, or save clean phone number if provided
+      const cleanPhoneInput = phone && typeof phone === 'string' && phone.trim() ? phone.trim() : null;
+      let finalPhone: string | null = cleanPhoneInput;
+      if (finalPhone) {
+        const [phoneRows]: any = await pool.query('SELECT id FROM employees WHERE phone = ? LIMIT 1', [finalPhone]);
+        if (phoneRows && phoneRows.length > 0) {
+          res.status(400).json({ success: false, message: 'An employee with this phone number already exists.' });
+          return;
         }
-      }
-      if (!finalPhone) {
-        finalPhone = `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`;
       }
 
       // 6. Set shift timings according to tier or custom (format HH:MM:SS cleanly)

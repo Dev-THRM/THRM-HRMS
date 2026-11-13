@@ -51,7 +51,7 @@ authRouter.post('/register', async (req: Request, res: Response): Promise<void> 
     const employeeId = `emp-${Date.now()}`;
     const passwordHash = await bcrypt.hash(password, 10);
     const pinHash = pin && pin.length === 4 ? await bcrypt.hash(pin, 10) : null;
-    const finalPhone = phone ? phone.trim() : `+91${Math.floor(1000000000 + Math.random() * 9000000000)}`;
+    const finalPhone = phone && typeof phone === 'string' && phone.trim() ? phone.trim() : null;
     const finalDept = department ? department.trim() : 'Operations';
     const finalDesig = designation ? designation.trim() : 'Employee';
     const finalDeviceName = deviceName || 'Personal Device';
@@ -469,6 +469,61 @@ authRouter.get('/me', async (req: Request, res: Response): Promise<void> => {
   } catch (err: any) {
     console.error('Me endpoint error:', err);
     res.status(500).json({ success: false, message: 'Server error validating session.' });
+  }
+});
+
+/**
+ * 4.1 Update Employee Profile (Phone number, etc.)
+ * PUT /api/auth/profile
+ */
+authRouter.put('/profile', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ success: false, message: 'Authorization token required.' });
+      return;
+    }
+
+    const token = authHeader.split(' ')[1];
+    let decoded: any;
+    try {
+      decoded = jwt.verify(token, JWT_SECRET);
+    } catch {
+      res.status(401).json({ success: false, message: 'Session expired. Please log in again.' });
+      return;
+    }
+
+    const { phone } = req.body;
+    const cleanPhone = phone && typeof phone === 'string' && phone.trim() ? phone.trim() : null;
+
+    if (getDbStatus()) {
+      if (cleanPhone) {
+        const [existing]: any = await pool.query(
+          'SELECT id FROM employees WHERE phone = ? AND id != ? LIMIT 1',
+          [cleanPhone, decoded.id]
+        );
+        if (existing && existing.length > 0) {
+          res.status(400).json({ success: false, message: 'This phone number is already registered to another employee.' });
+          return;
+        }
+      }
+
+      await pool.query('UPDATE employees SET phone = ? WHERE id = ?', [cleanPhone, decoded.id]);
+    } else {
+      const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === decoded.id);
+      if (key) {
+        MOCK_USERS[key].phone = cleanPhone;
+      }
+    }
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully!',
+      phone: cleanPhone,
+    });
+  } catch (err: any) {
+    console.error('Update profile error:', err);
+    res.status(500).json({ success: false, message: 'Server error updating profile.' });
   }
 });
 
