@@ -67,12 +67,11 @@ export const authService = {
   },
 
   // Clear session (Logout)
+  // NOTE: We intentionally do NOT delete the per-employee punch cache on logout.
+  // Each employee's punch state is keyed by their own ID, so there is no bleed-over
+  // between accounts. The backend MySQL is the source of truth; the cache is only
+  // a UI performance hint that is overridden by the backend fetch on the next login.
   logout() {
-    const emp = this.getStoredEmployee();
-    if (emp) {
-      const todayStr = new Date().toISOString().split('T')[0];
-      localStorage.removeItem(`thrm_punch_${emp.id}_${todayStr}`);
-    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(EMPLOYEE_KEY);
     localStorage.removeItem(PIN_KEY);

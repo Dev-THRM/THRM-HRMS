@@ -33,7 +33,9 @@ export function App() {
   };
 
   return (
-    <AttendanceProvider>
+    // Key on employee.id so AttendanceProvider fully remounts on every account switch,
+    // guaranteeing each employee gets a fresh, independent attendance state.
+    <AttendanceProvider key={employee?.id ?? 'guest'}>
       {employee ? (
         currentView === 'dashboard' ? (
           employee.role === 'ADMIN' ? (
