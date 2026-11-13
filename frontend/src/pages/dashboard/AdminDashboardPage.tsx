@@ -490,10 +490,114 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       )}
 
       {/* MAIN CONTENT AREA */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 w-full space-y-6">
+      <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 w-full space-y-4 sm:space-y-6">
         
-        {/* TOP GREETING & STATUS BANNER */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        {/* MOBILE EXECUTIVE SUMMARY HERO (md:hidden) */}
+        <div className="md:hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-4 text-white shadow-md relative overflow-hidden">
+          {/* Ambient Glow */}
+          <div className="absolute -top-12 -right-12 w-36 h-36 bg-teal-500/20 rounded-full blur-2xl pointer-events-none" />
+
+          {/* Top Row: Title & Live indicator */}
+          <div className="flex items-center justify-between relative z-10">
+            <div className="flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Live Attendance</span>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+              <TrendingUp className="w-3 h-3 text-emerald-400" />
+              {kpi.onTimeRate} On-Time
+            </span>
+          </div>
+
+          {/* Main Hero Number & Leave Action */}
+          <div className="mt-3 relative z-10 flex items-end justify-between gap-2">
+            <div>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-3xl font-black text-white tracking-tight">{kpi.presentToday}</span>
+                <span className="text-sm font-medium text-slate-400">/ {kpi.totalEmployees} Present</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5 font-medium">
+                {kpi.absentToday > 0 ? `${kpi.absentToday} staff not clocked in yet today` : 'All registered staff clocked in'}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsLeaveModalOpen(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 transition-colors shadow-sm shrink-0 cursor-pointer"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              <span>+ Leave</span>
+            </button>
+          </div>
+
+          {/* 4 Interactive Status Pills */}
+          <div className="mt-3.5 pt-3 border-t border-slate-700/60 grid grid-cols-4 gap-2 relative z-10 text-center">
+            <button
+              type="button"
+              onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
+              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                selectedStatus === 'PRESENT'
+                  ? 'bg-emerald-500/30 border border-emerald-400/60 text-white'
+                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-slate-400 block font-medium">Present</span>
+              <span className="text-sm font-black text-emerald-400">{kpi.presentToday}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedStatus(selectedStatus === 'LATE' ? 'ALL' : 'LATE')}
+              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                selectedStatus === 'LATE'
+                  ? 'bg-amber-500/30 border border-amber-400/60 text-white'
+                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-slate-400 block font-medium">Late</span>
+              <span className="text-sm font-black text-amber-400">{kpi.lateToday}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedStatus(selectedStatus === 'HALF_DAY' ? 'ALL' : 'HALF_DAY')}
+              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                selectedStatus === 'HALF_DAY'
+                  ? 'bg-purple-500/30 border border-purple-400/60 text-white'
+                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-slate-400 block font-medium">Half-Day</span>
+              <span className="text-sm font-black text-purple-300">{kpi.halfDaysToday}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedStatus(selectedStatus === 'ON_LEAVE' ? 'ALL' : 'ON_LEAVE')}
+              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                selectedStatus === 'ON_LEAVE'
+                  ? 'bg-blue-500/30 border border-blue-400/60 text-white'
+                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <span className="text-[10px] text-slate-400 block font-medium">Leave</span>
+              <span className="text-sm font-black text-blue-300">{kpi.onLeaveToday}</span>
+            </button>
+          </div>
+
+          {/* Desktop Configuration Reminder Note */}
+          <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 relative z-10">
+            <span className="flex items-center gap-1.5 truncate">
+              <Laptop className="w-3 h-3 text-slate-400 shrink-0" />
+              <span className="truncate">Policy rules & geofencing configured on desktop view</span>
+            </span>
+            <span className="font-semibold text-teal-400 shrink-0 ml-1">Desktop Setup</span>
+          </div>
+        </div>
+
+        {/* DESKTOP TOP GREETING & STATUS BANNER (hidden md:flex) */}
+        <div className="hidden md:flex bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-black text-slate-900 tracking-tight">
@@ -528,8 +632,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* 2. KPI SUMMARY METRICS STRIP */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        {/* 2. DESKTOP 8-BOX KPI SUMMARY METRICS STRIP (hidden md:grid) */}
+        <div className="hidden md:grid md:grid-cols-4 lg:grid-cols-8 gap-3">
           {/* 1. Total Employees */}
           <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
@@ -615,20 +719,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
           
           {/* Sub-Tabs Bar */}
-          <div className="border-b border-slate-200 px-4 sm:px-6 pt-3 flex items-center justify-between gap-3">
+          <div className="border-b border-slate-200 px-3 sm:px-6 pt-3 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={() => setActiveTab('roster')}
-                className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'roster'
                     ? 'border-[#0D9488] text-teal-700 font-bold'
                     : 'border-transparent text-slate-500 hover:text-slate-900'
                 }`}
               >
                 <Users className="w-4 h-4" />
-                <span>All Employees</span>
-                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                <span className="hidden sm:inline">All Employees</span>
+                <span className="sm:hidden">Staff</span>
+                <span className="ml-0.5 sm:ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
                   {roster.length}
                 </span>
               </button>
@@ -636,15 +741,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('live')}
-                className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'live'
                     ? 'border-[#0D9488] text-teal-700 font-bold'
                     : 'border-transparent text-slate-500 hover:text-slate-900'
                 }`}
               >
                 <Clock className="w-4 h-4" />
-                <span>Live Floor</span>
-                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span className="hidden sm:inline">Live Floor</span>
+                <span className="sm:hidden">Live</span>
+                <span className="ml-0.5 sm:ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   {kpi.presentToday}
                 </span>
               </button>
@@ -652,15 +758,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveTab('leaves')}
-                className={`flex items-center gap-2 px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'leaves'
                     ? 'border-[#0D9488] text-teal-700 font-bold'
                     : 'border-transparent text-slate-500 hover:text-slate-900'
                 }`}
               >
                 <CalendarDays className="w-4 h-4" />
-                <span>Leave Records</span>
-                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                <span className="hidden sm:inline">Leave Records</span>
+                <span className="sm:hidden">Leaves</span>
+                <span className="ml-0.5 sm:ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
                   {leaves.length}
                 </span>
               </button>
@@ -669,17 +776,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {/* Search & Filter Bar (shown on roster & live tabs) */}
           {(activeTab === 'roster' || activeTab === 'live') && (
-            <div className="p-4 bg-slate-50/60 border-b border-slate-200/70 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+            <div className="p-3 sm:p-4 bg-slate-50/60 border-b border-slate-200/70 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 sm:gap-3">
               
               {/* Search Bar */}
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Search employees..."
+                  placeholder="Search by name, role, email..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 text-slate-900 placeholder:text-slate-400 shadow-2xs"
+                  className="w-full pl-9 pr-8 py-2 text-xs rounded-xl bg-white border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 text-slate-900 placeholder:text-slate-400 shadow-2xs"
                 />
                 {searchQuery && (
                   <button
@@ -692,8 +799,68 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 )}
               </div>
 
-              {/* Filters */}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Mobile Quick Filter Chips (md:hidden) */}
+              <div className="md:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedStatus('ALL')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'ALL'
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  All ({roster.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'PRESENT'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Present ({kpi.presentToday})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'LATE' ? 'ALL' : 'LATE')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'LATE'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Late ({kpi.lateToday})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'NOT_IN' ? 'ALL' : 'NOT_IN')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'NOT_IN'
+                      ? 'bg-slate-700 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  Not In ({kpi.absentToday})
+                </button>
+                {(searchQuery || selectedStatus !== 'ALL') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedStatus('ALL');
+                    }}
+                    className="text-[11px] font-bold text-rose-600 px-1.5 py-1 shrink-0 cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              {/* Desktop Filters (hidden md:flex) */}
+              <div className="hidden md:flex flex-wrap items-center gap-2">
                 {/* Department Filter */}
                 <select
                   value={selectedDepartment}
@@ -755,7 +922,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {/* 4. TAB 1: ALL EMPLOYEES MASTER ROSTER */}
           {activeTab === 'roster' && (
-            <div className="overflow-x-auto">
+            <div>
               {isLoading ? (
                 <div className="p-12 text-center text-slate-400">
                   <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-teal-600" />
@@ -768,32 +935,148 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <p className="text-xs text-slate-400 mt-1">Try modifying your search or filters.</p>
                 </div>
               ) : (
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Employee</th>
-                      <th className="py-3 px-4">Shift Timings</th>
-                      <th className="py-3 px-4">Today</th>
-                      <th className="py-3 px-4 text-center">Half Days</th>
-                      <th className="py-3 px-4">Leaves Remaining</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
+                <>
+                  {/* DESKTOP TABLE VIEW (hidden md:block) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                          <th className="py-3 px-4">Employee</th>
+                          <th className="py-3 px-4">Shift Timings</th>
+                          <th className="py-3 px-4">Today</th>
+                          <th className="py-3 px-4 text-center">Half Days</th>
+                          <th className="py-3 px-4">Leaves Remaining</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredRoster.map((emp) => {
+                          const today = emp.todayAttendance;
+                          const metrics = emp.monthlyMetrics;
+
+                          return (
+                            <tr
+                              key={emp.id}
+                              className="hover:bg-slate-50/60 transition-colors cursor-pointer group"
+                              onClick={() => setSelectedEmployee(emp)}
+                            >
+                              {/* 1. Employee Info */}
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-3">
+                                  <div className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
+                                    {emp.name
+                                      .split(' ')
+                                      .map((n) => n[0])
+                                      .slice(0, 2)
+                                      .join('')
+                                      .toUpperCase()}
+                                  </div>
+                                  <div>
+                                    <span className="font-semibold text-slate-900 group-hover:text-teal-700 transition-colors">
+                                      {emp.name}
+                                    </span>
+                                    <div className="text-[11px] text-slate-400">
+                                      {emp.designation} · {emp.department}
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+
+                              {/* 2. Shift Timings */}
+                              <td className="py-3.5 px-4">
+                                <div className="font-medium text-slate-800">
+                                  {format12Hour(emp.shiftStart)} – {format12Hour(emp.shiftEnd)}
+                                </div>
+                                <div className="mt-0.5">
+                                  {renderTierBadge(emp.policyTierCode)}
+                                </div>
+                              </td>
+
+                              {/* 3. Today's Status */}
+                              <td className="py-3.5 px-4">
+                                {today.status === 'NOT_IN' ? (
+                                  <span className="text-xs text-slate-400 font-normal">Not In Yet</span>
+                                ) : (
+                                  <div className="flex items-center gap-2">
+                                    {renderStatusBadge(today.status)}
+                                    {today.checkIn && (
+                                      <span className="text-xs font-mono text-slate-600">
+                                        {format12Hour(today.checkIn)}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+
+                              {/* 4. Half-Days */}
+                              <td className="py-3.5 px-4 text-center">
+                                {metrics.halfDaysCount > 0 ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                    {metrics.halfDaysCount} Half-Day{metrics.halfDaysCount === 1 ? '' : 's'}
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400">0</span>
+                                )}
+                              </td>
+
+                              {/* 5. Leaves Remaining */}
+                              <td className="py-3.5 px-4">
+                                <div className="text-xs font-bold text-slate-800">
+                                  {metrics.leaveBalance.total} Days Left
+                                </div>
+                                <div className="text-[11px] text-slate-400">
+                                  {metrics.leaveBalance.casual} CL · {metrics.leaveBalance.sick} SL · {metrics.leaveBalance.paid} PL
+                                </div>
+                              </td>
+
+                              {/* 6. Action Buttons */}
+                              <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLeaveForm((prev) => ({
+                                        ...prev,
+                                        employeeId: emp.id,
+                                      }));
+                                      setIsLeaveModalOpen(true);
+                                    }}
+                                    className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 border border-teal-200/80 hover:bg-teal-100 transition-colors cursor-pointer"
+                                  >
+                                    + Leave
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedEmployee(emp)}
+                                    className="px-2.5 py-1 text-xs font-medium rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                                  >
+                                    Details
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* MOBILE EXECUTIVE CARDS VIEW (md:hidden) */}
+                  <div className="md:hidden p-3 space-y-3">
                     {filteredRoster.map((emp) => {
                       const today = emp.todayAttendance;
                       const metrics = emp.monthlyMetrics;
 
                       return (
-                        <tr
+                        <div
                           key={emp.id}
-                          className="hover:bg-slate-50/60 transition-colors cursor-pointer group"
                           onClick={() => setSelectedEmployee(emp)}
+                          className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-2xs hover:border-teal-300 transition-all cursor-pointer active:scale-[0.99]"
                         >
-                          {/* 1. Employee Info */}
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
+                          {/* Card Top: Employee Info + Status Badge */}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-800 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
                                 {emp.name
                                   .split(' ')
                                   .map((n) => n[0])
@@ -802,66 +1085,47 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   .toUpperCase()}
                               </div>
                               <div>
-                                <span className="font-semibold text-slate-900 group-hover:text-teal-700 transition-colors">
+                                <h4 className="font-bold text-slate-900 text-xs leading-tight">
                                   {emp.name}
-                                </span>
-                                <div className="text-[11px] text-slate-400">
+                                </h4>
+                                <p className="text-[11px] text-slate-500 mt-0.5">
                                   {emp.designation} · {emp.department}
-                                </div>
+                                </p>
                               </div>
                             </div>
-                          </td>
 
-                          {/* 2. Shift Timings */}
-                          <td className="py-3.5 px-4">
-                            <div className="font-medium text-slate-800">
-                              {format12Hour(emp.shiftStart)} – {format12Hour(emp.shiftEnd)}
+                            <div className="shrink-0 text-right">
+                              {renderStatusBadge(today.status)}
                             </div>
-                            <div className="mt-0.5">
-                              {renderTierBadge(emp.policyTierCode)}
-                            </div>
-                          </td>
+                          </div>
 
-                          {/* 3. Today's Status */}
-                          <td className="py-3.5 px-4">
-                            {today.status === 'NOT_IN' ? (
-                              <span className="text-xs text-slate-400 font-normal">Not In Yet</span>
-                            ) : (
-                              <div className="flex items-center gap-2">
-                                {renderStatusBadge(today.status)}
-                                {today.checkIn && (
-                                  <span className="text-xs font-mono text-slate-600">
-                                    {format12Hour(today.checkIn)}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* 4. Half-Days */}
-                          <td className="py-3.5 px-4 text-center">
-                            {metrics.halfDaysCount > 0 ? (
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                                {metrics.halfDaysCount} Half-Day{metrics.halfDaysCount === 1 ? '' : 's'}
+                          {/* Card Middle: Key Timing & Work Info */}
+                          <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-medium block">Check-In</span>
+                              <span className="font-mono font-bold text-teal-800">
+                                {today.checkIn ? format12Hour(today.checkIn) : '— Not Clocked In —'}
                               </span>
-                            ) : (
-                              <span className="text-xs text-slate-400">0</span>
-                            )}
-                          </td>
-
-                          {/* 5. Leaves Remaining */}
-                          <td className="py-3.5 px-4">
-                            <div className="text-xs font-bold text-slate-800">
-                              {metrics.leaveBalance.total} Days Left
                             </div>
-                            <div className="text-[11px] text-slate-400">
-                              {metrics.leaveBalance.casual} CL · {metrics.leaveBalance.sick} SL · {metrics.leaveBalance.paid} PL
+                            <div>
+                              <span className="text-[10px] text-slate-400 font-medium block">Work Logged</span>
+                              <span className="font-semibold text-slate-800">
+                                {today.hoursWorked || '0h 00m'}
+                              </span>
                             </div>
-                          </td>
+                          </div>
 
-                          {/* 6. Action Buttons */}
-                          <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                            <div className="inline-flex items-center gap-1.5">
+                          {/* Card Bottom: Shift, Quota & Action */}
+                          <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+                            <div className="text-slate-500">
+                              <span className="font-mono font-medium text-slate-700">
+                                {format12Hour(emp.shiftStart)} - {format12Hour(emp.shiftEnd)}
+                              </span>
+                              <span className="mx-1 text-slate-300">•</span>
+                              <span className="font-semibold text-slate-700">{metrics.leaveBalance.total}d left</span>
+                            </div>
+
+                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                               <button
                                 type="button"
                                 onClick={() => {
@@ -871,47 +1135,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   }));
                                   setIsLeaveModalOpen(true);
                                 }}
-                                className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 border border-teal-200/80 hover:bg-teal-100 transition-colors cursor-pointer"
+                                className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer"
                               >
                                 + Leave
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setSelectedEmployee(emp)}
-                                className="px-2.5 py-1 text-xs font-medium rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
-                              >
-                                Details
-                              </button>
                             </div>
-                          </td>
-                        </tr>
+                          </div>
+                        </div>
                       );
                     })}
-                  </tbody>
-                </table>
+                  </div>
+                </>
               )}
             </div>
           )}
 
           {/* 5. TAB 2: TODAY'S LIVE FLOOR & GEOFENCE MONITOR */}
           {activeTab === 'live' && (
-            <div className="p-5 space-y-5">
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="p-3.5 sm:p-5 space-y-4 sm:space-y-5">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-teal-600" />
                     <span>Office Geofence & Floor Monitor</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Live tracking of on-site staff within your configured office geofence vs approved remote/WFH workers.
+                    Live tracking of on-site staff within your configured office geofence vs remote workers.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
                     <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                     {kpi.presentToday} Clocked In
                   </span>
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full font-semibold bg-sky-50 text-sky-800 border border-sky-200">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold bg-sky-50 text-sky-800 border border-sky-200">
                     <span className="w-2 h-2 rounded-full bg-sky-500"></span>
                     {kpi.wfhToday} WFH
                   </span>
@@ -927,7 +1184,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   return (
                     <div
                       key={emp.id}
-                      className={`p-4 rounded-xl border transition-all ${
+                      className={`p-3.5 sm:p-4 rounded-xl border transition-all ${
                         isPresent
                           ? 'bg-white border-emerald-200/80 shadow-xs'
                           : 'bg-white/60 border-slate-200/80 opacity-80'
@@ -987,10 +1244,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {/* 6. TAB 3: LEAVES & HALF-DAYS AUDIT LOG */}
           {activeTab === 'leaves' && (
-            <div className="overflow-x-auto">
-              <div className="p-4 bg-slate-50/70 border-b border-slate-200/70 flex items-center justify-between gap-3">
+            <div>
+              <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200/70 flex items-center justify-between gap-3">
                 <div className="text-xs font-semibold text-slate-700">
-                  Total Approved Leaves & Half-Days Recorded ({leaves.length})
+                  Total Approved Leaves & Half-Days ({leaves.length})
                 </div>
                 <button
                   type="button"
@@ -998,7 +1255,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#0D9488] text-white hover:bg-teal-700 transition-all cursor-pointer shadow-2xs"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
-                  <span>Record New Leave / Half-Day</span>
+                  <span className="hidden sm:inline">Record New Leave / Half-Day</span>
+                  <span className="sm:hidden">+ Log Leave</span>
                 </button>
               </div>
 
@@ -1009,84 +1267,146 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <p className="text-xs text-slate-400 mt-1">Use the button above to log staff leaves.</p>
                 </div>
               ) : (
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4">Employee</th>
-                      <th className="py-3 px-3">Leave Type</th>
-                      <th className="py-3 px-3">Date(s)</th>
-                      <th className="py-3 px-3 text-center">Duration</th>
-                      <th className="py-3 px-3">Reason / Notes</th>
-                      <th className="py-3 px-3">Status</th>
-                      <th className="py-3 px-4 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
+                <>
+                  {/* DESKTOP TABLE VIEW (hidden md:block) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          <th className="py-3 px-4">Employee</th>
+                          <th className="py-3 px-3">Leave Type</th>
+                          <th className="py-3 px-3">Date(s)</th>
+                          <th className="py-3 px-3 text-center">Duration</th>
+                          <th className="py-3 px-3">Reason / Notes</th>
+                          <th className="py-3 px-3">Status</th>
+                          <th className="py-3 px-4 text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {leaves.map((item) => (
+                          <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="font-bold text-slate-900">{item.employee_name}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {item.employee_code} • {item.department}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3">
+                              {item.is_half_day ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                  <Coffee className="w-3 h-3 text-purple-600" />
+                                  Half-Day ({item.half_day_session === 'SECOND_HALF' ? '2nd Half' : '1st Half'})
+                                </span>
+                              ) : item.leave_type === 'CASUAL' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Casual Leave (CL) - Paid
+                                </span>
+                              ) : item.leave_type === 'SICK' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                  Sick Leave (SL) - Paid
+                                </span>
+                              ) : item.leave_type === 'PAID' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                                  Paid Leave (PL) - Paid
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+                                  Unpaid Leave (LOP)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 font-mono text-slate-700">
+                              {item.start_date === item.end_date ? (
+                                <span>{item.start_date}</span>
+                              ) : (
+                                <span>{item.start_date} to {item.end_date}</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center font-bold text-slate-800">
+                              {item.days_count} Day{item.days_count === 1 ? '' : 's'}
+                            </td>
+                            <td className="py-3 px-3 text-slate-600 max-w-[200px] truncate">
+                              {item.reason || '—'}
+                            </td>
+                            <td className="py-3 px-3">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                Approved
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLeave(item.id, item.employee_name)}
+                                title="Revoke / Delete Leave"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* MOBILE LEAVES CARD VIEW (md:hidden) */}
+                  <div className="md:hidden p-3 space-y-3">
                     {leaves.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{item.employee_name}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {item.employee_code} • {item.department}
+                      <div
+                        key={item.id}
+                        className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-2xs space-y-2.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h4 className="font-bold text-slate-900 text-xs">{item.employee_name}</h4>
+                            <p className="text-[10px] text-slate-400">{item.employee_code} • {item.department}</p>
                           </div>
-                        </td>
-                        <td className="py-3 px-3">
-                          {item.is_half_day ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                              <Coffee className="w-3 h-3 text-purple-600" />
-                              Half-Day ({item.half_day_session === 'SECOND_HALF' ? '2nd Half' : '1st Half'})
-                            </span>
-                          ) : item.leave_type === 'CASUAL' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                              Casual Leave (CL) - Paid
-                            </span>
-                          ) : item.leave_type === 'SICK' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                              Sick Leave (SL) - Paid
-                            </span>
-                          ) : item.leave_type === 'PAID' ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                              Paid Leave (PL) - Paid
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                              Unpaid Leave (LOP)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-slate-700">
-                          {item.start_date === item.end_date ? (
-                            <span>{item.start_date}</span>
-                          ) : (
-                            <span>{item.start_date} to {item.end_date}</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-center font-bold text-slate-800">
-                          {item.days_count} Day{item.days_count === 1 ? '' : 's'}
-                        </td>
-                        <td className="py-3 px-3 text-slate-600 max-w-[200px] truncate">
-                          {item.reason || '—'}
-                        </td>
-                        <td className="py-3 px-3">
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                          <div>
+                            {item.is_half_day ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
+                                Half-Day
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                {item.leave_type} Leave
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs text-slate-700 pt-1 border-t border-slate-100">
+                          <span className="font-mono text-[11px]">
+                            {item.start_date === item.end_date ? item.start_date : `${item.start_date} to ${item.end_date}`}
+                          </span>
+                          <span className="font-bold text-slate-900">
+                            {item.days_count} Day{item.days_count === 1 ? '' : 's'}
+                          </span>
+                        </div>
+
+                        {item.reason && (
+                          <p className="text-[11px] text-slate-600 italic bg-slate-50 p-2 rounded-lg">
+                            "{item.reason}"
+                          </p>
+                        )}
+
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                             <Check className="w-3 h-3 text-emerald-600" />
                             Approved
                           </span>
-                        </td>
-                        <td className="py-3 px-4 text-right">
                           <button
                             type="button"
                             onClick={() => handleDeleteLeave(item.id, item.employee_name)}
-                            title="Revoke / Delete Leave"
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                            className="font-bold text-rose-600 hover:text-rose-700 px-2 py-1 cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            Revoke
                           </button>
-                        </td>
-                      </tr>
+                        </div>
+                      </div>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </>
               )}
             </div>
           )}

@@ -545,7 +545,18 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       )}
 
       {/* MAIN CONTAINER */}
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex-1 w-full space-y-6">
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex-1 w-full space-y-4 sm:space-y-6">
+        
+        {/* Mobile Desktop Recommendation Banner */}
+        <div className="md:hidden bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200/80 p-3.5 rounded-2xl flex items-start gap-2.5 text-xs text-amber-900 shadow-2xs">
+          <Laptop className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-bold">Desktop Recommended:</span>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              Workplace policy setup, GPS geofencing radius, and staff onboarding are best configured from a desktop browser.
+            </p>
+          </div>
+        </div>
         
         {/* Page Title & Subhead */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs">
