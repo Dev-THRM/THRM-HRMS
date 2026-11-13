@@ -215,7 +215,8 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
 
     if (getDbStatus()) {
       const [rows]: any = await pool.query(
-        `SELECT id, punch_type as type, DATE_FORMAT(punch_timestamp, '%h:%i %p') as time, 
+        `SELECT id, punch_type as type, DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
+                punch_timestamp as rawTimestamp,
                 distance_from_office_meters as distanceMeters, is_geofence_verified as verified, device_name as device
          FROM attendance_punches 
          WHERE employee_id = ? AND DATE(punch_timestamp) = CURDATE()

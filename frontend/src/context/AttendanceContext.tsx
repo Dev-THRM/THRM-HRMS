@@ -183,7 +183,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       })
       .catch(() => {});
 
-    // Check backend for today's punches
+    // Check backend for today's punches — source of truth for elapsed timer
     fetch(`${API_BASE}/attendance/today/${emp.id}`)
       .then((res) => res.json())
       .then((data) => {
@@ -200,22 +200,54 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }));
           setTodayPunches(formatted);
 
-          // Determine state from latest punch
+          // The first IN punch of the day (chronologically) is the clock-in anchor.
+          // Use its rawTimestamp from the DB to reconstruct elapsed seconds so the
+          // timer is fully database-authoritative — immune to localStorage being wiped
+          // or the employee switching devices.
+          const chronological = [...data.punches].reverse();
+          const firstIn = chronological.find((x: any) => x.type === 'IN');
+
+          // Determine state from the most-recent punch
           const latest = data.punches[0];
           if (latest.type === 'IN' || latest.type === 'BREAK_END') {
             setPunchState('CLOCKED_IN');
-            const firstIn = [...data.punches].reverse().find((x: any) => x.type === 'IN');
-            if (firstIn) setClockInTime(firstIn.time);
+            if (firstIn) {
+              setClockInTime(firstIn.time);
+              // Reconstruct timestamp from DB rawTimestamp when available,
+              // fall back to local cache only as a last resort.
+              if (firstIn.rawTimestamp) {
+                const dbTs = new Date(firstIn.rawTimestamp).getTime();
+                setClockInTimestamp(dbTs);
+                setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
+              }
+            }
           } else if (latest.type === 'BREAK_START') {
             setPunchState('ON_BREAK');
+            if (firstIn) {
+              setClockInTime(firstIn.time);
+              if (firstIn.rawTimestamp) {
+                const dbTs = new Date(firstIn.rawTimestamp).getTime();
+                setClockInTimestamp(dbTs);
+                // Elapsed = total since clock-in; the break timer will add on top
+                setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
+              }
+            }
           } else if (latest.type === 'OUT') {
             setPunchState('CLOCKED_OUT');
             setClockOutTime(latest.time);
+            if (firstIn) setClockInTime(firstIn.time);
+            // Compute total worked minutes from DB timestamps if available
+            if (firstIn?.rawTimestamp && latest.rawTimestamp) {
+              const worked = Math.max(0, Math.floor(
+                (new Date(latest.rawTimestamp).getTime() - new Date(firstIn.rawTimestamp).getTime()) / 1000
+              ));
+              setElapsedSeconds(worked);
+            }
           }
         }
       })
       .catch(() => {
-        // Backend offline or no records
+        // Backend offline — UI falls back to localStorage cache (already seeded in useState initialisers)
       });
   }, []);
 
