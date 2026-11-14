@@ -14,11 +14,11 @@ export interface GeofenceStatus {
 }
 
 export const OFFICE_COORDINATES = {
-  name: 'Main Office',
+  name: 'THRM Main Office',
   address: '',
   latitude: 0,
   longitude: 0,
-  radiusMeters: 150,
+  radiusMeters: 50,
 };
 
 /**

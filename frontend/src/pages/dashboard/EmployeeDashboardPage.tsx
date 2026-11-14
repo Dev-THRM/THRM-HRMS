@@ -67,6 +67,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     clockOutTime,
     elapsedSeconds,
     isInOfficeGeofence,
+    currentDistanceMeters,
     punchIn,
     punchOut,
     startShootWork,
@@ -128,13 +129,13 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   // Load employee effective workplace policy & leave balances
   useEffect(() => {
     if (authenticatedEmployee?.id) {
-      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id).then((res) => {
+      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id, authenticatedEmployee.companyId).then((res) => {
         if (res.success && res.effectivePolicy) {
           setEffectivePolicy(res.effectivePolicy);
         }
       }).catch(() => {});
     }
-  }, [authenticatedEmployee.id]);
+  }, [authenticatedEmployee.id, authenticatedEmployee.companyId]);
 
   useEffect(() => {
     const update = () => {
@@ -307,8 +308,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               >
                 <span className={`w-2 h-2 rounded-full ${isInOfficeGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
                 <MapPin className="w-3.5 h-3.5 text-teal-600" />
-                <span className="hidden sm:inline">
-                  {isInOfficeGeofence ? 'In Office' : 'Outside'}
+                <span>
+                  {isInOfficeGeofence ? `In Office (~${currentDistanceMeters}m)` : `Outside (~${currentDistanceMeters}m)`}
                 </span>
               </div>
             </div>
@@ -441,7 +442,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 </div>
               ) : (
                 <p className="text-xs text-slate-500 mt-1">
-                  {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')} ({effectivePolicy?.office?.name || 'Main Office'})
+                  {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '10:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '19:00')} ({effectivePolicy?.office?.name || (effectivePolicy as any)?.officeName || 'THRM Main Office'})
                 </p>
               )}
             </div>
@@ -693,7 +694,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     Office
                   </span>
                   <span className="font-semibold text-slate-800 text-right truncate max-w-[180px]">
-                    {effectivePolicy?.office?.name || 'Main Office'}
+                    {effectivePolicy?.office?.name || (effectivePolicy as any)?.officeName || 'THRM Main Office'}
                   </span>
                 </div>
 
@@ -703,7 +704,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     Shift
                   </span>
                   <span className="font-semibold text-slate-800">
-                    {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')}
+                    {format12Hour(effectivePolicy?.shiftStartTime || '10:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '19:00')}
                   </span>
                 </div>
 
@@ -715,9 +716,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   <span className={`font-semibold ${effectivePolicy && !effectivePolicy.geofenceEnforced ? 'text-amber-700' : 'text-emerald-700'}`}>
                     {effectivePolicy && !effectivePolicy.geofenceEnforced
                       ? 'Exempt (Flexible Leadership)'
-                      : effectivePolicy?.allowedRadiusMeters || effectivePolicy?.office?.radiusMeters
-                        ? `${effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters}m GPS Geofence`
-                        : 'GPS Geofence Active'}
+                      : `${effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters ?? 50}m GPS Geofence`}
                   </span>
                 </div>
 

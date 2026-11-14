@@ -399,15 +399,15 @@ companyRouter.get('/lookup/:code', async (req: Request, res: Response) => {
 });
 
 const DEFAULT_CONFIG = {
-  officeName: 'Main Office',
+  officeName: 'THRM Main Office',
   officeAddress: '',
   latitude: 0,
   longitude: 0,
-  geofenceRadiusMeters: 150,
+  geofenceRadiusMeters: 50,
   maxDevicesPerEmployee: 1,
   allowDeviceResetByEmployee: false,
-  shiftStartTime: '09:30',
-  shiftEndTime: '18:30',
+  shiftStartTime: '10:30',
+  shiftEndTime: '19:00',
   gracePeriodMinutes: 15,
   maxBreaksPerDay: 2,
   maxBreakMinutesTotal: 60,
@@ -441,7 +441,10 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
         query = 'SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1';
         params = [];
       }
-      const [rows]: any = await pool.query(query, params);
+      let [rows]: any = await pool.query(query, params);
+      if (!rows || rows.length === 0) {
+        [rows] = await pool.query('SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1');
+      }
       if (rows && rows.length > 0) {
         const r = rows[0];
         res.json({
@@ -605,6 +608,16 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
          WHERE company_id = ? OR id = 'loc-01'`,
         [officeName, officeAddress, latitude, longitude, geofenceRadiusMeters, companyId]
       ).catch(() => {});
+
+      // Sync policy tiers allowed_radius_meters to avoid stale defaults
+      if (geofenceRadiusMeters) {
+        await pool.query(
+          `UPDATE company_policy_tiers 
+           SET allowed_radius_meters = ? 
+           WHERE company_id = ? OR company_id = 'default'`,
+          [geofenceRadiusMeters, companyId]
+        ).catch(() => {});
+      }
     }
 
     res.json({
@@ -655,13 +668,13 @@ const DEFAULT_TIERS = [
     tierName: 'Regular Full-Time Staff',
     description: 'Standard full-time shift policy with configurable geofence radius and device rules.',
     shiftType: 'FIXED',
-    shiftStartTime: '09:30',
-    shiftEndTime: '18:30',
+    shiftStartTime: '10:30',
+    shiftEndTime: '19:00',
     gracePeriodMinutes: 15,
     minHalfDayHours: 4.0,
     minFullDayHours: 8.0,
     geofenceEnforced: true,
-    allowedRadiusMeters: 150,
+    allowedRadiusMeters: 50,
     maxDevicesPerEmployee: 1,
     allowDeviceResetByEmployee: false,
     allowWfh: true,
@@ -683,13 +696,13 @@ const DEFAULT_TIERS = [
     tierName: 'Interns & College Students',
     description: 'Part-time and flexible timings accommodating college lectures, exams, and extended WFH.',
     shiftType: 'FIXED',
-    shiftStartTime: '10:00',
-    shiftEndTime: '16:00',
+    shiftStartTime: '10:30',
+    shiftEndTime: '19:00',
     gracePeriodMinutes: 30,
     minHalfDayHours: 2.5,
     minFullDayHours: 5.0,
     geofenceEnforced: true,
-    allowedRadiusMeters: 200,
+    allowedRadiusMeters: 50,
     maxDevicesPerEmployee: 2,
     allowDeviceResetByEmployee: true,
     allowWfh: true,
@@ -711,13 +724,13 @@ const DEFAULT_TIERS = [
     tierName: 'Directors & Executive Leadership',
     description: 'Leadership tier with geofence exemption, multi-device support, and unlimited auto-approved WFH.',
     shiftType: 'FLEXIBLE',
-    shiftStartTime: '09:00',
-    shiftEndTime: '18:00',
+    shiftStartTime: '10:30',
+    shiftEndTime: '19:00',
     gracePeriodMinutes: 60,
     minHalfDayHours: 3.0,
     minFullDayHours: 4.0,
     geofenceEnforced: false,
-    allowedRadiusMeters: 10000,
+    allowedRadiusMeters: 50,
     maxDevicesPerEmployee: 3,
     allowDeviceResetByEmployee: true,
     allowWfh: true,
@@ -933,6 +946,23 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
           data.paidLeaveQuota ?? 12,
         ]
       );
+
+      // Sync company_settings and companies geofence radius to match tier configuration
+      if (data.allowedRadiusMeters != null) {
+        const radiusNum = Number(data.allowedRadiusMeters);
+        await pool.query(
+          `UPDATE company_settings 
+           SET geofence_radius_meters = ? 
+           WHERE company_id = ? OR company_id = 'default'`,
+          [radiusNum, companyId]
+        ).catch(() => {});
+        await pool.query(
+          `UPDATE companies 
+           SET radius_meters = ? 
+           WHERE id = ?`,
+          [radiusNum, companyId]
+        ).catch(() => {});
+      }
     }
 
     res.json({
@@ -1126,23 +1156,35 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
         }
 
         // Fetch company settings for baseline customizations
-        const [settingRows]: any = await pool.query(
+        let [settingRows]: any = await pool.query(
           `SELECT * FROM company_settings 
            WHERE company_id = ? OR company_id = 'default'
            ORDER BY (company_id = ?) DESC
            LIMIT 1`,
           [companyId, companyId]
         );
+        if (!settingRows || settingRows.length === 0) {
+          [settingRows] = await pool.query('SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1');
+        }
         const companySetting = settingRows && settingRows.length > 0 ? settingRows[0] : null;
 
         // Fetch policy tier from database (prefer company-specific over default)
-        const [tierRows]: any = await pool.query(
+        let [tierRows]: any = await pool.query(
           `SELECT * FROM company_policy_tiers 
            WHERE (company_id = ? OR company_id = 'default') AND tier_code = ? 
            ORDER BY (company_id = ?) DESC
            LIMIT 1`,
           [companyId, effectiveTierCode, companyId]
         );
+        if (!tierRows || tierRows.length === 0) {
+          [tierRows] = await pool.query(
+            `SELECT * FROM company_policy_tiers 
+             WHERE tier_code = ? 
+             ORDER BY created_at DESC 
+             LIMIT 1`,
+            [effectiveTierCode]
+          );
+        }
         const tier = tierRows && tierRows.length > 0 ? tierRows[0] : null;
         const baseDefault = DEFAULT_TIERS.find((t) => t.tierCode === effectiveTierCode) || DEFAULT_TIERS[0];
 
@@ -1202,20 +1244,40 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
 
         const isDirector = effectiveTierCode === 'DIRECTOR';
         const geofenceEnforced = isDirector ? false : (tier ? Boolean(tier.geofence_enforced) : baseDefault.geofenceEnforced);
-        const allowedRadiusMeters = Number(companySetting?.geofence_radius_meters) || Number(tier?.allowed_radius_meters) || baseDefault.allowedRadiusMeters || 150;
+        
+        // Tier's allowed_radius_meters MUST take strict precedence over default company_settings!
+        const allowedRadiusMeters =
+          (tier?.allowed_radius_meters != null && !isNaN(Number(tier.allowed_radius_meters)) && Number(tier.allowed_radius_meters) > 0)
+            ? Number(tier.allowed_radius_meters)
+            : (companySetting?.geofence_radius_meters != null && !isNaN(Number(companySetting.geofence_radius_meters)) && Number(companySetting.geofence_radius_meters) > 0)
+            ? Number(companySetting.geofence_radius_meters)
+            : (baseDefault.allowedRadiusMeters || 50);
+
+        const officeInfo = {
+          name: companySetting?.office_name || 'THRM Main Office',
+          address: companySetting?.office_address || '',
+          latitude: Number(companySetting?.latitude) || 0,
+          longitude: Number(companySetting?.longitude) || 0,
+          radiusMeters: allowedRadiusMeters,
+        };
 
         const policyData: any = {
           tierCode: effectiveTierCode,
           tierName: tier?.tier_name || baseDefault.tierName,
           description: tier?.description || baseDefault.description,
           shiftType: tier?.shift_type || baseDefault.shiftType,
-          shiftStartTime: tier?.shift_start_time ? String(tier.shift_start_time).substring(0, 5) : baseDefault.shiftStartTime,
-          shiftEndTime: tier?.shift_end_time ? String(tier.shift_end_time).substring(0, 5) : baseDefault.shiftEndTime,
+          shiftStartTime: tier?.shift_start_time ? String(tier.shift_start_time).substring(0, 5) : (companySetting?.shift_start_time ? String(companySetting.shift_start_time).substring(0, 5) : baseDefault.shiftStartTime),
+          shiftEndTime: tier?.shift_end_time ? String(tier.shift_end_time).substring(0, 5) : (companySetting?.shift_end_time ? String(companySetting.shift_end_time).substring(0, 5) : baseDefault.shiftEndTime),
           gracePeriodMinutes: tier?.grace_period_minutes != null ? Number(tier.grace_period_minutes) : baseDefault.gracePeriodMinutes,
           minHalfDayHours: tier?.min_half_day_hours != null ? Number(tier.min_half_day_hours) : baseDefault.minHalfDayHours,
           minFullDayHours: tier?.min_full_day_hours != null ? Number(tier.min_full_day_hours) : baseDefault.minFullDayHours,
           geofenceEnforced,
           allowedRadiusMeters,
+          officeName: officeInfo.name,
+          officeAddress: officeInfo.address,
+          officeLat: officeInfo.latitude,
+          officeLng: officeInfo.longitude,
+          office: officeInfo,
           maxDevicesPerEmployee: tier?.max_devices_per_employee != null ? Number(tier.max_devices_per_employee) : baseDefault.maxDevicesPerEmployee,
           allowDeviceResetByEmployee: tier?.allow_device_reset_by_employee != null ? Boolean(tier.allow_device_reset_by_employee) : baseDefault.allowDeviceResetByEmployee,
           allowWfh: tier?.allow_wfh != null ? Boolean(tier.allow_wfh) : baseDefault.allowWfh,
@@ -1245,12 +1307,6 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           policyData.shiftStartTime = sStart;
           policyData.shiftEndTime = sEnd;
         }
-
-        const officeInfo = {
-          name: companySetting?.office_name || 'Main Office',
-          address: companySetting?.office_address || '',
-          radiusMeters: Number(companySetting?.geofence_radius_meters) || allowedRadiusMeters || 150,
-        };
 
         // Fetch approved leaves taken by this employee
         const [leavesRows]: any = await pool.query(

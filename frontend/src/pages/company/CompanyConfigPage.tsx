@@ -51,7 +51,7 @@ const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   officeAddress: '',
   latitude: 0,
   longitude: 0,
-  geofenceRadiusMeters: 150,
+  geofenceRadiusMeters: 50,
   maxDevicesPerEmployee: 1,
   allowDeviceResetByEmployee: false,
   shiftStartTime: '09:30',
@@ -673,9 +673,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 min="25"
                 max="5000"
                 step="25"
-                placeholder="e.g. 150"
-                value={config.geofenceRadiusMeters || 150}
-                onChange={(e) => setConfig({ ...config, geofenceRadiusMeters: parseInt(e.target.value) || 150 })}
+                placeholder="e.g. 50"
+                value={config.geofenceRadiusMeters || 50}
+                onChange={(e) => setConfig({ ...config, geofenceRadiusMeters: parseInt(e.target.value) || 50 })}
                 className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
@@ -1042,7 +1042,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         max="1000"
                         step="25"
                         value={activeTierData.allowedRadiusMeters}
-                        onChange={(e) => setActiveTierData({ ...activeTierData, allowedRadiusMeters: parseInt(e.target.value) || 150 })}
+                        onChange={(e) => setActiveTierData({ ...activeTierData, allowedRadiusMeters: parseInt(e.target.value) || 50 })}
                         className="w-full accent-emerald-600 cursor-pointer h-1.5 bg-slate-200 rounded-lg"
                       />
                     </div>

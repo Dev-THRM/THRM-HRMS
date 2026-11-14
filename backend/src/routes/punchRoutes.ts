@@ -8,10 +8,10 @@ export const punchRouter = Router();
 
 // Fallback office settings when DB has not been configured yet
 const DEFAULT_OFFICE_COORDS = {
-  name: 'Main Office',
+  name: 'THRM Main Office',
   latitude: Number(process.env.OFFICE_LAT) || 0,
   longitude: Number(process.env.OFFICE_LNG) || 0,
-  radiusMeters: Number(process.env.OFFICE_RADIUS_METERS) || 150,
+  radiusMeters: Number(process.env.OFFICE_RADIUS_METERS) || 50,
 };
 
 // In-memory fallback punches when MySQL is offline
@@ -23,26 +23,76 @@ const MOCK_PUNCHES: Record<string, any[]> = {};
  */
 punchRouter.get('/office', async (req: Request, res: Response) => {
   const companyId = (req.query.companyId as string) || 'default';
+  const employeeId = req.query.employeeId as string | undefined;
+
   if (getDbStatus()) {
     try {
-      const [settingsRows]: any = await pool.query(
+      let targetCompanyId = companyId;
+      if (employeeId) {
+        const [empRows]: any = await pool.query('SELECT company_id FROM employees WHERE id = ? LIMIT 1', [employeeId]);
+        if (empRows && empRows.length > 0 && empRows[0].company_id) {
+          targetCompanyId = empRows[0].company_id;
+        }
+      }
+
+      let [settingsRows]: any = await pool.query(
         `SELECT office_name as name, office_address as address, latitude, longitude, geofence_radius_meters as radius_meters
          FROM company_settings
          WHERE company_id = ? OR company_id = 'default'
          ORDER BY (company_id = ?) DESC
          LIMIT 1`,
-        [companyId, companyId]
+        [targetCompanyId, targetCompanyId]
       );
+
+      if (!settingsRows || settingsRows.length === 0) {
+        [settingsRows] = await pool.query(
+          `SELECT office_name as name, office_address as address, latitude, longitude, geofence_radius_meters as radius_meters
+           FROM company_settings
+           ORDER BY created_at DESC
+           LIMIT 1`
+        );
+      }
+
       if (settingsRows && settingsRows.length > 0) {
-        res.json({ success: true, office: settingsRows[0] });
+        const r = settingsRows[0];
+        let radius = Number(r.radius_meters) || 50;
+
+        if (employeeId) {
+          const empPolicy = await getEmployeePolicySettings(employeeId);
+          if (empPolicy.allowedRadiusMeters) {
+            radius = empPolicy.allowedRadiusMeters;
+          }
+        }
+
+        res.json({
+          success: true,
+          office: {
+            name: r.name || 'THRM Main Office',
+            address: r.address || '',
+            latitude: Number(r.latitude) || 0,
+            longitude: Number(r.longitude) || 0,
+            radius_meters: radius,
+            radiusMeters: radius,
+          },
+        });
         return;
       }
 
       const [rows]: any = await pool.query(
-        'SELECT name, latitude, longitude, radius_meters FROM office_locations WHERE is_active = 1 LIMIT 1'
+        'SELECT name, address, latitude, longitude, radius_meters FROM office_locations WHERE is_active = 1 LIMIT 1'
       );
       if (rows && rows.length > 0) {
-        res.json({ success: true, office: rows[0] });
+        res.json({
+          success: true,
+          office: {
+            name: rows[0].name,
+            address: rows[0].address || '',
+            latitude: Number(rows[0].latitude) || 0,
+            longitude: Number(rows[0].longitude) || 0,
+            radius_meters: Number(rows[0].radius_meters) || 50,
+            radiusMeters: Number(rows[0].radius_meters) || 50,
+          },
+        });
         return;
       }
     } catch (e) {

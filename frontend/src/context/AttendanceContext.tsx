@@ -194,10 +194,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   // Office Location / Geofence State
   const [officeInfo, setOfficeInfo] = useState({
-    name: 'Main Office',
+    name: 'THRM Main Office',
     latitude: 0,
     longitude: 0,
-    radiusMeters: 150,
+    radiusMeters: 50,
   });
   const [isInOfficeGeofence, setIsInOfficeGeofence] = useState<boolean>(true);
   const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number>(14);
@@ -226,16 +226,19 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const emp = authService.getStoredEmployee();
     if (!emp) return;
 
-    fetch(`${API_BASE}/company/config/${emp.companyId || 'default'}`)
+    const compId = emp.companyId || 'default';
+
+    fetch(`${API_BASE}/company/config/${compId}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.config) {
-          setOfficeInfo({
-            name: data.config.officeName || 'Main Office',
-            latitude: Number(data.config.latitude) || 0,
-            longitude: Number(data.config.longitude) || 0,
-            radiusMeters: Number(data.config.geofenceRadiusMeters) || 150,
-          });
+          setOfficeInfo((prev) => ({
+            ...prev,
+            name: data.config.officeName || prev.name,
+            latitude: Number(data.config.latitude) || prev.latitude,
+            longitude: Number(data.config.longitude) || prev.longitude,
+            radiusMeters: Number(data.config.geofenceRadiusMeters) || prev.radiusMeters,
+          }));
           if (data.config.lunchBreakStart) {
             setBreakPolicy((prev) => ({
               ...prev,
@@ -251,12 +254,26 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       })
       .catch(() => {});
 
-    // Fetch employee tier effective policy for tier-specific break timings
-    fetch(`${API_BASE}/company/employee-effective-policy/${emp.id}`)
+    // Fetch employee tier effective policy for tier-specific break timings & geofence radius
+    fetch(`${API_BASE}/company/employee-effective-policy/${emp.id}?companyId=${encodeURIComponent(compId)}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && data.effectivePolicy) {
           const p = data.effectivePolicy;
+          if (p.office) {
+            setOfficeInfo((prev) => ({
+              ...prev,
+              name: p.office.name || prev.name,
+              latitude: Number(p.office.latitude) || prev.latitude,
+              longitude: Number(p.office.longitude) || prev.longitude,
+              radiusMeters: Number(p.allowedRadiusMeters ?? p.office.radiusMeters) || prev.radiusMeters,
+            }));
+          } else if (p.allowedRadiusMeters) {
+            setOfficeInfo((prev) => ({
+              ...prev,
+              radiusMeters: Number(p.allowedRadiusMeters) || prev.radiusMeters,
+            }));
+          }
           setBreakPolicy({
             maxBreaksPerDay: Number(p.maxBreaksPerDay) || 2,
             maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) || 60,

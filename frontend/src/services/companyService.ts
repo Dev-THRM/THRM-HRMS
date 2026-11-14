@@ -27,6 +27,21 @@ export interface CompanyConfig {
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;
+  office?: {
+    name?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+    radiusMeters?: number;
+  };
+  officeLat?: number;
+  officeLng?: number;
+  leaveBalances?: {
+    casual: number;
+    sick: number;
+    paid: number;
+    total: number;
+  };
 }
 
 export interface DashboardKPI {
@@ -178,6 +193,21 @@ export interface PolicyTier {
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;
+  office?: {
+    name?: string;
+    address?: string;
+    latitude?: number;
+    longitude?: number;
+    radiusMeters?: number;
+  };
+  officeLat?: number;
+  officeLng?: number;
+  leaveBalances?: {
+    casual: number;
+    sick: number;
+    paid: number;
+    total: number;
+  };
 }
 
 export interface CompanyEmployee {

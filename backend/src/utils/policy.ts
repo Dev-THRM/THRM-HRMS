@@ -21,11 +21,11 @@ export interface EffectivePolicySettings {
 const DEFAULT_POLICY: EffectivePolicySettings = {
   companyId: 'default',
   tierCode: 'FULL_TIME',
-  officeName: 'Main Office',
+  officeName: 'THRM Main Office',
   officeLat: 0,
   officeLng: 0,
   geofenceEnforced: true,
-  allowedRadiusMeters: 150,
+  allowedRadiusMeters: 50,
   maxDevicesPerEmployee: 1,
   allowWfh: true,
   maxBreaksPerDay: 2,
@@ -69,7 +69,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     }
   }
 
-  const [settingRows]: any = await pool.query(
+  let [settingRows]: any = await pool.query(
     `SELECT office_name, latitude, longitude, geofence_radius_meters, max_devices_per_employee, allow_wfh,
             max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
      FROM company_settings
@@ -78,8 +78,11 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
      LIMIT 1`,
     [companyId, companyId]
   );
+  if (!settingRows || settingRows.length === 0) {
+    [settingRows] = await pool.query('SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1');
+  }
 
-  const [tierRows]: any = await pool.query(
+  let [tierRows]: any = await pool.query(
     `SELECT geofence_enforced, allowed_radius_meters, max_devices_per_employee, allow_wfh,
             max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
      FROM company_policy_tiers
@@ -88,6 +91,12 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
      LIMIT 1`,
     [companyId, tierCode, companyId]
   );
+  if (!tierRows || tierRows.length === 0) {
+    [tierRows] = await pool.query(
+      'SELECT * FROM company_policy_tiers WHERE tier_code = ? ORDER BY created_at DESC LIMIT 1',
+      [tierCode]
+    );
+  }
 
   const settings = settingRows?.[0];
   const tier = tierRows?.[0];
@@ -97,7 +106,11 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     tier?.geofence_enforced !== undefined ? Boolean(tier.geofence_enforced) : defaultGeofenceEnforced;
 
   const allowedRadiusMeters =
-    Number(tier?.allowed_radius_meters) || Number(settings?.geofence_radius_meters) || 150;
+    (tier?.allowed_radius_meters != null && !isNaN(Number(tier.allowed_radius_meters)) && Number(tier.allowed_radius_meters) > 0)
+      ? Number(tier.allowed_radius_meters)
+      : (settings?.geofence_radius_meters != null && !isNaN(Number(settings.geofence_radius_meters)) && Number(settings.geofence_radius_meters) > 0)
+      ? Number(settings.geofence_radius_meters)
+      : 50;
 
   const maxDevicesPerEmployee =
     Number(tier?.max_devices_per_employee) || Number(settings?.max_devices_per_employee) || 1;

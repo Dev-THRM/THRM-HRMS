@@ -69,12 +69,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   // Office configuration state (dynamically loaded from company settings)
   const [officeConfig, setOfficeConfig] = useState({
-    name: 'Main Office',
+    name: 'THRM Main Office',
     address: '',
     latitude: 0,
     longitude: 0,
-    radiusMeters: 150,
-    shiftTiming: '09:30 – 18:30',
+    radiusMeters: 50,
+    shiftTiming: '10:30 – 19:00',
   });
 
   // Effective Policy for logged-in employee (Full-Time, Intern, Director)
@@ -96,6 +96,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     maxBreaksPerDay?: number;
     maxBreakMinutesTotal?: number;
     breakType?: 'FIXED' | 'FLEXIBLE';
+    office?: any;
+    officeName?: string;
+    officeAddress?: string;
+    officeLat?: number;
+    officeLng?: number;
   } | null>(null);
 
   const deviceName = getDeviceName();
@@ -107,12 +112,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       if (res.success && res.config) {
         setOfficeConfig((prev) => ({
           ...prev,
-          name: res.config!.officeName || 'Main Office',
-          address: res.config!.officeAddress || '',
-          latitude: res.config!.latitude || 0,
-          longitude: res.config!.longitude || 0,
+          name: res.config!.officeName || prev.name,
+          address: res.config!.officeAddress || prev.address,
+          latitude: res.config!.latitude || prev.latitude,
+          longitude: res.config!.longitude || prev.longitude,
           radiusMeters: res.config!.geofenceRadiusMeters || prev.radiusMeters,
-          shiftTiming: `${res.config!.shiftStartTime || '09:30'} – ${res.config!.shiftEndTime || '18:30'}`,
+          shiftTiming: `${res.config!.shiftStartTime || '10:30'} – ${res.config!.shiftEndTime || '19:00'}`,
         }));
       }
     }).catch(() => {});
@@ -120,22 +125,50 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     if (authenticatedEmployee?.id) {
       companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id, authenticatedEmployee.companyId).then((res) => {
         if (res.success && res.effectivePolicy) {
-          setEffectivePolicy(res.effectivePolicy);
+          const ep = res.effectivePolicy;
+          setEffectivePolicy(ep);
           setOfficeConfig((prev) => ({
             ...prev,
-            radiusMeters: res.effectivePolicy.allowedRadiusMeters ?? prev.radiusMeters,
+            name: ep.office?.name || (ep as any).officeName || prev.name,
+            address: ep.office?.address || (ep as any).officeAddress || prev.address,
+            latitude: Number(ep.office?.latitude ?? (ep as any).officeLat) || prev.latitude,
+            longitude: Number(ep.office?.longitude ?? (ep as any).officeLng) || prev.longitude,
+            radiusMeters: Number(ep.allowedRadiusMeters ?? ep.office?.radiusMeters) || prev.radiusMeters,
             shiftTiming:
-              res.effectivePolicy.shiftStartTime && res.effectivePolicy.shiftEndTime
-                ? `${res.effectivePolicy.shiftStartTime} – ${res.effectivePolicy.shiftEndTime}`
+              ep.shiftStartTime && ep.shiftEndTime
+                ? `${ep.shiftStartTime} – ${ep.shiftEndTime}`
                 : prev.shiftTiming,
           }));
-          if (!res.effectivePolicy.geofenceEnforced) {
+          if (!ep.geofenceEnforced) {
             setIsInsideGeofence(true);
           }
         }
       }).catch(() => {});
     }
   }, [authenticatedEmployee.id, authenticatedEmployee.companyId]);
+
+  // Auto-fetch real-time GPS position on component mount or coordinate resolution
+  useEffect(() => {
+    if (officeConfig.latitude && officeConfig.longitude) {
+      getCurrentGpsPosition()
+        .then((pos) => {
+          const dist = calculateDistance(
+            pos.latitude,
+            pos.longitude,
+            officeConfig.latitude,
+            officeConfig.longitude
+          );
+          const inside = dist <= officeConfig.radiusMeters;
+          setCalculatedDistance(Math.round(dist));
+          if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
+            setIsInsideGeofence(true);
+          } else {
+            setIsInsideGeofence(inside);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.geofenceEnforced]);
 
   useEffect(() => {
     const update = () => {
@@ -317,11 +350,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               >
                 <span className={`w-2 h-2 rounded-full ${isInsideGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
                 <MapPin className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {isInsideGeofence ? `In Office (~${calculatedDistance}m)` : `Outside (~${calculatedDistance}m)`}
-                </span>
-                <span className="sm:hidden">
-                  {isInsideGeofence ? 'In Office' : 'Outside'}
+                <span>
+                  {calculatedDistance > 0
+                    ? (isInsideGeofence ? `In Office (~${calculatedDistance}m)` : `Outside (~${calculatedDistance}m)`)
+                    : (isInsideGeofence ? 'In Office' : 'Outside')}
                 </span>
               </button>
 
@@ -474,8 +506,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       🎬 Direct Shoot / Field Attendance • 100% active work hours
                     </p>
                   ) : (
-                    <p className="text-xs font-semibold text-slate-500">
-                      {isInsideGeofence ? '● Within office boundary' : `● Outside office boundary (${officeConfig.radiusMeters}m required)`}
+                    <p className={`text-xs font-semibold ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {isInsideGeofence
+                        ? `● In office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`
+                        : `● Outside office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`}
                     </p>
                   )}
                 </div>
@@ -649,12 +683,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             </div>
 
             {/* Bottom Shift Info */}
-            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+            <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-medium">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-teal-600" />
                 Shift: {officeConfig.shiftTiming}
               </span>
-              <span className="truncate max-w-[200px]" title={officeConfig.name}>{officeConfig.name}</span>
+              <span className="truncate max-w-[200px] text-slate-600 font-semibold" title={officeConfig.name}>{officeConfig.name}</span>
             </div>
 
           </div>
@@ -664,15 +698,27 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             
             {/* Device & Location Status Card */}
             <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
-              <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Attendance Status</p>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Attendance Status</p>
+                <button
+                  type="button"
+                  onClick={fetchLiveGps}
+                  disabled={isLocating}
+                  title="Refresh GPS Distance"
+                  className="text-[11px] text-teal-600 font-semibold hover:text-teal-700 flex items-center gap-1 cursor-pointer"
+                >
+                  <MapPin className={`w-3 h-3 ${isLocating ? 'animate-spin' : ''}`} />
+                  <span>{isLocating ? 'Locating...' : 'Refresh GPS'}</span>
+                </button>
+              </div>
 
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 flex items-center gap-1.5">
                     <Building2 className="w-3.5 h-3.5 text-teal-600" />
                     Office Zone
                   </span>
-                  <span className="font-semibold text-slate-800 truncate max-w-[150px]" title={officeConfig.name}>
+                  <span className="font-semibold text-slate-800 truncate max-w-[160px]" title={officeConfig.name}>
                     {officeConfig.name}
                   </span>
                 </div>
@@ -680,16 +726,31 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-500 flex items-center gap-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    Geofence
+                    Geofence Policy
+                  </span>
+                  <span className="font-mono font-semibold text-slate-800">
+                    Within {officeConfig.radiusMeters}m
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-500 flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-teal-600" />
+                    Live GPS Distance
                   </span>
                   {effectivePolicy && !effectivePolicy.geofenceEnforced ? (
                     <span className="font-bold text-amber-700 flex items-center gap-1">
                       <Crown className="w-3 h-3 text-amber-600" />
-                      <span>Exempt (Director)</span>
+                      <span>~{calculatedDistance}m (Exempt)</span>
                     </span>
                   ) : (
-                    <span className={`font-semibold ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {isInsideGeofence ? `Within ${officeConfig.radiusMeters}m` : `Outside ${officeConfig.radiusMeters}m`}
+                    <span className={`font-semibold flex items-center gap-1.5 ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-700'}`}>
+                      <span className="font-mono">~{calculatedDistance}m</span>
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
+                        isInsideGeofence ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                      }`}>
+                        {isInsideGeofence ? 'In Office' : 'Outside'}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -699,7 +760,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     <Smartphone className="w-3.5 h-3.5 text-teal-600" />
                     Device
                   </span>
-                  <span className="font-mono text-slate-600 truncate max-w-[130px]" title={deviceName}>
+                  <span className="font-mono text-slate-600 truncate max-w-[140px]" title={deviceName}>
                     {deviceName}
                   </span>
                 </div>
