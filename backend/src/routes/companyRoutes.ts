@@ -1459,9 +1459,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.device_name, ap.distance_from_office_meters,
                 ap.is_remote_exception, 
-                DATE_FORMAT(IFNULL(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), DATE_ADD(ap.punch_timestamp, INTERVAL 330 MINUTE)), '%h:%i %p') as punch_time
+                DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time
          FROM attendance_punches ap
-         WHERE DATE(IFNULL(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), DATE_ADD(ap.punch_timestamp, INTERVAL 330 MINUTE))) = ?
+         WHERE DATE(ap.punch_timestamp) = ?
          ORDER BY ap.punch_timestamp DESC`,
         [dateStr]
       );
@@ -1553,16 +1553,13 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         );
 
         // Determine clean formatted check-in & check-out time in IST
-        let checkInDisplay: string | null = todayRec?.check_in_formatted ? formatTo12Hour(todayRec.check_in_formatted) : null;
+        // Raw attendance_punches is the primary source of truth for the exact punch timestamp
+        let checkInDisplay: string | null = latestPunchMap[emp.id]?.punch_time
+          ? formatTo12Hour(latestPunchMap[emp.id].punch_time)
+          : todayRec?.check_in_formatted
+          ? formatTo12Hour(todayRec.check_in_formatted)
+          : null;
         let checkOutDisplay: string | null = todayRec?.check_out_formatted ? formatTo12Hour(todayRec.check_out_formatted) : null;
-
-        // If todayRec has first_check_in, but was saved in UTC (e.g. cinH < 7 for daytime shift >= 9),
-        // or if latestPunch has the true punch_time, prioritize the IST formatted punch_time:
-        if (latestPunchMap[emp.id]?.punch_time) {
-          if (!checkInDisplay || (todayRec?.first_check_in && parseInt(String(todayRec.first_check_in).split(':')[0], 10) < 7 && parseInt(shiftStart.split(':')[0], 10) >= 9)) {
-            checkInDisplay = formatTo12Hour(latestPunchMap[emp.id].punch_time);
-          }
-        }
 
         if (isOnLeave) {
           todayStatus = 'ON_LEAVE';
@@ -1577,14 +1574,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           const shiftStartMin = shH * 60 + shM;
           
           let checkInMin = 0;
-          if (todayRec?.first_check_in) {
-            const [cinH, cinM] = String(todayRec.first_check_in).split(':').map(Number);
-            checkInMin = cinH * 60 + cinM;
-            // Compensate for legacy UTC records if cinH is ~5.5 hours early
-            if (cinH < 7 && shiftStartMin >= 9 * 60) {
-              checkInMin += 330;
-            }
-          } else if (checkInDisplay) {
+          if (checkInDisplay) {
             const match = checkInDisplay.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
             if (match) {
               let h = parseInt(match[1], 10);
@@ -1594,6 +1584,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
               if (ap === 'AM' && h === 12) h = 0;
               checkInMin = h * 60 + m;
             }
+          } else if (todayRec?.first_check_in) {
+            const [cinH, cinM] = String(todayRec.first_check_in).split(':').map(Number);
+            checkInMin = cinH * 60 + cinM;
           }
 
           if (checkInMin > shiftStartMin + grace) {

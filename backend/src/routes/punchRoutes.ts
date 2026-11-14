@@ -249,12 +249,12 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
       const { dateStr } = getISTDate();
       const [rows]: any = await pool.query(
         `SELECT id, punch_type as type, 
-                DATE_FORMAT(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE)), '%h:%i %p') as time,
+                DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
                 punch_timestamp as rawTimestamp,
                 distance_from_office_meters as distanceMeters, is_geofence_verified as verified, device_name as device
          FROM attendance_punches 
          WHERE employee_id = ? 
-           AND DATE(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE))) = ?
+           AND DATE(punch_timestamp) = ?
          ORDER BY punch_timestamp DESC`,
         [employeeId, dateStr]
       );

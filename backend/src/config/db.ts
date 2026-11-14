@@ -40,14 +40,25 @@ export async function testDbConnection(): Promise<boolean> {
       UPDATE attendance_records ar
       JOIN (
         SELECT employee_id,
-               DATE(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE))) as p_date,
-               MIN(TIME(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE)))) as ist_first_in,
-               MAX(TIME(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE)))) as ist_last_out
+               DATE(punch_timestamp) as p_date,
+               MIN(TIME(punch_timestamp)) as ist_first_in,
+               MAX(TIME(punch_timestamp)) as ist_last_out
         FROM attendance_punches
         GROUP BY employee_id, p_date
       ) p ON ar.employee_id = p.employee_id AND ar.work_date = p.p_date
       SET ar.first_check_in = p.ist_first_in,
           ar.last_check_out = IF(ar.last_check_out IS NOT NULL, p.ist_last_out, ar.last_check_out)
+    `).catch(() => {});
+
+    // Auto-correct status if incorrectly marked LATE for employees whose punch was on time
+    await connection.query(`
+      UPDATE attendance_records ar
+      JOIN employees e ON ar.employee_id = e.id
+      LEFT JOIN company_policy_tiers t ON e.policy_tier_code = t.tier_code
+      SET ar.status = 'PRESENT'
+      WHERE ar.status = 'LATE'
+        AND ar.first_check_in IS NOT NULL
+        AND TIME_TO_SEC(ar.first_check_in) <= (TIME_TO_SEC(IFNULL(e.shift_start, IFNULL(t.shift_start_time, '10:30:00'))) + (IFNULL(t.grace_period_minutes, 15) * 60))
     `).catch(() => {});
 
     connection.release();
