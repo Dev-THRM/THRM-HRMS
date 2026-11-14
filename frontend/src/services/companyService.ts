@@ -139,6 +139,7 @@ export interface CompanyLeaveRecord {
   half_day_session?: 'FIRST_HALF' | 'SECOND_HALF' | null;
   reason?: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approval_token?: string;
   created_formatted: string;
   employee_name: string;
   employee_code: string;

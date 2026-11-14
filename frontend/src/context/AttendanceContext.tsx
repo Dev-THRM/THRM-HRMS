@@ -9,6 +9,7 @@ import {
   AttendanceContext, 
   type PunchState, 
   type WorkMode,
+  type ApprovalStatus,
   type PunchAuditItem, 
   type BreakRecord, 
   type BreakPolicyInfo, 
@@ -192,6 +193,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return 0;
   });
 
+  const [approvalStatus, setApprovalStatus] = useState<ApprovalStatus>('NONE');
+  const [approvalType, setApprovalType] = useState<string>('NONE');
+
   // Office Location / Geofence State
   const [officeInfo, setOfficeInfo] = useState({
     name: 'THRM Main Office',
@@ -299,6 +303,16 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }
           if (typeof data.outOfOfficeMinutes === 'number') {
             setOutOfOfficeMinutes(data.outOfOfficeMinutes);
+          }
+          if (data.approvalStatus) {
+            setApprovalStatus(data.approvalStatus);
+            if (data.approvalStatus === 'REJECTED') {
+              setPunchState('CLOCKED_OUT');
+              setElapsedSeconds(0);
+            }
+          }
+          if (data.approvalType) {
+            setApprovalType(data.approvalType);
           }
         }
 
@@ -505,6 +519,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       todayPunches: updatedPunches,
     });
 
+    const isDirector = emp?.role === 'ADMIN' || (emp as any)?.policyTierCode === 'DIRECTOR' || emp?.email === 'snehadewani07@gmail.com';
+    if ((isRemote || isShoot) && !isDirector) {
+      setApprovalStatus('PENDING');
+      setApprovalType(isShoot ? 'SHOOT' : 'WFH');
+    } else {
+      setApprovalStatus('APPROVED');
+      setApprovalType(isShoot ? 'SHOOT' : (isRemote ? 'WFH' : 'NONE'));
+    }
+
     // Record to Backend API / MySQL
     if (emp) {
       void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, isRemote, workMode);
@@ -607,6 +630,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       elapsedSeconds,
       todayPunches: updated,
     });
+
+    const isDirector = emp?.role === 'ADMIN' || (emp as any)?.policyTierCode === 'DIRECTOR' || emp?.email === 'snehadewani07@gmail.com';
+    if (!isDirector) {
+      setApprovalStatus('PENDING');
+      setApprovalType('SHOOT');
+    }
 
     if (emp) {
       void sendPunchToServer(emp.id, 'SHOOT_START', deviceId, deviceName, false, 'SHOOT');
@@ -766,6 +795,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setCurrentEmployee,
         punchState,
         currentWorkMode,
+        approvalStatus,
+        approvalType,
         inOfficeMinutes: Math.floor(inOfficeMinutes),
         outOfOfficeMinutes: Math.floor(outOfOfficeMinutes),
         clockInTime,

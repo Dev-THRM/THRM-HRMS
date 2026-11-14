@@ -128,6 +128,226 @@ export interface EmployeeOnboardingEmailParams {
   changePasswordUrl: string;
 }
 
+export interface DirectorApprovalEmailParams {
+  toEmail?: string;
+  approvalType: 'WFH' | 'SHOOT' | 'LEAVE';
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  designation: string;
+  requestDate: string;
+  requestTime?: string;
+  locationInfo?: string;
+  leaveDetails?: {
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    daysCount: number;
+    isHalfDay?: boolean;
+    halfDaySession?: string;
+  };
+  reason?: string;
+  approvalToken: string;
+  apiBaseUrl?: string;
+}
+
+/**
+ * Sends a notification email to Director Sneha Dewani for WFH, Shoot or Leave requests
+ * with direct 1-click Approve and Reject buttons.
+ */
+export async function sendDirectorApprovalEmail(
+  params: DirectorApprovalEmailParams
+): Promise<boolean> {
+  const directorEmail = params.toEmail || process.env.DIRECTOR_EMAIL || 'snehadewani07@gmail.com';
+  const user = process.env.SMTP_USER || '';
+  const from = process.env.SMTP_FROM || user;
+  const baseUrl = params.apiBaseUrl || process.env.API_BASE_URL || 'https://hrmsapi.thrmuniverse.in';
+  const approveUrl = `${baseUrl}/api/attendance/approval/${params.approvalToken}?action=approve`;
+  const rejectUrl = `${baseUrl}/api/attendance/approval/${params.approvalToken}?action=reject`;
+
+  const typeTitle =
+    params.approvalType === 'WFH'
+      ? 'Work From Home (WFH) Punch'
+      : params.approvalType === 'SHOOT'
+      ? 'Direct On Shoot / Field Work Punch'
+      : 'Employee Leave Application';
+
+  const typeIcon =
+    params.approvalType === 'WFH' ? '🏠' : params.approvalType === 'SHOOT' ? '🎬' : '📅';
+
+  if (!isSmtpConfigured()) {
+    console.warn(`⚠️ [Mailer] SMTP not configured. Director approval notification logged:`);
+    console.warn(`   To: ${directorEmail}`);
+    console.warn(`   Employee: ${params.employeeName} (${params.employeeCode})`);
+    console.warn(`   Type: ${typeTitle}`);
+    console.warn(`   Approve URL: ${approveUrl}`);
+    console.warn(`   Reject URL:  ${rejectUrl}`);
+    return false;
+  }
+
+  try {
+    const transporter = getTransporter();
+
+    const mailOptions = {
+      from: `"THRM Attendance Monitor" <${from}>`,
+      to: directorEmail,
+      subject: `[Director Approval Required] ${typeIcon} ${params.employeeName} - ${typeTitle}`,
+      html: `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+</head>
+<body style="margin:0;padding:0;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f8fafc;padding:32px 16px;">
+    <tr><td align="center">
+      <table width="100%" style="max-width:540px;background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 8px 32px rgba(15,23,42,0.08);border:1px solid #e2e8f0;">
+        
+        <!-- Header Banner -->
+        <tr>
+          <td style="background:linear-gradient(135deg,#0D9488 0%,#0f766e 100%);padding:28px 32px;text-align:center;">
+            <div style="display:inline-block;padding:4px 12px;background:rgba(255,255,255,0.2);border-radius:20px;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;margin-bottom:8px;">
+              Action Required
+            </div>
+            <h1 style="margin:0;color:#ffffff;font-size:20px;font-weight:800;letter-spacing:-0.4px;">
+              ${typeIcon} Attendance & Leave Approval
+            </h1>
+            <p style="margin:6px 0 0;color:rgba(255,255,255,0.85);font-size:12px;">
+              THRM HRMS Workplace Verification System
+            </p>
+          </td>
+        </tr>
+
+        <!-- Main Body -->
+        <tr>
+          <td style="padding:28px 32px;">
+            <p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.5;">
+              Dear <strong>Director Sneha Dewani</strong>,<br/>
+              An employee has logged an out-of-office attendance activity or submitted a leave request that requires your director authorization:
+            </p>
+
+            <!-- Employee & Request Summary Box -->
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:14px;padding:16px 20px;margin-bottom:20px;">
+              <table width="100%" cellpadding="5" cellspacing="0" style="font-size:13px;">
+                <tr>
+                  <td style="color:#64748b;font-weight:600;width:38%;">Employee</td>
+                  <td style="font-weight:700;color:#0f172a;">${params.employeeName}</td>
+                </tr>
+                <tr>
+                  <td style="color:#64748b;font-weight:600;">Employee ID</td>
+                  <td style="font-family:monospace;font-weight:700;color:#0D9488;">${params.employeeCode}</td>
+                </tr>
+                <tr>
+                  <td style="color:#64748b;font-weight:600;">Department & Role</td>
+                  <td style="color:#334155;">${params.designation} • ${params.department}</td>
+                </tr>
+                <tr>
+                  <td style="color:#64748b;font-weight:600;">Activity Type</td>
+                  <td style="font-weight:700;color:#0f172a;">${typeIcon} ${typeTitle}</td>
+                </tr>
+                <tr>
+                  <td style="color:#64748b;font-weight:600;">Date & Time</td>
+                  <td style="color:#334155;font-family:monospace;">${params.requestDate}${params.requestTime ? ' at ' + params.requestTime : ''} (IST)</td>
+                </tr>
+                ${
+                  params.locationInfo
+                    ? `<tr>
+                        <td style="color:#64748b;font-weight:600;">GPS Location</td>
+                        <td style="color:#334155;font-size:12px;">📍 ${params.locationInfo}</td>
+                      </tr>`
+                    : ''
+                }
+                ${
+                  params.leaveDetails
+                    ? `<tr>
+                        <td style="color:#64748b;font-weight:600;">Leave Duration</td>
+                        <td style="color:#0f172a;font-weight:700;">
+                          ${params.leaveDetails.daysCount} Day(s) (${params.leaveDetails.startDate} to ${params.leaveDetails.endDate})
+                          ${params.leaveDetails.isHalfDay ? ' • Half-Day' : ''}
+                        </td>
+                      </tr>`
+                    : ''
+                }
+                ${
+                  params.reason
+                    ? `<tr>
+                        <td style="color:#64748b;font-weight:600;">Note / Reason</td>
+                        <td style="color:#334155;font-style:italic;">"${params.reason}"</td>
+                      </tr>`
+                    : ''
+                }
+              </table>
+            </div>
+
+            <!-- Policy Rule Reminder -->
+            <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px 16px;margin-bottom:24px;">
+              <p style="margin:0;font-size:12px;color:#1e40af;line-height:1.5;">
+                ⚖️ <strong>Company Policy Enforcement:</strong> The employee has already punched in to prevent work delays. If you <strong>Approve</strong>, their attendance and work hours are counted normally. If you <strong>Reject</strong>, the hours are discarded and marked as <strong>Absent / Half Day</strong>.
+              </p>
+            </div>
+
+            <!-- Action Buttons: Approve / Reject -->
+            <div style="text-align:center;margin:28px 0 20px;">
+              <table width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td align="center" style="padding-right:8px;">
+                    <a href="${approveUrl}"
+                       style="display:inline-block;width:180px;padding:14px 0;background:linear-gradient(135deg,#059669 0%,#10b981 100%);color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:12px;text-align:center;box-shadow:0 4px 14px rgba(16,185,129,0.3);">
+                      ✅ Approve
+                    </a>
+                  </td>
+                  <td align="center" style="padding-left:8px;">
+                    <a href="${rejectUrl}"
+                       style="display:inline-block;width:180px;padding:14px 0;background:linear-gradient(135deg,#e11d48 0%,#f43f5e 100%);color:#ffffff;font-size:14px;font-weight:700;text-decoration:none;border-radius:12px;text-align:center;box-shadow:0 4px 14px rgba(244,63,94,0.3);">
+                      ❌ Reject
+                    </a>
+                  </td>
+                </tr>
+              </table>
+            </div>
+
+            <p style="margin:0;font-size:11px;color:#94a3b8;text-align:center;line-height:1.4;">
+              Clicking either button will instantly update the employee's attendance ledger.
+            </p>
+
+            <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 16px;" />
+
+            <!-- Direct Link Fallbacks -->
+            <p style="margin:0;font-size:10px;color:#94a3b8;line-height:1.5;">
+              If buttons do not open, use these direct links:<br/>
+              <strong>Approve:</strong> <a href="${approveUrl}" style="color:#059669;word-break:break-all;">${approveUrl}</a><br/>
+              <strong>Reject:</strong> <a href="${rejectUrl}" style="color:#e11d48;word-break:break-all;">${rejectUrl}</a>
+            </p>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="background:#f8fafc;padding:20px 32px;text-align:center;border-top:1px solid #f1f5f9;">
+            <p style="margin:0;font-size:11px;color:#94a3b8;">
+              THRM HRMS Workplace Governance • Confidential Director Notice • Do not forward
+            </p>
+          </td>
+        </tr>
+
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
+      `.trim(),
+    };
+
+    await transporter.sendMail(mailOptions);
+    console.log(`✅ [Mailer] Director approval email sent to ${directorEmail} for ${params.employeeName}`);
+    return true;
+  } catch (emailErr: any) {
+    console.error(`⚠️ [Mailer] Failed to send director approval email:`, emailErr?.message || emailErr);
+    return false;
+  }
+}
+
 /**
  * Sends a welcome onboarding email to a newly created employee with their login credentials
  * and a direct link to set / change their password.

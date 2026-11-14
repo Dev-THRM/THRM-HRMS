@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
-import { sendEmployeeOnboardingEmail } from '../utils/mailer';
+import { sendEmployeeOnboardingEmail, sendDirectorApprovalEmail } from '../utils/mailer';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 
 export const companyRouter = Router();
@@ -2089,7 +2089,7 @@ companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Pro
         `SELECT l.id, l.company_id, l.employee_id, l.leave_type, 
                 DATE_FORMAT(l.start_date, '%Y-%m-%d') as start_date,
                 DATE_FORMAT(l.end_date, '%Y-%m-%d') as end_date,
-                l.days_count, l.is_half_day, l.half_day_session, l.reason, l.status,
+                l.days_count, l.is_half_day, l.half_day_session, l.reason, l.status, l.approval_token,
                 DATE_FORMAT(l.created_at, '%b %d, %Y') as created_formatted,
                 e.name as employee_name, e.employee_code, e.department, e.designation
          FROM employee_leaves l
@@ -2140,14 +2140,27 @@ companyRouter.post('/leaves/record', async (req: Request, res: Response): Promis
     const finalEndDate = endDate || startDate;
     const finalDaysCount = isHalfDay ? 0.5 : (daysCount ? Number(daysCount) : 1.0);
     const finalType = leaveType || (isHalfDay ? 'HALF_DAY' : 'CASUAL');
-    const finalStatus = status || 'APPROVED';
 
     if (getDbStatus()) {
+      const [empRows]: any = await pool.query(
+        'SELECT id, name, email, employee_code, department, designation, role, policy_tier_code FROM employees WHERE id = ?',
+        [employeeId]
+      );
+      const emp = empRows && empRows.length > 0 ? empRows[0] : null;
+      const isDirector =
+        (emp?.email && emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') ||
+        emp?.role === 'ADMIN' ||
+        emp?.policy_tier_code === 'DIRECTOR';
+
+      const finalStatus = isDirector ? (status || 'APPROVED') : (status === 'APPROVED' ? 'APPROVED' : 'PENDING');
+      const approvalToken = finalStatus === 'PENDING' ? crypto.randomBytes(24).toString('hex') : null;
+      const approvedBy = isDirector ? 'Director (Auto-Approved)' : (finalStatus === 'APPROVED' ? 'Director (Sneha Dewani)' : null);
+
       await pool.query(
         `INSERT INTO employee_leaves (
           id, company_id, employee_id, leave_type, start_date, end_date,
-          days_count, is_half_day, half_day_session, reason, status, approved_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ADMIN')`,
+          days_count, is_half_day, half_day_session, reason, status, approval_token, approved_by, approved_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           leaveId,
           cleanCompanyId,
@@ -2158,8 +2171,11 @@ companyRouter.post('/leaves/record', async (req: Request, res: Response): Promis
           finalDaysCount,
           isHalfDay ? 1 : 0,
           halfDaySession || null,
-          reason || 'Recorded by Admin',
+          reason || 'Recorded by Employee',
           finalStatus,
+          approvalToken,
+          approvedBy,
+          finalStatus === 'APPROVED' ? new Date() : null,
         ]
       );
 
@@ -2168,17 +2184,42 @@ companyRouter.post('/leaves/record', async (req: Request, res: Response): Promis
         const attStatus = isHalfDay || finalType === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE';
         const recId = `rec-${employeeId}-${startDate}`;
         await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status)
-           VALUES (?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE status = ?`,
-          [recId, employeeId, startDate, attStatus, attStatus]
+          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
+           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
+           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
+          [recId, employeeId, startDate, attStatus]
         );
+      } else if (finalStatus === 'PENDING' && approvalToken) {
+        // Dispatch leave approval email to Director Sneha Dewani
+        sendDirectorApprovalEmail({
+          approvalType: 'LEAVE',
+          employeeName: emp?.name || 'Employee',
+          employeeCode: emp?.employee_code || employeeId,
+          department: emp?.department || 'Production',
+          designation: emp?.designation || 'Staff',
+          requestDate: startDate,
+          leaveDetails: {
+            leaveType: finalType,
+            startDate,
+            endDate: finalEndDate,
+            daysCount: finalDaysCount,
+            isHalfDay: Boolean(isHalfDay),
+            halfDaySession: halfDaySession || undefined,
+          },
+          reason: reason || 'Leave Request',
+          approvalToken,
+        }).catch((emailErr) => {
+          console.error('Failed to dispatch director leave approval email:', emailErr);
+        });
       }
 
       res.status(201).json({
         success: true,
-        message: `${isHalfDay ? 'Half-Day' : finalType + ' Leave'} recorded successfully!`,
+        message: finalStatus === 'PENDING'
+          ? `Leave request submitted! Dispatched to Director Sneha Dewani for authorization.`
+          : `${isHalfDay ? 'Half-Day' : finalType + ' Leave'} recorded successfully!`,
         leaveId,
+        status: finalStatus,
       });
       return;
     }

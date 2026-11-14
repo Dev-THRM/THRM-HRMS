@@ -33,6 +33,7 @@ import {
   type RecordLeavePayload
 } from '../../services/companyService';
 import type { AuthenticatedEmployee } from '../../services/authService';
+import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
 interface AdminDashboardPageProps {
@@ -61,6 +62,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   });
   const [roster, setRoster] = useState<EmployeeRosterItem[]>([]);
   const [leaves, setLeaves] = useState<CompanyLeaveRecord[]>([]);
+  const [pendingApprovals, setPendingApprovals] = useState<{ attendance: any[]; leaves: any[]; totalPending: number }>({
+    attendance: [],
+    leaves: [],
+    totalPending: 0,
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -108,9 +114,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
     try {
       const companyId = authenticatedEmployee.companyId || 'default';
-      const [overviewRes, leavesRes] = await Promise.all([
+      const [overviewRes, leavesRes, pendingRes] = await Promise.all([
         companyService.getCompanyDashboardOverview(companyId),
         companyService.getCompanyLeaves(companyId),
+        fetch(`${API_BASE}/attendance/pending-approvals`)
+          .then((r) => r.json())
+          .catch(() => ({ success: false, attendance: [], leaves: [], totalPending: 0 })),
       ]);
 
       if (overviewRes.success && overviewRes.kpi && overviewRes.roster) {
@@ -120,12 +129,38 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       if (leavesRes.success && leavesRes.leaves) {
         setLeaves(leavesRes.leaves);
       }
+      if (pendingRes && pendingRes.success) {
+        setPendingApprovals({
+          attendance: pendingRes.attendance || [],
+          leaves: pendingRes.leaves || [],
+          totalPending: pendingRes.totalPending || 0,
+        });
+      }
     } catch (err) {
       console.error('Error fetching admin dashboard data:', err);
       showToast('Failed to load live company metrics.', 'error');
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
+    }
+  };
+
+  const handleApprovalAction = async (token: string, action: 'approve' | 'reject') => {
+    try {
+      const res = await fetch(`${API_BASE}/attendance/approval/${token}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`Request ${action === 'approve' ? 'approved' : 'rejected'} successfully!`);
+        await loadDashboardData(false);
+      } else {
+        showToast(data.message || 'Failed to update approval status.', 'error');
+      }
+    } catch {
+      showToast('Error communicating with approval server.', 'error');
     }
   };
 
@@ -495,6 +530,93 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       {/* MAIN CONTENT AREA */}
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 w-full space-y-4 sm:space-y-6">
+
+        {/* PENDING DIRECTOR APPROVALS BANNER / ACTIONS */}
+        {pendingApprovals.totalPending > 0 && (
+          <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-amber-500/10 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black shadow-xs text-base">
+                  ⏳
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    Director Authorizations Required ({pendingApprovals.totalPending})
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Out-of-office punches (Shoot / WFH) and leave requests awaiting your approval
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {pendingApprovals.attendance.map((att: any) => (
+                <div key={att.id} className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">{att.employee_name}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
+                        {att.approval_type === 'SHOOT' ? '🎬 SHOOT PUNCH' : '🏠 WFH PUNCH'}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {att.designation} • Check-in: {att.first_check_in || 'Active'} • {att.work_date}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'approve')}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'reject')}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {pendingApprovals.leaves.map((l: any) => (
+                <div key={l.id} className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-slate-900">{l.employee_name}</span>
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
+                        {l.is_half_day ? '☕ HALF DAY' : `📅 ${l.leave_type}`}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {l.days_count}d ({l.start_date}) • "{l.reason || 'Personal'}"
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => l.approval_token && handleApprovalAction(l.approval_token, 'approve')}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => l.approval_token && handleApprovalAction(l.approval_token, 'reject')}
+                      className="px-2.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
+                    >
+                      Reject
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         
         {/* MOBILE EXECUTIVE SUMMARY HERO (md:hidden) */}
         <div className="md:hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-4 text-white shadow-md relative overflow-hidden">
@@ -1401,10 +1523,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               {item.reason || '—'}
                             </td>
                             <td className="py-3 px-3">
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                <Check className="w-3 h-3 text-emerald-600" />
-                                Approved
-                              </span>
+                              {item.status === 'PENDING' ? (
+                                <div className="flex items-center gap-1.5">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                    ⏳ Pending
+                                  </span>
+                                  {item.approval_token && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleApprovalAction(item.approval_token!, 'approve')}
+                                        className="px-2 py-0.5 text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded cursor-pointer"
+                                      >
+                                        Approve
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleApprovalAction(item.approval_token!, 'reject')}
+                                        className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded cursor-pointer"
+                                      >
+                                        Reject
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              ) : item.status === 'REJECTED' ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
+                                  ❌ Rejected
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  <Check className="w-3 h-3 text-emerald-600" />
+                                  Approved
+                                </span>
+                              )}
                             </td>
                             <td className="py-3 px-4 text-right">
                               <button
@@ -1463,10 +1615,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         )}
 
                         <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
-                            <Check className="w-3 h-3 text-emerald-600" />
-                            Approved
-                          </span>
+                          {item.status === 'PENDING' ? (
+                            <div className="flex items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
+                                ⏳ Pending
+                              </span>
+                              {item.approval_token && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprovalAction(item.approval_token!, 'approve')}
+                                    className="px-2 py-0.5 text-[10px] font-bold bg-emerald-600 text-white rounded cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleApprovalAction(item.approval_token!, 'reject')}
+                                    className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          ) : item.status === 'REJECTED' ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
+                              ❌ Rejected
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              Approved
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleDeleteLeave(item.id, item.employee_name)}

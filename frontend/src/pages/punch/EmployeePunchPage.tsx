@@ -41,6 +41,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const {
     punchState,
     currentWorkMode,
+    approvalStatus,
+    approvalType,
     inOfficeMinutes,
     outOfOfficeMinutes,
     clockInTime,
@@ -444,6 +446,18 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               {/* 1. NOT CLOCKED IN */}
               {punchState === 'NOT_CLOCKED_IN' && (
                 <div className="flex flex-col items-center space-y-3.5 w-full max-w-sm">
+                  {/* Rejection Alert if request was disapproved */}
+                  {approvalStatus === 'REJECTED' && (
+                    <div className="w-full bg-rose-50 border border-rose-200 rounded-2xl p-3 text-center shadow-2xs">
+                      <div className="flex items-center justify-center gap-1.5 text-rose-800 text-xs font-bold">
+                        <span>❌ Today's Out-of-Office Request Disapproved</span>
+                      </div>
+                      <p className="text-[11px] text-rose-700 mt-0.5">
+                        Request was rejected by Director Sneha Dewani. Logged hours are discarded and marked as Absent.
+                      </p>
+                    </div>
+                  )}
+
                   {/* Mode Selector Pill */}
                   <div className="inline-flex p-1 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-2xs">
                     <button
@@ -543,6 +557,24 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         Clocked in at <strong className="text-slate-800">{clockInTime}</strong>
                       </p>
                     </div>
+
+                    {/* Director Approval Status Notice */}
+                    {approvalStatus === 'PENDING' && (
+                      <div className="mt-2 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-amber-800 shadow-2xs">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
+                        <span>⏳ Pending Director Approval ({approvalType === 'SHOOT' ? 'Shoot' : 'WFH'})</span>
+                      </div>
+                    )}
+                    {approvalStatus === 'APPROVED' && (currentWorkMode === 'SHOOT' || approvalType === 'WFH') && (
+                      <div className="mt-2 py-1 px-3 rounded-xl bg-emerald-50 border border-emerald-200/90 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800">
+                        <span>✅ Authorized by Director Sneha Dewani</span>
+                      </div>
+                    )}
+                    {approvalStatus === 'REJECTED' && (
+                      <div className="mt-2 py-1.5 px-3 rounded-xl bg-rose-50 border border-rose-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-rose-800 shadow-2xs">
+                        <span>❌ Disapproved by Director (Marked Absent)</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Split Hours Bento Tile */}

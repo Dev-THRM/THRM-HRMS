@@ -208,20 +208,43 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     showToast(res.message);
   };
 
-  const handleLeaveSubmit = (e: React.FormEvent) => {
+  const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leaveDate || !leaveReason.trim()) {
       showToast('Please select a date and enter a reason');
       return;
     }
     setLeaveSubmitted(true);
-    setTimeout(() => {
+    try {
+      let mappedType: 'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY' = 'CASUAL';
+      if (leaveType.toLowerCase().includes('sick')) mappedType = 'SICK';
+      else if (leaveType.toLowerCase().includes('privilege') || leaveType.toLowerCase().includes('paid')) mappedType = 'PAID';
+      else if (leaveType.toLowerCase().includes('half')) mappedType = 'HALF_DAY';
+
+      const res = await companyService.recordCompanyLeave({
+        companyId: authenticatedEmployee.companyId || 'default',
+        employeeId: authenticatedEmployee.id,
+        leaveType: mappedType,
+        startDate: leaveDate,
+        endDate: leaveDate,
+        daysCount: 1.0,
+        reason: leaveReason.trim(),
+        status: 'PENDING',
+      });
+
+      if (res.success) {
+        showToast(res.message || 'Leave request submitted to Director Sneha Dewani for approval!');
+        setShowLeaveModal(false);
+        setLeaveDate('');
+        setLeaveReason('');
+      } else {
+        showToast(res.message || 'Failed to submit leave request');
+      }
+    } catch {
+      showToast('Error submitting leave request');
+    } finally {
       setLeaveSubmitted(false);
-      setShowLeaveModal(false);
-      setLeaveDate('');
-      setLeaveReason('');
-      showToast('Leave request submitted to manager!');
-    }, 1000);
+    }
   };
 
   const formatTimer = (sec: number) => {

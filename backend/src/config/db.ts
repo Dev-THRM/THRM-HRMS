@@ -56,6 +56,18 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query("ALTER TABLE attendance_records ADD COLUMN current_work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});
     await connection.query("ALTER TABLE attendance_records ADD COLUMN last_mode_switch_time TIME NULL").catch(() => {});
 
+    // Auto-migrate schema: ensure director approval columns exist in attendance_records
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approval_status VARCHAR(20) DEFAULT 'APPROVED'").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approval_type VARCHAR(20) DEFAULT 'NONE'").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approval_token VARCHAR(100) NULL").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approval_notes TEXT NULL").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approved_by VARCHAR(100) NULL").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN approved_at TIMESTAMP NULL").catch(() => {});
+
+    // Auto-migrate schema: ensure approval columns exist in employee_leaves
+    await connection.query("ALTER TABLE employee_leaves ADD COLUMN approval_token VARCHAR(100) NULL").catch(() => {});
+    await connection.query("ALTER TABLE employee_leaves ADD COLUMN approved_at TIMESTAMP NULL").catch(() => {});
+
     // Auto-migrate schema: ensure attendance_punches accepts shoot/custom punches and has work_mode
     await connection.query("ALTER TABLE attendance_punches MODIFY COLUMN punch_type VARCHAR(30) NOT NULL").catch(() => {});
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});

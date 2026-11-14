@@ -1,8 +1,10 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 import { getISTDate } from '../utils/timeUtils';
+import { sendDirectorApprovalEmail } from '../utils/mailer';
 
 export const punchRouter = Router();
 
@@ -158,11 +160,13 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     }
 
     // 2. Configurable Anti-Proxy Device Policy Check & Account Resolution
+    let userRows: any[] = [];
     if (getDbStatus()) {
-      let [userRows]: any = await pool.query(
-        'SELECT id, registered_device_id, registered_device_name FROM employees WHERE id = ?',
+      const [queriedUsers]: any = await pool.query(
+        'SELECT id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name FROM employees WHERE id = ?',
         [employeeId]
       );
+      userRows = queriedUsers || [];
 
       // If user is a Company Admin punching in, ensure they exist in employees table so foreign key succeeds
       if (!userRows || userRows.length === 0) {
@@ -191,7 +195,18 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
               deviceName || 'Admin Device',
             ]
           );
-          userRows = [{ id: employeeId, registered_device_id: deviceId, registered_device_name: deviceName }];
+          userRows = [{
+            id: employeeId,
+            name: comp.admin_name,
+            email: comp.admin_email,
+            employee_code: 'ADMIN',
+            department: 'Direction & Production',
+            designation: 'Company Director & Founder',
+            role: 'ADMIN',
+            policy_tier_code: 'DIRECTOR',
+            registered_device_id: deviceId,
+            registered_device_name: deviceName,
+          }];
         }
       }
 
@@ -212,9 +227,53 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       }
     }
 
-    // 3. Record Punch
-    const punchId = `punch-${Date.now()}`;
+    // 3. Director Approval Gating for WFH & On Shoot Attendance
     const { dateStr, timeStr24, timeStr12 } = getISTDate();
+    const emp = userRows && userRows.length > 0 ? userRows[0] : null;
+    const isDirector =
+      (emp?.email && emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') ||
+      emp?.role === 'ADMIN' ||
+      emp?.policy_tier_code === 'DIRECTOR';
+
+    let approvalStatus = 'APPROVED';
+    let approvalType = 'NONE';
+    let approvalToken: string | null = null;
+    let approvedBy: string | null = isDirector ? 'Director (Auto-Approved)' : null;
+    let approvedAt: Date | null = isDirector ? new Date() : null;
+
+    const isOutOfOfficeAction = isWfh || isShootPunch || punchType === 'SHOOT_START';
+    if (isOutOfOfficeAction && !isDirector) {
+      approvalStatus = 'PENDING';
+      approvalType = isWfh ? 'WFH' : 'SHOOT';
+      approvalToken = crypto.randomBytes(24).toString('hex');
+
+      const locInfo =
+        latitude !== undefined && longitude !== undefined
+          ? `Lat ${Number(latitude).toFixed(4)}, Lng ${Number(longitude).toFixed(4)} (~${Math.round(distanceMeters)}m from ${policy.officeName})`
+          : `Coordinates logged (~${Math.round(distanceMeters)}m)`;
+
+      // Dispatch approval email to Director Sneha Dewani
+      sendDirectorApprovalEmail({
+        approvalType: approvalType as 'WFH' | 'SHOOT',
+        employeeName: emp?.name || 'Employee',
+        employeeCode: emp?.employee_code || employeeId,
+        department: emp?.department || 'Production',
+        designation: emp?.designation || 'Staff',
+        requestDate: dateStr,
+        requestTime: timeStr12,
+        locationInfo: locInfo,
+        reason: isWfh ? 'Remote Work From Home Punch' : 'Direct On-Location Shoot / Field Work Punch',
+        approvalToken,
+      }).catch((emailErr) => {
+        console.error('Failed to send director approval email:', emailErr);
+      });
+    } else if (isOutOfOfficeAction && isDirector) {
+      approvalStatus = 'APPROVED';
+      approvalType = isWfh ? 'WFH' : 'SHOOT';
+    }
+
+    // 4. Record Punch
+    const punchId = `punch-${Date.now()}`;
 
     if (getDbStatus()) {
       await pool.query(
@@ -245,14 +304,20 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         const initWorkMode = effectiveWorkMode;
         await pool.query(
           `INSERT INTO attendance_records (
-            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
+            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes,
+            approval_status, approval_type, approval_token, approved_by, approved_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE 
             first_check_in = IFNULL(first_check_in, VALUES(first_check_in)), 
             status = VALUES(status), 
             current_work_mode = VALUES(current_work_mode),
-            last_mode_switch_time = IFNULL(last_mode_switch_time, VALUES(last_mode_switch_time))`,
-          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24]
+            last_mode_switch_time = IFNULL(last_mode_switch_time, VALUES(last_mode_switch_time)),
+            approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
+            approval_type = VALUES(approval_type),
+            approval_token = IFNULL(VALUES(approval_token), approval_token),
+            approved_by = VALUES(approved_by),
+            approved_at = VALUES(approved_at)`,
+          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24, approvalStatus, approvalType, approvalToken, approvedBy, approvedAt]
         );
       } else if (punchType === 'SHOOT_START') {
         // Switching from Office to Shoot: add previous office segment
@@ -268,13 +333,18 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
         }
         await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time)
-           VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?)
-           ON DUPLICATE KEY UPDATE 
-             in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
-             current_work_mode = 'SHOOT',
-             last_mode_switch_time = ?`,
-          [recordId, employeeId, dateStr, timeStr24, timeStr24, segmentMinutes, timeStr24]
+          `INSERT INTO attendance_records (
+            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time,
+            approval_status, approval_type, approval_token, approved_by, approved_at
+          ) VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE 
+            in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
+            current_work_mode = 'SHOOT',
+            last_mode_switch_time = ?,
+            approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
+            approval_type = 'SHOOT',
+            approval_token = IFNULL(VALUES(approval_token), approval_token)`,
+          [recordId, employeeId, dateStr, timeStr24, timeStr24, approvalStatus, approvalType, approvalToken, approvedBy, approvedAt, segmentMinutes, timeStr24]
         );
       } else if (punchType === 'SHOOT_END') {
         // Returning from Shoot to Office: add previous shoot segment
@@ -378,11 +448,19 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
     const message =
       punchType === 'IN' && effectiveWorkMode === 'SHOOT'
-        ? `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on (~${Math.round(distanceMeters)}m from office). Have a great shoot!`
+        ? approvalStatus === 'PENDING'
+          ? `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Request dispatched to Director Sneha Dewani for authorization.`
+          : `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on (~${Math.round(distanceMeters)}m from office). Have a great shoot!`
+        : punchType === 'IN' && isWfh
+        ? approvalStatus === 'PENDING'
+          ? `Punch In (WFH) successful at ${timeStr12}! 🏠 Request dispatched to Director Sneha Dewani for authorization.`
+          : `Punch In (WFH) successful at ${timeStr12}!`
         : punchType === 'IN'
         ? `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`
         : punchType === 'SHOOT_START'
-        ? `Switched to On Shoot / Field Work at ${timeStr12}. Out-of-office hours are actively tracked! 🎬`
+        ? approvalStatus === 'PENDING'
+          ? `Switched to On Shoot / Field Work at ${timeStr12}. Request dispatched to Director Sneha Dewani for authorization! 🎬`
+          : `Switched to On Shoot / Field Work at ${timeStr12}. Out-of-office hours are actively tracked! 🎬`
         : punchType === 'SHOOT_END'
         ? `Returned to Office at ${timeStr12}. Welcome back to base! 🏢`
         : punchType === 'OUT'
@@ -394,6 +472,8 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     res.json({
       success: true,
       message,
+      approvalStatus,
+      approvalType,
       punch: {
         id: punchId,
         type: punchType,
@@ -431,7 +511,8 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
       );
 
       const [recRows]: any = await pool.query(
-        `SELECT first_check_in, last_check_out, in_office_minutes, out_of_office_minutes, current_work_mode, last_mode_switch_time, total_break_minutes, total_work_minutes
+        `SELECT first_check_in, last_check_out, in_office_minutes, out_of_office_minutes, current_work_mode, last_mode_switch_time, total_break_minutes, total_work_minutes,
+                approval_status, approval_type, approved_by, approved_at
          FROM attendance_records
          WHERE employee_id = ? AND work_date = ? LIMIT 1`,
         [employeeId, dateStr]
@@ -441,9 +522,17 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
       let outOfOfficeMins = 0;
       let currentWorkMode = 'OFFICE';
       let isClockedIn = false;
+      let approvalStatus = 'APPROVED';
+      let approvalType = 'NONE';
+      let approvedBy: string | null = null;
+      let approvedAt: string | null = null;
 
       if (recRows && recRows.length > 0) {
         const r = recRows[0];
+        approvalStatus = r.approval_status || 'APPROVED';
+        approvalType = r.approval_type || 'NONE';
+        approvedBy = r.approved_by || null;
+        approvedAt = r.approved_at || null;
         inOfficeMins = Number(r.in_office_minutes) || 0;
         outOfOfficeMins = Number(r.out_of_office_minutes) || 0;
         currentWorkMode = r.current_work_mode || 'OFFICE';
@@ -466,6 +555,13 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
             }
           }
         }
+
+        // If explicitly rejected by Director, hours are not counted and clocked in state is cancelled
+        if (approvalStatus === 'REJECTED') {
+          inOfficeMins = 0;
+          outOfOfficeMins = 0;
+          isClockedIn = false;
+        }
       }
 
       res.json({
@@ -476,6 +572,10 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
         totalWorkMinutes: inOfficeMins + outOfOfficeMins,
         currentWorkMode,
         isClockedIn,
+        approvalStatus,
+        approvalType,
+        approvedBy,
+        approvedAt,
       });
       return;
     }
@@ -511,8 +611,10 @@ punchRouter.get('/history/:employeeId', async (req: Request, res: Response) => {
            DATE_FORMAT(work_date, '%a, %b %d') as formattedDate,
            DATE_FORMAT(first_check_in, '%h:%i %p') as checkIn,
            DATE_FORMAT(last_check_out, '%h:%i %p') as checkOut,
-           total_work_minutes as totalMinutes,
-           status
+           IF(approval_status = 'REJECTED', 0, total_work_minutes) as totalMinutes,
+           IF(approval_status = 'REJECTED', 'ABSENT', status) as status,
+           approval_status as approvalStatus,
+           approval_type as approvalType
          FROM attendance_records
          WHERE employee_id = ?
          ORDER BY work_date DESC
@@ -546,7 +648,8 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
            ROUND(IFNULL(SUM(total_work_minutes), 0) / 60, 1) as totalHours,
            ROUND(IFNULL(AVG(total_work_minutes), 0) / 60, 1) as avgDailyHours
          FROM attendance_records
-         WHERE employee_id = ? AND MONTH(work_date) = ? AND YEAR(work_date) = ?`,
+         WHERE employee_id = ? AND MONTH(work_date) = ? AND YEAR(work_date) = ?
+           AND status != 'ABSENT' AND approval_status != 'REJECTED'`,
         [employeeId, month, year]
       );
       const summary = rows[0] || { daysPresent: 0, totalHours: 0, avgDailyHours: 0 };
@@ -576,6 +679,523 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('Get summary error:', err);
     res.status(500).json({ success: false, message: 'Server error fetching attendance summary.' });
+  }
+});
+
+/**
+ * One-Click Approval Endpoint for Director Sneha Dewani (from Email Clicks)
+ * GET /api/attendance/approval/:token?action=approve|reject
+ */
+punchRouter.get('/approval/:token', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { token } = req.params;
+    const action = String(req.query.action || 'approve').toLowerCase();
+    const isApproved = action === 'approve';
+
+    if (!token) {
+      res.status(400).send('<h1>Invalid Request: Approval token is missing</h1>');
+      return;
+    }
+
+    if (!getDbStatus()) {
+      res.status(503).send('<h1>Database currently unavailable. Please try again shortly.</h1>');
+      return;
+    }
+
+    // 1. Check if token matches an attendance punch record
+    const [attRows]: any = await pool.query(
+      `SELECT ar.*, e.name as employee_name, e.employee_code, e.department, e.designation, e.email as employee_email
+       FROM attendance_records ar
+       JOIN employees e ON ar.employee_id = e.id
+       WHERE ar.approval_token = ? LIMIT 1`,
+      [token]
+    );
+
+    if (attRows && attRows.length > 0) {
+      const rec = attRows[0];
+      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
+      const attRecordStatus = isApproved ? (rec.approval_type === 'WFH' ? 'WFH' : 'PRESENT') : 'ABSENT';
+
+      if (isApproved) {
+        await pool.query(
+          `UPDATE attendance_records
+           SET approval_status = 'APPROVED',
+               approved_by = 'Director (Sneha Dewani)',
+               approved_at = NOW()
+           WHERE id = ?`,
+          [rec.id]
+        );
+      } else {
+        await pool.query(
+          `UPDATE attendance_records
+           SET approval_status = 'REJECTED',
+               status = 'ABSENT',
+               total_work_minutes = 0,
+               in_office_minutes = 0,
+               out_of_office_minutes = 0,
+               approved_by = 'Director (Sneha Dewani)',
+               approved_at = NOW()
+           WHERE id = ?`,
+          [rec.id]
+        );
+      }
+
+      const reqTypeLabel = rec.approval_type === 'WFH' ? 'Work From Home (WFH)' : 'On Shoot / Field Work';
+      const formattedDate = new Date(rec.work_date).toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      });
+
+      res.setHeader('Content-Type', 'text/html');
+      res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>THRM HRMS • Request ${isApproved ? 'Approved' : 'Rejected'}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 24px;
+      max-width: 500px;
+      width: 100%;
+      padding: 36px 32px;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+    }
+    .icon-badge {
+      width: 72px;
+      height: 72px;
+      border-radius: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 36px;
+      margin-bottom: 20px;
+      background: ${isApproved ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)'};
+      border: 1px solid ${isApproved ? '#10b981' : '#f43f5e'};
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+    p.desc {
+      font-size: 14px;
+      color: #94a3b8;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+      background: ${isApproved ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'};
+      color: ${isApproved ? '#34d399' : '#fb7185'};
+      border: 1px solid ${isApproved ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'};
+    }
+    .details {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 18px 20px;
+      text-align: left;
+      margin-bottom: 28px;
+      font-size: 13px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid #1e293b;
+    }
+    .row:last-child { border-bottom: none; }
+    .label { color: #64748b; font-weight: 600; }
+    .val { color: #f1f5f9; font-weight: 700; text-align: right; }
+    .btn {
+      display: inline-block;
+      width: 100%;
+      padding: 14px 0;
+      background: linear-gradient(135deg, #0D9488, #0f766e);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      text-decoration: none;
+      border-radius: 14px;
+      box-shadow: 0 4px 16px rgba(13, 148, 136, 0.35);
+      transition: all 0.2s;
+    }
+    .btn:hover {
+      opacity: 0.95;
+      transform: translateY(-1px);
+    }
+    .footer-note {
+      margin-top: 20px;
+      font-size: 11px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon-badge">${isApproved ? '✅' : '❌'}</div>
+    <div><span class="badge">${isApproved ? 'Request Approved' : 'Request Rejected'}</span></div>
+    <h1>${isApproved ? 'Attendance Confirmed' : 'Request Disapproved'}</h1>
+    <p class="desc">
+      ${isApproved 
+        ? `You have approved <strong>${rec.employee_name}</strong>'s out-of-office attendance. Logged work hours are officially counted.`
+        : `You have rejected <strong>${rec.employee_name}</strong>'s request. This entry is discarded from work hours and marked as Absent.`
+      }
+    </p>
+
+    <div class="details">
+      <div class="row"><span class="label">Employee</span><span class="val">${rec.employee_name} (${rec.employee_code})</span></div>
+      <div class="row"><span class="label">Department</span><span class="val">${rec.designation} • ${rec.department}</span></div>
+      <div class="row"><span class="label">Activity Type</span><span class="val">${reqTypeLabel}</span></div>
+      <div class="row"><span class="label">Date</span><span class="val">${formattedDate}</span></div>
+      <div class="row"><span class="label">Authorized By</span><span class="val">Director (Sneha Dewani)</span></div>
+      <div class="row"><span class="label">Ledger Outcome</span><span class="val" style="color:${isApproved ? '#34d399' : '#fb7185'}">${isApproved ? 'HOURS COUNTED' : 'HOURS DISCARDED (ABSENT)'}</span></div>
+    </div>
+
+    <a href="https://aqua-cobra-498785.hostingersite.com" class="btn">Return to THRM HRMS Portal →</a>
+    <p class="footer-note">Confidential Director Action • Recorded in MySQL Audit Log</p>
+  </div>
+</body>
+</html>
+      `.trim());
+      return;
+    }
+
+    // 2. Check if token matches an employee leave request
+    const [leaveRows]: any = await pool.query(
+      `SELECT el.*, e.name as employee_name, e.employee_code, e.department, e.designation, e.email as employee_email
+       FROM employee_leaves el
+       JOIN employees e ON el.employee_id = e.id
+       WHERE el.approval_token = ? LIMIT 1`,
+      [token]
+    );
+
+    if (leaveRows && leaveRows.length > 0) {
+      const leave = leaveRows[0];
+      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
+
+      await pool.query(
+        `UPDATE employee_leaves
+         SET status = ?,
+             approved_by = 'Director (Sneha Dewani)',
+             approved_at = NOW()
+         WHERE id = ?`,
+        [newStatus, leave.id]
+      );
+
+      // If approved, update attendance_records
+      if (isApproved) {
+        const attStatus = leave.is_half_day ? 'HALF_DAY' : 'ON_LEAVE';
+        const recId = `rec-${leave.employee_id}-${leave.start_date}`;
+        await pool.query(
+          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
+           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
+           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
+          [recId, leave.employee_id, leave.start_date, attStatus]
+        );
+      }
+
+      res.setHeader('Content-Type', 'text/html');
+      res.send(`
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>THRM HRMS • Leave ${isApproved ? 'Approved' : 'Rejected'}</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0f172a;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 24px;
+      max-width: 500px;
+      width: 100%;
+      padding: 36px 32px;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+    }
+    .icon-badge {
+      width: 72px;
+      height: 72px;
+      border-radius: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 36px;
+      margin-bottom: 20px;
+      background: ${isApproved ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)'};
+      border: 1px solid ${isApproved ? '#10b981' : '#f43f5e'};
+    }
+    h1 {
+      font-size: 22px;
+      font-weight: 800;
+      color: #ffffff;
+      margin-bottom: 8px;
+    }
+    p.desc {
+      font-size: 14px;
+      color: #94a3b8;
+      line-height: 1.6;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 5px 14px;
+      border-radius: 20px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      text-transform: uppercase;
+      margin-bottom: 16px;
+      background: ${isApproved ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'};
+      color: ${isApproved ? '#34d399' : '#fb7185'};
+      border: 1px solid ${isApproved ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'};
+    }
+    .details {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 18px 20px;
+      text-align: left;
+      margin-bottom: 28px;
+      font-size: 13px;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid #1e293b;
+    }
+    .row:last-child { border-bottom: none; }
+    .label { color: #64748b; font-weight: 600; }
+    .val { color: #f1f5f9; font-weight: 700; text-align: right; }
+    .btn {
+      display: inline-block;
+      width: 100%;
+      padding: 14px 0;
+      background: linear-gradient(135deg, #0D9488, #0f766e);
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 14px;
+      text-decoration: none;
+      border-radius: 14px;
+      box-shadow: 0 4px 16px rgba(13, 148, 136, 0.35);
+      transition: all 0.2s;
+    }
+    .btn:hover {
+      opacity: 0.95;
+      transform: translateY(-1px);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon-badge">${isApproved ? '✅' : '❌'}</div>
+    <div><span class="badge">${isApproved ? 'Leave Approved' : 'Leave Rejected'}</span></div>
+    <h1>${isApproved ? 'Leave Confirmed' : 'Leave Disapproved'}</h1>
+    <p class="desc">
+      ${isApproved 
+        ? `You have approved <strong>${leave.employee_name}</strong>'s ${leave.leave_type} leave request.`
+        : `You have rejected <strong>${leave.employee_name}</strong>'s ${leave.leave_type} leave request.`
+      }
+    </p>
+
+    <div class="details">
+      <div class="row"><span class="label">Employee</span><span class="val">${leave.employee_name} (${leave.employee_code})</span></div>
+      <div class="row"><span class="label">Leave Type</span><span class="val">${leave.leave_type} (${leave.days_count} day(s))</span></div>
+      <div class="row"><span class="label">Dates</span><span class="val">${leave.start_date} to ${leave.end_date}</span></div>
+      <div class="row"><span class="label">Authorized By</span><span class="val">Director (Sneha Dewani)</span></div>
+      <div class="row"><span class="label">Status</span><span class="val" style="color:${isApproved ? '#34d399' : '#fb7185'}">${newStatus}</span></div>
+    </div>
+
+    <a href="https://aqua-cobra-498785.hostingersite.com" class="btn">Return to THRM HRMS Portal →</a>
+  </div>
+</body>
+</html>
+      `.trim());
+      return;
+    }
+
+    res.status(404).send(`
+      <body style="background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;">
+        <div style="background:#1e293b;border:1px solid #334155;padding:32px;border-radius:16px;text-align:center;max-width:400px;">
+          <h2 style="color:#f43f5e;margin-bottom:12px;">⚠️ Invalid or Expired Token</h2>
+          <p style="color:#94a3b8;font-size:14px;margin-bottom:20px;">This approval link has expired or has already been completed.</p>
+          <a href="https://aqua-cobra-498785.hostingersite.com" style="color:#0D9488;font-weight:700;">Go to Portal</a>
+        </div>
+      </body>
+    `);
+  } catch (err: any) {
+    console.error('Approval processing error:', err);
+    res.status(500).send('<h1>Server error processing director approval</h1>');
+  }
+});
+
+/**
+ * REST API Approval Endpoint (e.g. for Admin Dashboard one-click approve/reject)
+ * POST /api/attendance/approval/:token
+ */
+punchRouter.post('/approval/:token', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { token } = req.params;
+    const { action } = req.body;
+    const isApproved = String(action).toLowerCase() === 'approve';
+
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database offline.' });
+      return;
+    }
+
+    // 1. Check attendance records
+    const [attRows]: any = await pool.query(
+      'SELECT id, employee_id, work_date, approval_type FROM attendance_records WHERE approval_token = ? LIMIT 1',
+      [token]
+    );
+
+    if (attRows && attRows.length > 0) {
+      const rec = attRows[0];
+      if (isApproved) {
+        await pool.query(
+          `UPDATE attendance_records
+           SET approval_status = 'APPROVED', approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
+           WHERE id = ?`,
+          [rec.id]
+        );
+      } else {
+        await pool.query(
+          `UPDATE attendance_records
+           SET approval_status = 'REJECTED', status = 'ABSENT', total_work_minutes = 0, in_office_minutes = 0, out_of_office_minutes = 0, approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
+           WHERE id = ?`,
+          [rec.id]
+        );
+      }
+      res.json({
+        success: true,
+        action: isApproved ? 'APPROVE' : 'REJECT',
+        status: isApproved ? 'APPROVED' : 'REJECTED',
+        message: `Attendance record ${isApproved ? 'approved' : 'rejected'}.`,
+      });
+      return;
+    }
+
+    // 2. Check employee leaves
+    const [leaveRows]: any = await pool.query(
+      'SELECT id, employee_id, start_date, is_half_day FROM employee_leaves WHERE approval_token = ? LIMIT 1',
+      [token]
+    );
+
+    if (leaveRows && leaveRows.length > 0) {
+      const leave = leaveRows[0];
+      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
+      await pool.query(
+        `UPDATE employee_leaves
+         SET status = ?, approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
+         WHERE id = ?`,
+        [newStatus, leave.id]
+      );
+      if (isApproved) {
+        const attStatus = leave.is_half_day ? 'HALF_DAY' : 'ON_LEAVE';
+        const recId = `rec-${leave.employee_id}-${leave.start_date}`;
+        await pool.query(
+          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
+           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
+           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
+          [recId, leave.employee_id, leave.start_date, attStatus]
+        );
+      }
+      res.json({
+        success: true,
+        action: isApproved ? 'APPROVE' : 'REJECT',
+        status: newStatus,
+        message: `Leave request ${isApproved ? 'approved' : 'rejected'}.`,
+      });
+      return;
+    }
+
+    res.status(404).json({ success: false, message: 'Invalid or expired approval token.' });
+  } catch (err: any) {
+    console.error('Post approval error:', err);
+    res.status(500).json({ success: false, message: 'Server error processing approval.' });
+  }
+});
+
+/**
+ * Pending Approvals for Director / Admin Portal
+ * GET /api/attendance/pending-approvals
+ */
+punchRouter.get('/pending-approvals', async (req: Request, res: Response): Promise<void> => {
+  try {
+    if (!getDbStatus()) {
+      res.json({ success: true, attendance: [], leaves: [] });
+      return;
+    }
+
+    const [attRows]: any = await pool.query(
+      `SELECT ar.id, ar.employee_id, ar.work_date, ar.first_check_in, ar.current_work_mode,
+              ar.approval_status, ar.approval_type, ar.approval_token,
+              e.name as employee_name, e.employee_code, e.department, e.designation
+       FROM attendance_records ar
+       JOIN employees e ON ar.employee_id = e.id
+       WHERE ar.approval_status = 'PENDING'
+       ORDER BY ar.work_date DESC`
+    );
+
+    const [leaveRows]: any = await pool.query(
+      `SELECT el.id, el.employee_id, el.leave_type, el.start_date, el.end_date, el.days_count,
+              el.is_half_day, el.reason, el.status, el.approval_token,
+              e.name as employee_name, e.employee_code, e.department, e.designation
+       FROM employee_leaves el
+       JOIN employees e ON el.employee_id = e.id
+       WHERE el.status = 'PENDING'
+       ORDER BY el.start_date DESC`
+    );
+
+    res.json({
+      success: true,
+      attendance: attRows || [],
+      leaves: leaveRows || [],
+      totalPending: (attRows?.length || 0) + (leaveRows?.length || 0),
+    });
+  } catch (err: any) {
+    console.error('Get pending approvals error:', err);
+    res.status(500).json({ success: false, message: 'Server error fetching pending approvals.' });
   }
 });
 

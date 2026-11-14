@@ -3,6 +3,7 @@ import type { AttendanceRecord } from '../types';
 
 export type PunchState = 'NOT_CLOCKED_IN' | 'CLOCKED_IN' | 'ON_BREAK' | 'CLOCKED_OUT';
 export type WorkMode = 'OFFICE' | 'SHOOT';
+export type ApprovalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export interface PunchAuditItem {
   id: string;
@@ -52,6 +53,8 @@ export interface AttendanceContextType {
   // Punch Status
   punchState: PunchState;
   currentWorkMode: WorkMode;
+  approvalStatus: ApprovalStatus;
+  approvalType: string;
   inOfficeMinutes: number;
   outOfOfficeMinutes: number;
   clockInTime: string | null;
