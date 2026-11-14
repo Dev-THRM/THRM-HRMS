@@ -1042,14 +1042,14 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
             requireWfhApproval: Boolean(r.require_wfh_approval),
             maxBreaksPerDay: Number(r.max_breaks_per_day),
             maxBreakMinutesTotal: Number(r.max_break_minutes_total),
-            casualLeaveQuota: Number(r.casual_leave_quota) || 8,
-            sickLeaveQuota: Number(r.sick_leave_quota) || 6,
-            paidLeaveQuota: Number(r.paid_leave_quota) || 12,
+            casualLeaveQuota: r.casual_leave_quota != null && !isNaN(Number(r.casual_leave_quota)) ? Number(r.casual_leave_quota) : 8,
+            sickLeaveQuota: r.sick_leave_quota != null && !isNaN(Number(r.sick_leave_quota)) ? Number(r.sick_leave_quota) : 6,
+            paidLeaveQuota: r.paid_leave_quota != null && !isNaN(Number(r.paid_leave_quota)) ? Number(r.paid_leave_quota) : 12,
           };
         } else {
-          policyData.casualLeaveQuota = Number(policyData.casualLeaveQuota) || 8;
-          policyData.sickLeaveQuota = Number(policyData.sickLeaveQuota) || 6;
-          policyData.paidLeaveQuota = Number(policyData.paidLeaveQuota) || 12;
+          policyData.casualLeaveQuota = policyData.casualLeaveQuota != null && !isNaN(Number(policyData.casualLeaveQuota)) ? Number(policyData.casualLeaveQuota) : 8;
+          policyData.sickLeaveQuota = policyData.sickLeaveQuota != null && !isNaN(Number(policyData.sickLeaveQuota)) ? Number(policyData.sickLeaveQuota) : 6;
+          policyData.paidLeaveQuota = policyData.paidLeaveQuota != null && !isNaN(Number(policyData.paidLeaveQuota)) ? Number(policyData.paidLeaveQuota) : 12;
         }
 
         // If employee has custom shift timings, override shift
@@ -1416,6 +1416,24 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
     const { companyId } = req.params;
 
     if (getDbStatus()) {
+      // Resolve actual company ID if passed as 'default'
+      let resolvedCompanyId = companyId;
+      if (resolvedCompanyId === 'default' || !resolvedCompanyId) {
+        const [compRows]: any = await pool.query(
+          `SELECT company_id FROM company_settings WHERE company_id != 'default' ORDER BY created_at DESC LIMIT 1`
+        );
+        if (compRows && compRows.length > 0 && compRows[0].company_id) {
+          resolvedCompanyId = compRows[0].company_id;
+        } else {
+          const [empComp]: any = await pool.query(
+            `SELECT company_id FROM employees WHERE company_id IS NOT NULL AND company_id != 'default' LIMIT 1`
+          );
+          if (empComp && empComp.length > 0 && empComp[0].company_id) {
+            resolvedCompanyId = empComp[0].company_id;
+          }
+        }
+      }
+
       // 1. Fetch all employees for this company
       const [employees]: any = await pool.query(
         `SELECT e.id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation,
@@ -1424,17 +1442,32 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
          FROM employees e
          WHERE e.company_id = ? OR ? = 'default' OR e.company_id IS NULL
          ORDER BY e.name ASC`,
-        [companyId, companyId]
+        [resolvedCompanyId, resolvedCompanyId]
       );
 
-      // 2. Fetch all policy tiers for this company
+      // 2. Fetch company settings for baseline default quotas
+      const [settingRows]: any = await pool.query(
+        `SELECT * FROM company_settings 
+         WHERE company_id = ? OR company_id = 'default'
+         ORDER BY (company_id = ?) DESC 
+         LIMIT 1`,
+        [resolvedCompanyId, resolvedCompanyId]
+      );
+      const companySetting = settingRows && settingRows.length > 0 ? settingRows[0] : null;
+
+      // 3. Fetch all policy tiers for this company, prioritizing company-specific over default
       const [tiers]: any = await pool.query(
-        `SELECT * FROM company_policy_tiers WHERE company_id = ? OR company_id = 'default'`,
-        [companyId]
+        `SELECT * FROM company_policy_tiers 
+         WHERE company_id = ? OR company_id = 'default'
+         ORDER BY (company_id = ?) DESC, created_at ASC`,
+        [resolvedCompanyId, resolvedCompanyId]
       );
       const tierMap: Record<string, any> = {};
       tiers.forEach((t: any) => {
-        tierMap[t.tier_code] = t;
+        // Prevent 'default' tiers from overwriting company-specific customizations
+        if (!tierMap[t.tier_code] || t.company_id === resolvedCompanyId) {
+          tierMap[t.tier_code] = t;
+        }
       });
 
       // 3. Fetch today's attendance records in IST
@@ -1613,10 +1646,27 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           ? 'Active'
           : '0h';
 
-        // Quotas
-        const clQuota = Number(tier.casual_leave_quota) || 8;
-        const slQuota = Number(tier.sick_leave_quota) || 6;
-        const plQuota = Number(tier.paid_leave_quota) || 12;
+        // Quotas: Give priority to employee tier, fallback to company settings, then defaults
+        const defCl = companySetting?.casual_leave_quota != null && !isNaN(Number(companySetting.casual_leave_quota))
+          ? Number(companySetting.casual_leave_quota)
+          : 8;
+        const defSl = companySetting?.sick_leave_quota != null && !isNaN(Number(companySetting.sick_leave_quota))
+          ? Number(companySetting.sick_leave_quota)
+          : 6;
+        const defPl = companySetting?.paid_leave_quota != null && !isNaN(Number(companySetting.paid_leave_quota))
+          ? Number(companySetting.paid_leave_quota)
+          : 12;
+
+        const clQuota = tier?.casual_leave_quota != null && !isNaN(Number(tier.casual_leave_quota))
+          ? Number(tier.casual_leave_quota)
+          : defCl;
+        const slQuota = tier?.sick_leave_quota != null && !isNaN(Number(tier.sick_leave_quota))
+          ? Number(tier.sick_leave_quota)
+          : defSl;
+        const plQuota = tier?.paid_leave_quota != null && !isNaN(Number(tier.paid_leave_quota))
+          ? Number(tier.paid_leave_quota)
+          : defPl;
+
         const totalQuota = clQuota + slQuota + plQuota;
         const totalLeavesTaken = empLeaves.casual + empLeaves.sick + empLeaves.paid;
         const remainingLeaves = Math.max(0, totalQuota - totalLeavesTaken);
