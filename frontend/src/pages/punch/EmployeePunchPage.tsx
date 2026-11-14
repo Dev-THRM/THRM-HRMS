@@ -15,7 +15,8 @@ import {
   CalendarDays,
   Crown,
   GraduationCap,
-  Sparkles
+  Sparkles,
+  Clapperboard
 } from 'lucide-react';
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
@@ -39,6 +40,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 }) => {
   const {
     punchState,
+    currentWorkMode,
+    inOfficeMinutes,
+    outOfOfficeMinutes,
     clockInTime,
     clockOutTime,
     elapsedSeconds,
@@ -46,11 +50,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     todayPunches,
     punchIn,
     punchOut,
+    startShootWork,
+    returnToOffice,
     startBreak,
     resumeFromBreak,
     resetTodayForDemo,
   } = useAttendance();
 
+  const [selectedWorkMode, setSelectedWorkMode] = useState<'OFFICE' | 'SHOOT'>('OFFICE');
   const [liveTime, setLiveTime] = useState<string>('');
   const [liveDate, setLiveDate] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
@@ -190,23 +197,30 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   };
 
   const handlePunchIn = () => {
+    // If user explicitly chose Shoot mode, bypass geofence check (authorized on-location work)
+    if (selectedWorkMode === 'SHOOT') {
+      const res = punchIn(false, undefined, 'SHOOT');
+      showToast(res.message);
+      return;
+    }
+
     // If employee tier has geofence exemption (e.g. Director)
     if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
-      const res = punchIn(false);
+      const res = punchIn(false, undefined, 'OFFICE');
       showToast(`${res.message} (Leadership Geofence Exempt)`);
       return;
     }
 
     if (!isInsideGeofence) {
       if (effectivePolicy?.allowWfh) {
-        const res = punchIn(true);
+        const res = punchIn(true, undefined, 'OFFICE');
         showToast(`${res.message} (Work From Home)`);
         return;
       }
-      showToast('Must be within office premises to punch in');
+      showToast('Must be within office premises to punch in, or select On Shoot / Field Work.');
       return;
     }
-    const res = punchIn(false);
+    const res = punchIn(false, undefined, 'OFFICE');
     showToast(res.message);
   };
 
@@ -393,50 +407,158 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             </div>
 
             {/* Punch Action Centerpiece */}
-            <div className="my-auto py-6 flex flex-col items-center justify-center">
+            <div className="my-auto py-5 flex flex-col items-center justify-center">
               
               {/* 1. NOT CLOCKED IN */}
               {punchState === 'NOT_CLOCKED_IN' && (
-                <div className="flex flex-col items-center space-y-4">
-                  <button
-                    onClick={handlePunchIn}
-                    disabled={!isInsideGeofence}
-                    className={`relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-lg flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer ${
-                      isInsideGeofence
-                        ? 'bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 hover:scale-105 active:scale-95 text-white shadow-teal-600/30'
-                        : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
-                    }`}
-                  >
-                    {isInsideGeofence && (
-                      <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
-                    )}
-                    <Play className={`w-9 h-9 mb-1.5 ${isInsideGeofence ? 'fill-white' : 'fill-slate-400'}`} />
-                    <span className="tracking-wide">{isInsideGeofence ? 'PUNCH IN' : 'OUTSIDE'}</span>
-                  </button>
+                <div className="flex flex-col items-center space-y-3.5 w-full max-w-sm">
+                  {/* Mode Selector Pill */}
+                  <div className="inline-flex p-1 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-2xs">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWorkMode('OFFICE')}
+                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        selectedWorkMode === 'OFFICE'
+                          ? 'bg-white text-teal-800 shadow-xs'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                      <span>🏢 Office Punch</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedWorkMode('SHOOT')}
+                      className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                        selectedWorkMode === 'SHOOT'
+                          ? 'bg-indigo-600 text-white shadow-xs'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      <Clapperboard className="w-3.5 h-3.5 text-amber-300" />
+                      <span>🎬 On Shoot / Field</span>
+                    </button>
+                  </div>
 
-                  <p className="text-xs font-semibold text-slate-500">
-                    {isInsideGeofence ? '● Within office boundary' : `● Outside office boundary (${officeConfig.radiusMeters}m required)`}
-                  </p>
+                  {/* Punch Button (Adapts by mode) */}
+                  {selectedWorkMode === 'SHOOT' ? (
+                    <button
+                      onClick={handlePunchIn}
+                      className="relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-xl transition-all cursor-pointer bg-gradient-to-tr from-indigo-700 via-indigo-600 to-purple-600 hover:scale-105 active:scale-95 text-white shadow-indigo-600/35"
+                    >
+                      <span className="absolute inset-0 rounded-full border-2 border-indigo-400/50 animate-ping pointer-events-none" />
+                      <Clapperboard className="w-8 h-8 mb-1 fill-white" />
+                      <span className="tracking-wide">PUNCH IN</span>
+                      <span className="text-[10px] font-bold text-amber-200 uppercase tracking-widest mt-0.5">🎬 ON SHOOT</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={handlePunchIn}
+                      disabled={!isInsideGeofence}
+                      className={`relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-lg flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer ${
+                        isInsideGeofence
+                          ? 'bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 hover:scale-105 active:scale-95 text-white shadow-teal-600/30'
+                          : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
+                      }`}
+                    >
+                      {isInsideGeofence && (
+                        <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
+                      )}
+                      <Play className={`w-9 h-9 mb-1.5 ${isInsideGeofence ? 'fill-white' : 'fill-slate-400'}`} />
+                      <span className="tracking-wide">{isInsideGeofence ? 'PUNCH IN' : 'OUTSIDE'}</span>
+                    </button>
+                  )}
+
+                  {selectedWorkMode === 'SHOOT' ? (
+                    <p className="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full">
+                      🎬 Direct Shoot / Field Attendance • 100% active work hours
+                    </p>
+                  ) : (
+                    <p className="text-xs font-semibold text-slate-500">
+                      {isInsideGeofence ? '● Within office boundary' : `● Outside office boundary (${officeConfig.radiusMeters}m required)`}
+                    </p>
+                  )}
                 </div>
               )}
 
               {/* 2. CLOCKED IN */}
               {punchState === 'CLOCKED_IN' && (
-                <div className="flex flex-col items-center space-y-6 w-full max-w-sm mx-auto">
-                  <div className="text-center">
-                    <span className="text-5xl font-mono font-black text-slate-900 tracking-tight">
-                      {formatTimer(elapsedSeconds)}
+                <div className="flex flex-col items-center space-y-4 w-full max-w-sm mx-auto">
+                  {/* Mode Badge & Clock Time */}
+                  <div className="text-center space-y-1">
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                        currentWorkMode === 'SHOOT'
+                          ? 'bg-indigo-50 text-indigo-800 border-indigo-200 shadow-2xs'
+                          : 'bg-emerald-50 text-emerald-800 border-emerald-200 shadow-2xs'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          currentWorkMode === 'SHOOT' ? 'bg-indigo-600 animate-pulse' : 'bg-emerald-500 animate-pulse'
+                        }`}
+                      />
+                      {currentWorkMode === 'SHOOT' ? '🎬 Active On Shoot / Field' : '🏢 Active In-Office'}
                     </span>
-                    <p className="text-xs text-teal-600 font-semibold mt-1.5 flex items-center justify-center gap-1">
-                      <span className="w-2 h-2 rounded-full bg-teal-500 animate-ping"></span>
-                      <span>Clocked in at {clockInTime}</span>
-                    </p>
+
+                    <div className="pt-1">
+                      <span className="text-5xl font-mono font-black text-slate-900 tracking-tight">
+                        {formatTimer(elapsedSeconds)}
+                      </span>
+                      <p className="text-xs text-slate-500 font-medium mt-1">
+                        Clocked in at <strong className="text-slate-800">{clockInTime}</strong>
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="w-full space-y-3">
+                  {/* Split Hours Bento Tile */}
+                  <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid grid-cols-2 gap-2 text-left">
+                    <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">🏢 In-Office</span>
+                      <span className="text-sm font-black text-teal-800 font-mono">
+                        {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
+                      </span>
+                    </div>
+                    <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">🎬 Shoot / Field</span>
+                      <span className="text-sm font-black text-indigo-700 font-mono">
+                        {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Mode Transition Button */}
+                  {currentWorkMode === 'OFFICE' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        startShootWork();
+                        showToast('Switched to On Shoot / Field Work. Out-of-office hours are active! 🎬');
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
+                    >
+                      <Clapperboard className="w-4 h-4 text-indigo-600" />
+                      <span>🎬 Head Out to Shoot / Field</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        returnToOffice();
+                        showToast('Returned to Office Base. In-office hours are active! 🏢');
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
+                    >
+                      <Building2 className="w-4 h-4 text-teal-600" />
+                      <span>🏢 Return to Office Base</span>
+                    </button>
+                  )}
+
+                  {/* Punch Out & Breaks */}
+                  <div className="w-full space-y-2 pt-1">
                     <button
                       onClick={handlePunchOut}
-                      className="w-full py-4 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md shadow-rose-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+                      className="w-full py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md shadow-rose-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>Punch Out</span>
@@ -445,14 +567,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         onClick={() => startBreak('Lunch')}
-                        className="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <span>🍱 Lunch Break</span>
                       </button>
 
                       <button
                         onClick={() => startBreak('Tea')}
-                        className="py-2.5 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold border border-orange-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold border border-orange-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Coffee className="w-3.5 h-3.5 text-orange-600" />
                         <span>Tea Break</span>
@@ -487,7 +609,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
               {/* 4. CLOCKED OUT */}
               {punchState === 'CLOCKED_OUT' && (
-                <div className="flex flex-col items-center space-y-4 w-full text-center">
+                <div className="flex flex-col items-center space-y-4 w-full max-w-sm text-center">
                   <div className="w-14 h-14 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto shadow-xs">
                     <CheckCircle2 className="w-8 h-8" />
                   </div>
@@ -497,6 +619,23 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       {clockInTime} – {clockOutTime} ({formatTimer(elapsedSeconds)})
                     </p>
                   </div>
+
+                  {/* Split Summary */}
+                  <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid grid-cols-2 gap-2 text-left">
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">🏢 In-Office</span>
+                      <span className="text-xs font-black text-teal-800 font-mono">
+                        {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
+                      </span>
+                    </div>
+                    <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">🎬 Out of Office (Shoot)</span>
+                      <span className="text-xs font-black text-indigo-700 font-mono">
+                        {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
+                      </span>
+                    </div>
+                  </div>
+
                   <button
                     onClick={handlePunchIn}
                     className="text-xs text-teal-600 hover:text-teal-700 font-bold flex items-center gap-1.5 cursor-pointer pt-2"
@@ -649,7 +788,15 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <div className="flex items-center gap-2">
                         <span
                           className={`w-2 h-2 rounded-full ${
-                            p.type === 'IN' ? 'bg-teal-500' : p.type === 'OUT' ? 'bg-rose-500' : 'bg-amber-500'
+                            p.workMode === 'SHOOT' || p.type === 'SHOOT_START'
+                              ? 'bg-indigo-600'
+                              : p.type === 'SHOOT_END'
+                              ? 'bg-teal-600'
+                              : p.type === 'IN'
+                              ? 'bg-emerald-500'
+                              : p.type === 'OUT'
+                              ? 'bg-rose-500'
+                              : 'bg-amber-500'
                           }`}
                         />
                         <span className="text-slate-800 font-medium">{p.label}</span>

@@ -17,7 +17,8 @@ import {
   Hourglass,
   Sliders,
   Edit3,
-  User
+  User,
+  Clapperboard
 } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { useAttendance } from '../../context/useAttendance';
@@ -59,12 +60,17 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 }) => {
   const {
     punchState,
+    currentWorkMode,
+    inOfficeMinutes,
+    outOfOfficeMinutes,
     clockInTime,
     clockOutTime,
     elapsedSeconds,
     isInOfficeGeofence,
     punchIn,
     punchOut,
+    startShootWork,
+    returnToOffice,
     startBreak,
     resumeFromBreak,
   } = useAttendance();
@@ -374,10 +380,12 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
             </div>
 
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                   punchState === 'CLOCKED_IN'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    ? currentWorkMode === 'SHOOT'
+                      ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                      : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : punchState === 'ON_BREAK'
                     ? 'bg-amber-50 text-amber-700 border border-amber-200'
                     : punchState === 'CLOCKED_OUT'
@@ -386,7 +394,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 }`}>
                   <span className={`w-2 h-2 rounded-full ${
                     punchState === 'CLOCKED_IN'
-                      ? 'bg-emerald-500 animate-ping'
+                      ? currentWorkMode === 'SHOOT'
+                        ? 'bg-indigo-500 animate-ping'
+                        : 'bg-emerald-500 animate-ping'
                       : punchState === 'ON_BREAK'
                       ? 'bg-amber-500'
                       : punchState === 'CLOCKED_OUT'
@@ -395,7 +405,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   }`} />
                   <span>
                     {punchState === 'CLOCKED_IN'
-                      ? `Clocked In • In at ${clockInTime}`
+                      ? currentWorkMode === 'SHOOT'
+                        ? `🎬 On Shoot / Field Work • In at ${clockInTime}`
+                        : `🏢 In-Office • In at ${clockInTime}`
                       : punchState === 'ON_BREAK'
                       ? 'Currently On Break'
                       : punchState === 'CLOCKED_OUT'
@@ -406,9 +418,27 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               </div>
 
               {punchState === 'CLOCKED_IN' ? (
-                <p className="text-3xl font-extrabold font-mono text-slate-900 mt-1">
-                  {formatTimer(elapsedSeconds)}
-                </p>
+                <div>
+                  <p className="text-3xl font-extrabold font-mono text-slate-900 mt-1">
+                    {formatTimer(elapsedSeconds)}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
+                    <span className="text-teal-700 font-bold">🏢 Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-indigo-600 font-bold">🎬 Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                  </div>
+                </div>
+              ) : punchState === 'CLOCKED_OUT' ? (
+                <div>
+                  <p className="text-sm font-bold text-slate-800 mt-1">
+                    Total Time: {formatTimer(elapsedSeconds)}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
+                    <span className="text-teal-700 font-medium">🏢 Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-slate-300">•</span>
+                    <span className="text-indigo-600 font-medium">🎬 Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                  </div>
+                </div>
               ) : (
                 <p className="text-xs text-slate-500 mt-1">
                   {effectivePolicy?.tierName || 'Configured Shift'}: {format12Hour(effectivePolicy?.shiftStartTime || '09:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '18:30')} ({effectivePolicy?.office?.name || 'Main Office'})
@@ -432,6 +462,32 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 
             {punchState === 'CLOCKED_IN' && (
               <>
+                {currentWorkMode === 'OFFICE' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      startShootWork();
+                      showToast('Switched to On Shoot / Field Work 🎬');
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Clapperboard className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Go to Shoot</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      returnToOffice();
+                      showToast('Returned to Office Base 🏢');
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                    <span>Back to Office</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={handleQuickPunchOut}

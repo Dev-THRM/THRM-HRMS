@@ -22,7 +22,8 @@ import {
   GraduationCap,
   Crown,
   Shield,
-  Coffee
+  Coffee,
+  Clapperboard
 } from 'lucide-react';
 import {
   companyService,
@@ -280,6 +281,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             Present
           </span>
         );
+      case 'ON_SHOOT':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
+            🎬 On Shoot / Field
+          </span>
+        );
       case 'ON_BREAK':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-300">
@@ -527,8 +535,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </button>
           </div>
 
-          {/* 4 Interactive Status Pills */}
-          <div className="mt-3.5 pt-3 border-t border-slate-700/60 grid grid-cols-4 gap-2 relative z-10 text-center">
+          {/* 5 Interactive Status Pills */}
+          <div className="mt-3.5 pt-3 border-t border-slate-700/60 grid grid-cols-5 gap-1.5 relative z-10 text-center">
             <button
               type="button"
               onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
@@ -538,8 +546,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
               }`}
             >
-              <span className="text-[10px] text-slate-400 block font-medium">Present</span>
-              <span className="text-sm font-black text-emerald-400">{kpi.presentToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">Present</span>
+              <span className="text-xs sm:text-sm font-black text-emerald-400">{kpi.presentToday}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
+              className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                selectedStatus === 'ON_SHOOT'
+                  ? 'bg-indigo-500/30 border border-indigo-400/60 text-white'
+                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+              }`}
+            >
+              <span className="text-[9px] text-indigo-300 block font-medium">🎬 Shoot</span>
+              <span className="text-xs sm:text-sm font-black text-indigo-300">{kpi.onShootToday || 0}</span>
             </button>
 
             <button
@@ -551,8 +572,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
               }`}
             >
-              <span className="text-[10px] text-slate-400 block font-medium">Late</span>
-              <span className="text-sm font-black text-amber-400">{kpi.lateToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">Late</span>
+              <span className="text-xs sm:text-sm font-black text-amber-400">{kpi.lateToday}</span>
             </button>
 
             <button
@@ -564,8 +585,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
               }`}
             >
-              <span className="text-[10px] text-slate-400 block font-medium">Half-Day</span>
-              <span className="text-sm font-black text-purple-300">{kpi.halfDaysToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">Half-Day</span>
+              <span className="text-xs sm:text-sm font-black text-purple-300">{kpi.halfDaysToday}</span>
             </button>
 
             <button
@@ -577,8 +598,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
               }`}
             >
-              <span className="text-[10px] text-slate-400 block font-medium">Leave</span>
-              <span className="text-sm font-black text-blue-300">{kpi.onLeaveToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">Leave</span>
+              <span className="text-xs sm:text-sm font-black text-blue-300">{kpi.onLeaveToday}</span>
             </button>
           </div>
 
@@ -628,85 +649,95 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* 2. DESKTOP 8-BOX KPI SUMMARY METRICS STRIP (hidden md:grid) */}
-        <div className="hidden md:grid md:grid-cols-4 lg:grid-cols-8 gap-3">
+        {/* 2. DESKTOP 9-BOX KPI SUMMARY METRICS STRIP (hidden md:grid) */}
+        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-9 gap-2.5">
           {/* 1. Total Employees */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider">Total Staff</span>
-              <Users className="w-4 h-4 text-slate-400" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider">Total Staff</span>
+              <Users className="w-3.5 h-3.5 text-slate-400" />
             </div>
-            <div className="text-2xl font-black text-slate-900">{kpi.totalEmployees}</div>
+            <div className="text-xl font-black text-slate-900">{kpi.totalEmployees}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Registered Team</p>
           </div>
 
           {/* 2. Present Today */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-emerald-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Present</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Present</span>
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
             </div>
-            <div className="text-2xl font-black text-emerald-600">{kpi.presentToday}</div>
+            <div className="text-xl font-black text-emerald-600">{kpi.presentToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Clocked in today</p>
           </div>
 
-          {/* 3. On-Time Rate */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
-            <div className="flex items-center justify-between text-teal-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">On Time</span>
-              <TrendingUp className="w-4 h-4 text-teal-500" />
+          {/* 3. On Shoot Today */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
+            <div className="flex items-center justify-between text-indigo-600 mb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">On Shoot</span>
+              <Clapperboard className="w-3.5 h-3.5 text-indigo-500" />
             </div>
-            <div className="text-2xl font-black text-slate-900">{kpi.onTimeRate}</div>
+            <div className="text-xl font-black text-indigo-600">{kpi.onShootToday || 0}</div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Field / On-Location</p>
+          </div>
+
+          {/* 4. On-Time Rate */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
+            <div className="flex items-center justify-between text-teal-600 mb-1">
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">On Time</span>
+              <TrendingUp className="w-3.5 h-3.5 text-teal-500" />
+            </div>
+            <div className="text-xl font-black text-slate-900">{kpi.onTimeRate}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Punctuality rate</p>
           </div>
 
-          {/* 4. Late Today */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          {/* 5. Late Today */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-amber-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Late</span>
-              <Clock className="w-4 h-4 text-amber-500" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Late</span>
+              <Clock className="w-3.5 h-3.5 text-amber-500" />
             </div>
-            <div className="text-2xl font-black text-amber-600">{kpi.lateToday}</div>
+            <div className="text-xl font-black text-amber-600">{kpi.lateToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Past grace period</p>
           </div>
 
-          {/* 5. Half-Days Today */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          {/* 6. Half-Days Today */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-purple-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Half-Days</span>
-              <Coffee className="w-4 h-4 text-purple-500" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Half-Days</span>
+              <Coffee className="w-3.5 h-3.5 text-purple-500" />
             </div>
-            <div className="text-2xl font-black text-purple-600">{kpi.halfDaysToday}</div>
+            <div className="text-xl font-black text-purple-600">{kpi.halfDaysToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Under full hours</p>
           </div>
 
-          {/* 6. On Leave Today */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          {/* 7. On Leave Today */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-blue-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">On Leave</span>
-              <Calendar className="w-4 h-4 text-blue-500" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">On Leave</span>
+              <Calendar className="w-3.5 h-3.5 text-blue-500" />
             </div>
-            <div className="text-2xl font-black text-blue-600">{kpi.onLeaveToday}</div>
+            <div className="text-xl font-black text-blue-600">{kpi.onLeaveToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">CL / SL / PL</p>
           </div>
 
-          {/* 7. WFH Today */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          {/* 8. WFH Today */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-sky-600 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">WFH</span>
-              <Laptop className="w-4 h-4 text-sky-500" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">WFH</span>
+              <Laptop className="w-3.5 h-3.5 text-sky-500" />
             </div>
-            <div className="text-2xl font-black text-sky-600">{kpi.wfhToday}</div>
+            <div className="text-xl font-black text-sky-600">{kpi.wfhToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Remote punches</p>
           </div>
 
-          {/* 8. Absent / Not In */}
-          <div className="bg-white p-3.5 rounded-xl border border-slate-200/80 shadow-2xs">
+          {/* 9. Absent / Not In */}
+          <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Not In</span>
-              <AlertTriangle className="w-4 h-4 text-slate-400" />
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Not In</span>
+              <AlertTriangle className="w-3.5 h-3.5 text-slate-400" />
             </div>
-            <div className="text-2xl font-black text-slate-600">{kpi.absentToday}</div>
+            <div className="text-xl font-black text-slate-600">{kpi.absentToday}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Unaccounted</p>
           </div>
         </div>
@@ -821,6 +852,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'ON_SHOOT'
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  🎬 Shoot ({kpi.onShootToday ?? roster.filter(r => r.todayAttendance.status === 'ON_SHOOT').length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSelectedStatus(selectedStatus === 'ON_BREAK' ? 'ALL' : 'ON_BREAK')}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
                     selectedStatus === 'ON_BREAK'
@@ -902,6 +944,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="PRESENT">Present</option>
+                  <option value="ON_SHOOT">🎬 On Shoot / Field</option>
                   <option value="ON_BREAK">☕ On Break</option>
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
@@ -1005,13 +1048,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 {today.status === 'NOT_IN' ? (
                                   <span className="text-xs text-slate-400 font-normal">Not In Yet</span>
                                 ) : (
-                                  <div className="flex items-center gap-2">
-                                    {renderStatusBadge(today.status)}
-                                    {today.checkIn && (
-                                      <span className="text-xs font-mono text-slate-600">
-                                        {format12Hour(today.checkIn)}
-                                      </span>
-                                    )}
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      {renderStatusBadge(today.status)}
+                                      {today.checkIn && (
+                                        <span className="text-xs font-mono text-slate-600">
+                                          {format12Hour(today.checkIn)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
+                                      <div className="text-[10px] text-slate-500 font-mono">
+                                        <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
+                                        <span className="mx-1 text-slate-300">•</span>
+                                        <span className="text-indigo-600 font-bold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                      </div>
+                                    ) : null}
                                   </div>
                                 )}
                               </td>
@@ -1125,6 +1177,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   </span>
                                 ) : null}
                               </span>
+                              {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
+                                <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                                  <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
+                                  <span className="mx-1 text-slate-300">•</span>
+                                  <span className="text-indigo-600 font-semibold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                </div>
+                              ) : null}
                             </div>
                           </div>
 
@@ -1685,6 +1744,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <span className="text-slate-400 text-[10px] block">Break Time</span>
                     <span className="font-mono font-bold text-amber-700">
                       {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
+                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
+                    <span className="text-slate-400 text-[10px] block font-medium">🏢 In-Office Working Time</span>
+                    <span className="font-mono font-bold text-teal-800 text-xs">
+                      {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
+                    </span>
+                  </div>
+                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
+                    <span className="text-indigo-600 text-[10px] block font-semibold">🎬 Out-of-Office (Shoot / Field)</span>
+                    <span className="font-mono font-bold text-indigo-700 text-xs">
+                      {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
                     </span>
                   </div>
                 </div>

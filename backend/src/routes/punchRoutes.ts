@@ -58,7 +58,7 @@ punchRouter.get('/office', async (req: Request, res: Response) => {
  */
 punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh } = req.body;
+    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh, workMode } = req.body;
 
     if (!employeeId || !punchType) {
       res.status(400).json({ success: false, message: 'Employee ID and Punch Type are required.' });
@@ -66,8 +66,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     }
 
     const policy = await getEmployeePolicySettings(employeeId);
+    const isShootPunch = workMode === 'SHOOT' || punchType === 'SHOOT_START' || punchType === 'SHOOT_END';
+    const effectiveWorkMode = isShootPunch || workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
 
-    if (policy.geofenceEnforced && !isWfh && (latitude === undefined || longitude === undefined)) {
+    if (policy.geofenceEnforced && !isWfh && !isShootPunch && (latitude === undefined || longitude === undefined)) {
       res.status(400).json({
         success: false,
         message: 'GPS coordinates are mandatory for office attendance. Please allow location access.',
@@ -75,7 +77,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    if (isWfh && !policy.allowWfh) {
+    if (isWfh && !policy.allowWfh && !isShootPunch) {
       res.status(403).json({
         success: false,
         message: 'Work From Home (WFH) is not enabled for your workplace policy tier.',
@@ -90,8 +92,9 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         ? calculateDistanceMeters(Number(latitude), Number(longitude), policy.officeLat, policy.officeLng)
         : 0;
 
+    // Shoots / Out-of-office field work is an authorized off-site business activity with GPS audit
     const isGeofenceValid =
-      !policy.geofenceEnforced || Boolean(isWfh) || !hasConfiguredCoords || distanceMeters <= policy.allowedRadiusMeters;
+      isShootPunch || !policy.geofenceEnforced || Boolean(isWfh) || !hasConfiguredCoords || distanceMeters <= policy.allowedRadiusMeters;
 
     if (!isGeofenceValid) {
       res.status(403).json({
@@ -99,7 +102,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         geofenceBlocked: true,
         distanceMeters,
         allowedRadiusMeters: policy.allowedRadiusMeters,
-        message: `Geofence Blocked: You are ~${Math.round(distanceMeters)}m away from ${policy.officeName}. Punch requires presence within ${policy.allowedRadiusMeters}m.`,
+        message: `Geofence Blocked: You are ~${Math.round(distanceMeters)}m away from ${policy.officeName}. Punch requires presence within ${policy.allowedRadiusMeters}m, or select 'On Shoot / Field Work'.`,
       });
       return;
     }
@@ -125,7 +128,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
               password_hash, department, designation, policy_tier_code,
               role, status, shift_name, shift_start, shift_end,
               registered_device_id, registered_device_name, device_registered_at
-            ) VALUES (?, ?, 'ADMIN', ?, ?, ?, ?, 'Management', 'Company Owner & Admin', 'DIRECTOR', 'ADMIN', 'ACTIVE', 'Leadership Flexible Shift', '09:30:00', '18:30:00', ?, ?, NOW())
+            ) VALUES (?, ?, 'ADMIN', ?, ?, ?, ?, 'Direction & Production', 'Company Director & Founder', 'DIRECTOR', 'ADMIN', 'ACTIVE', 'Leadership Flexible Shift', '09:30:00', '18:30:00', ?, ?, NOW())
             ON DUPLICATE KEY UPDATE name = VALUES(name)`,
             [
               employeeId,
@@ -166,17 +169,19 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     if (getDbStatus()) {
       await pool.query(
         `INSERT INTO attendance_punches (
-          id, employee_id, punch_type, latitude, longitude, 
-          distance_from_office_meters, is_geofence_verified, device_id, device_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          id, employee_id, punch_type, work_mode, latitude, longitude, 
+          distance_from_office_meters, is_geofence_verified, is_remote_exception, device_id, device_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           punchId,
           employeeId,
           punchType,
+          effectiveWorkMode,
           latitude ?? 0,
           longitude ?? 0,
           distanceMeters,
           isGeofenceValid ? 1 : 0,
+          isShootPunch || isWfh ? 1 : 0,
           deviceId || 'unknown',
           deviceName || 'Mobile',
         ]
@@ -185,21 +190,100 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       // Maintain daily attendance_records in IST
       const recordId = `rec-${employeeId}-${dateStr}`;
       const recordStatus = isWfh ? 'WFH' : 'PRESENT';
+
       if (punchType === 'IN') {
+        const initWorkMode = effectiveWorkMode;
         await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
-           VALUES (?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE first_check_in = IFNULL(first_check_in, ?), status = ?`,
-          [recordId, employeeId, dateStr, recordStatus, timeStr24, timeStr24, recordStatus]
+          `INSERT INTO attendance_records (
+            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
+          ON DUPLICATE KEY UPDATE 
+            first_check_in = IFNULL(first_check_in, VALUES(first_check_in)), 
+            status = VALUES(status), 
+            current_work_mode = VALUES(current_work_mode),
+            last_mode_switch_time = IFNULL(last_mode_switch_time, VALUES(last_mode_switch_time))`,
+          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24]
         );
-      } else if (punchType === 'OUT') {
+      } else if (punchType === 'SHOOT_START') {
+        // Switching from Office to Shoot: add previous office segment
+        const [prevRec]: any = await pool.query(
+          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
+           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
+          [employeeId, dateStr]
+        );
+        let segmentMinutes = 0;
+        if (prevRec && prevRec.length > 0 && prevRec[0].last_mode_switch_time) {
+          const [rH, rM] = String(prevRec[0].last_mode_switch_time).split(':').map(Number);
+          const [nH, nM] = String(timeStr24).split(':').map(Number);
+          segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
+        }
+        await pool.query(
+          `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time)
+           VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?)
+           ON DUPLICATE KEY UPDATE 
+             in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
+             current_work_mode = 'SHOOT',
+             last_mode_switch_time = ?`,
+          [recordId, employeeId, dateStr, timeStr24, timeStr24, segmentMinutes, timeStr24]
+        );
+      } else if (punchType === 'SHOOT_END') {
+        // Returning from Shoot to Office: add previous shoot segment
+        const [prevRec]: any = await pool.query(
+          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
+           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
+          [employeeId, dateStr]
+        );
+        let segmentMinutes = 0;
+        if (prevRec && prevRec.length > 0 && prevRec[0].last_mode_switch_time) {
+          const [rH, rM] = String(prevRec[0].last_mode_switch_time).split(':').map(Number);
+          const [nH, nM] = String(timeStr24).split(':').map(Number);
+          segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
+        }
         await pool.query(
           `UPDATE attendance_records 
-           SET last_check_out = ?,
-               total_work_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, first_check_in, ?) - IFNULL(total_break_minutes, 0))
+           SET out_of_office_minutes = IFNULL(out_of_office_minutes, 0) + ?,
+               current_work_mode = 'OFFICE',
+               last_mode_switch_time = ?
            WHERE employee_id = ? AND work_date = ?`,
-          [timeStr24, timeStr24, employeeId, dateStr]
+          [segmentMinutes, timeStr24, employeeId, dateStr]
         );
+      } else if (punchType === 'OUT') {
+        // Clock Out: calculate final segment for current mode and finalize total_work_minutes
+        const [prevRec]: any = await pool.query(
+          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
+           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
+          [employeeId, dateStr]
+        );
+        let segmentMinutes = 0;
+        let mode = 'OFFICE';
+        if (prevRec && prevRec.length > 0) {
+          mode = prevRec[0].current_work_mode || 'OFFICE';
+          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in;
+          if (refTime) {
+            const [rH, rM] = String(refTime).split(':').map(Number);
+            const [nH, nM] = String(timeStr24).split(':').map(Number);
+            segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
+          }
+        }
+        if (mode === 'SHOOT') {
+          await pool.query(
+            `UPDATE attendance_records 
+             SET last_check_out = ?,
+                 out_of_office_minutes = IFNULL(out_of_office_minutes, 0) + ?,
+                 total_work_minutes = GREATEST(0, IFNULL(in_office_minutes, 0) + IFNULL(out_of_office_minutes, 0) + ? - IFNULL(total_break_minutes, 0))
+             WHERE employee_id = ? AND work_date = ?`,
+            [timeStr24, segmentMinutes, segmentMinutes, employeeId, dateStr]
+          );
+        } else {
+          await pool.query(
+            `UPDATE attendance_records 
+             SET last_check_out = ?,
+                 in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
+                 total_work_minutes = GREATEST(0, IFNULL(in_office_minutes, 0) + ? + IFNULL(out_of_office_minutes, 0) - IFNULL(total_break_minutes, 0))
+             WHERE employee_id = ? AND work_date = ?`,
+            [timeStr24, segmentMinutes, segmentMinutes, employeeId, dateStr]
+          );
+        }
       } else if (punchType === 'BREAK_START') {
         await pool.query(
           `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
@@ -223,9 +307,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         }
         await pool.query(
           `UPDATE attendance_records 
-           SET total_break_minutes = IFNULL(total_break_minutes, 0) + ?
+           SET total_break_minutes = IFNULL(total_break_minutes, 0) + ?,
+               last_mode_switch_time = ?
            WHERE employee_id = ? AND work_date = ?`,
-          [durationMinutes, employeeId, dateStr]
+          [durationMinutes, timeStr24, employeeId, dateStr]
         );
       }
     } else {
@@ -233,6 +318,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       MOCK_PUNCHES[employeeId].unshift({
         id: punchId,
         type: punchType,
+        workMode: effectiveWorkMode,
         time: timeStr12,
         distanceMeters,
         verified: true,
@@ -241,8 +327,14 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     }
 
     const message =
-      punchType === 'IN'
-        ? `Punch In successful at ${timeStr12}! (📍 ${Math.round(distanceMeters)}m from office - Verified)`
+      punchType === 'IN' && effectiveWorkMode === 'SHOOT'
+        ? `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on (~${Math.round(distanceMeters)}m from office). Have a great shoot!`
+        : punchType === 'IN'
+        ? `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`
+        : punchType === 'SHOOT_START'
+        ? `Switched to On Shoot / Field Work at ${timeStr12}. Out-of-office hours are actively tracked! 🎬`
+        : punchType === 'SHOOT_END'
+        ? `Returned to Office at ${timeStr12}. Welcome back to base! 🏢`
         : punchType === 'OUT'
         ? `Punch Out successful at ${timeStr12}. Have a great evening!`
         : punchType === 'BREAK_START'
@@ -275,9 +367,9 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
     const { employeeId } = req.params;
 
     if (getDbStatus()) {
-      const { dateStr } = getISTDate();
+      const { dateStr, timeStr24 } = getISTDate();
       const [rows]: any = await pool.query(
-        `SELECT id, punch_type as type, 
+        `SELECT id, punch_type as type, work_mode as workMode,
                 DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
                 punch_timestamp as rawTimestamp,
                 distance_from_office_meters as distanceMeters, is_geofence_verified as verified, device_name as device
@@ -287,11 +379,66 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
          ORDER BY punch_timestamp DESC`,
         [employeeId, dateStr]
       );
-      res.json({ success: true, punches: rows || [] });
+
+      const [recRows]: any = await pool.query(
+        `SELECT first_check_in, last_check_out, in_office_minutes, out_of_office_minutes, current_work_mode, last_mode_switch_time, total_break_minutes, total_work_minutes
+         FROM attendance_records
+         WHERE employee_id = ? AND work_date = ? LIMIT 1`,
+        [employeeId, dateStr]
+      );
+
+      let inOfficeMins = 0;
+      let outOfOfficeMins = 0;
+      let currentWorkMode = 'OFFICE';
+      let isClockedIn = false;
+
+      if (recRows && recRows.length > 0) {
+        const r = recRows[0];
+        inOfficeMins = Number(r.in_office_minutes) || 0;
+        outOfOfficeMins = Number(r.out_of_office_minutes) || 0;
+        currentWorkMode = r.current_work_mode || 'OFFICE';
+        const hasClockedIn = Boolean(r.first_check_in);
+        const hasClockedOut = Boolean(r.last_check_out);
+
+        const latestPunch = rows && rows.length > 0 ? rows[0] : null;
+        if (hasClockedIn && !hasClockedOut && latestPunch?.type !== 'BREAK_START' && latestPunch?.type !== 'OUT') {
+          isClockedIn = true;
+          const refTime = r.last_mode_switch_time || r.first_check_in;
+          if (refTime) {
+            const [rH, rM] = String(refTime).split(':').map(Number);
+            const [nH, nM] = String(timeStr24).split(':').map(Number);
+            let segMins = (nH * 60 + nM) - (rH * 60 + rM);
+            if (segMins < 0) segMins += 24 * 60;
+            if (currentWorkMode === 'SHOOT') {
+              outOfOfficeMins += segMins;
+            } else {
+              inOfficeMins += segMins;
+            }
+          }
+        }
+      }
+
+      res.json({
+        success: true,
+        punches: rows || [],
+        inOfficeMinutes: inOfficeMins,
+        outOfOfficeMinutes: outOfOfficeMins,
+        totalWorkMinutes: inOfficeMins + outOfOfficeMins,
+        currentWorkMode,
+        isClockedIn,
+      });
       return;
     }
 
-    res.json({ success: true, punches: MOCK_PUNCHES[employeeId] || [] });
+    res.json({
+      success: true,
+      punches: MOCK_PUNCHES[employeeId] || [],
+      inOfficeMinutes: 0,
+      outOfOfficeMinutes: 0,
+      totalWorkMinutes: 0,
+      currentWorkMode: 'OFFICE',
+      isClockedIn: false,
+    });
   } catch (err: any) {
     console.error('Get today punches error:', err);
     res.status(500).json({ success: false, message: 'Server error fetching punches.' });

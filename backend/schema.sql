@@ -173,18 +173,23 @@ CREATE TABLE IF NOT EXISTS `attendance_records` (
   `last_check_out` TIME NULL,
   `total_work_minutes` INT DEFAULT 0,
   `total_break_minutes` INT DEFAULT 0,
+  `in_office_minutes` INT DEFAULT 0,
+  `out_of_office_minutes` INT DEFAULT 0,
+  `current_work_mode` VARCHAR(20) DEFAULT 'OFFICE',
+  `last_mode_switch_time` TIME NULL,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY `uk_employee_work_date` (`employee_id`, `work_date`),
   FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- 5. Granular GPS-Verified Punches (In, Out, Breaks)
+-- 5. Granular GPS-Verified Punches (In, Out, Breaks, Shoots)
 CREATE TABLE IF NOT EXISTS `attendance_punches` (
   `id` VARCHAR(36) PRIMARY KEY,
   `employee_id` VARCHAR(36) NOT NULL,
   `attendance_record_id` VARCHAR(36) NULL,
-  `punch_type` ENUM('IN', 'OUT', 'BREAK_START', 'BREAK_END') NOT NULL,
+  `punch_type` VARCHAR(30) NOT NULL,
+  `work_mode` VARCHAR(20) DEFAULT 'OFFICE',
   `punch_timestamp` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   
   -- Mandatory GPS Verification (100m - 150m Geofence)

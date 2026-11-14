@@ -2,16 +2,18 @@ import { createContext } from 'react';
 import type { AttendanceRecord } from '../types';
 
 export type PunchState = 'NOT_CLOCKED_IN' | 'CLOCKED_IN' | 'ON_BREAK' | 'CLOCKED_OUT';
+export type WorkMode = 'OFFICE' | 'SHOOT';
 
 export interface PunchAuditItem {
   id: string;
-  type: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END';
+  type: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END' | 'SHOOT_START' | 'SHOOT_END';
   label: string;
   time: string;
   location: string;
   verified: boolean;
   network: string;
   device: string;
+  workMode?: WorkMode;
 }
 
 export interface BreakRecord {
@@ -49,6 +51,9 @@ export interface AttendanceContextType {
 
   // Punch Status
   punchState: PunchState;
+  currentWorkMode: WorkMode;
+  inOfficeMinutes: number;
+  outOfOfficeMinutes: number;
   clockInTime: string | null;
   clockOutTime: string | null;
   elapsedSeconds: number;
@@ -65,8 +70,10 @@ export interface AttendanceContextType {
   toggleSimulatedLocation: () => void;
 
   // Actions
-  punchIn: (isRemote?: boolean, note?: string) => { success: boolean; message: string };
+  punchIn: (isRemote?: boolean, note?: string, workMode?: WorkMode) => { success: boolean; message: string };
   punchOut: () => { success: boolean; message: string };
+  startShootWork: () => void;
+  returnToOffice: () => void;
   startBreak: (breakType?: string) => void;
   resumeFromBreak: () => void;
   resetTodayForDemo: () => void;

@@ -18,7 +18,22 @@ export const EmployeesPage: React.FC = () => {
   const [selectedDept, setSelectedDept] = useState('All');
   const [showAddModal, setShowAddModal] = useState(false);
 
-  const departments = ['All', 'Engineering', 'Content', 'Social Media', 'Product & Design', 'Digital Marketing', 'People Operations', 'Finance & Compliance'];
+  const departments = [
+    'All',
+    'Direction & Filmmaking',
+    'Cinematography & Camera',
+    'Video Editing & Post-Production',
+    'Sound & Audio Engineering',
+    'Lighting & Grip',
+    'Creative & Art Direction',
+    'Engineering',
+    'Content',
+    'Social Media',
+    'Product & Design',
+    'Digital Marketing',
+    'People Operations',
+    'Finance & Compliance'
+  ];
 
   const filtered = employees.filter((emp) => {
     const matchesSearch =
@@ -178,6 +193,12 @@ export const EmployeesPage: React.FC = () => {
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Department</label>
                   <select className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-teal-500">
+                    <option>Direction & Filmmaking</option>
+                    <option>Cinematography & Camera</option>
+                    <option>Video Editing & Post-Production</option>
+                    <option>Sound & Audio Engineering</option>
+                    <option>Lighting & Grip</option>
+                    <option>Creative & Art Direction</option>
                     <option>Engineering</option>
                     <option>Content</option>
                     <option>Social Media</option>

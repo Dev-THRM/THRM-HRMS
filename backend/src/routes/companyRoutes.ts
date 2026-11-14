@@ -1645,7 +1645,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       });
 
       // 3. Fetch today's attendance records in IST
-      const { dateStr, year, month } = getISTDate();
+      const { dateStr, timeStr24, year, month } = getISTDate();
       const [todayRecords]: any = await pool.query(
         `SELECT ar.employee_id, ar.status, 
                 DATE_FORMAT(ar.first_check_in, '%h:%i %p') as check_in_formatted,
@@ -1653,7 +1653,11 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 DATE_FORMAT(ar.last_check_out, '%h:%i %p') as check_out_formatted,
                 ar.last_check_out,
                 ar.total_work_minutes,
-                ar.total_break_minutes
+                ar.total_break_minutes,
+                ar.in_office_minutes,
+                ar.out_of_office_minutes,
+                ar.current_work_mode,
+                ar.last_mode_switch_time
          FROM attendance_records ar
          WHERE ar.work_date = ?`,
         [dateStr]
@@ -1665,7 +1669,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
       // 4. Fetch today's latest punches for device and distance (in IST)
       const [todayPunches]: any = await pool.query(
-        `SELECT ap.employee_id, ap.punch_type, ap.device_name, ap.distance_from_office_meters,
+        `SELECT ap.employee_id, ap.punch_type, ap.work_mode, ap.device_name, ap.distance_from_office_meters,
                 ap.is_remote_exception, 
                 DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time
          FROM attendance_punches ap
@@ -1728,6 +1732,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
       // 7. Assemble Employee Roster
       let presentTodayCount = 0;
+      let onShootTodayCount = 0;
       let lateTodayCount = 0;
       let halfDaysTodayCount = 0;
       let onLeaveTodayCount = 0;
@@ -1753,7 +1758,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let todayStatus = 'NOT_IN';
         let isLate = false;
         let isHalfDay = false;
-        let isWfh = Boolean(latestPunch?.is_remote_exception);
+        let isWfh = Boolean(latestPunch?.is_remote_exception && latestPunch?.punch_type !== 'SHOOT_START' && latestPunch?.work_mode !== 'SHOOT');
 
         // Check if employee is on leave today (using IST today date)
         const todayStr = dateStr;
@@ -1762,13 +1767,49 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         );
 
         // Determine clean formatted check-in & check-out time in IST
-        // Raw attendance_punches is the primary source of truth for the exact punch timestamp
         let checkInDisplay: string | null = latestPunchMap[emp.id]?.punch_time
           ? formatTo12Hour(latestPunchMap[emp.id].punch_time)
           : todayRec?.check_in_formatted
           ? formatTo12Hour(todayRec.check_in_formatted)
           : null;
         let checkOutDisplay: string | null = todayRec?.check_out_formatted ? formatTo12Hour(todayRec.check_out_formatted) : null;
+
+        // In-Office vs Out-of-Office (Shoot) Hours Calculation
+        let inOfficeMins = Number(todayRec?.in_office_minutes) || 0;
+        let outOfOfficeMins = Number(todayRec?.out_of_office_minutes) || 0;
+        const currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
+
+        // If employee is actively clocked in right now, add the live segment to the active mode
+        if ((todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+          const refTime = todayRec?.last_mode_switch_time || todayRec?.first_check_in;
+          if (refTime) {
+            const [rH, rM] = String(refTime).split(':').map(Number);
+            const [nH, nM] = String(timeStr24).split(':').map(Number);
+            let liveSeg = (nH * 60 + nM) - (rH * 60 + rM);
+            if (liveSeg < 0) liveSeg += 24 * 60;
+            if (currentWorkMode === 'SHOOT') {
+              outOfOfficeMins += liveSeg;
+            } else {
+              inOfficeMins += liveSeg;
+            }
+          }
+        }
+
+        const totalActiveMinutes = inOfficeMins + outOfOfficeMins;
+        const totalHoursWorked = totalActiveMinutes > 0
+          ? `${(totalActiveMinutes / 60).toFixed(1)}h`
+          : (todayRec?.first_check_in || checkInDisplay)
+          ? 'Active'
+          : '0h';
+
+        const formatMinutesToHours = (m: number) => {
+          const h = Math.floor(m / 60);
+          const mins = m % 60;
+          return h > 0 ? `${h}h ${mins}m` : `${mins}m`;
+        };
+
+        const inOfficeHoursFormatted = formatMinutesToHours(inOfficeMins);
+        const outOfOfficeHoursFormatted = formatMinutesToHours(outOfOfficeMins);
 
         if (isOnLeave) {
           todayStatus = 'ON_LEAVE';
@@ -1813,6 +1854,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           if (latestPunch?.punch_type === 'BREAK_START') {
             todayStatus = 'ON_BREAK';
             onBreakTodayCount++;
+          } else if (currentWorkMode === 'SHOOT' && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT') {
+            todayStatus = 'ON_SHOOT';
+            onShootTodayCount++;
           } else if (isHalfDay) {
             todayStatus = 'HALF_DAY';
           } else if (isWfh) {
@@ -1823,12 +1867,6 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             todayStatus = 'PRESENT';
           }
         }
-
-        const totalHoursWorked = todayRec?.total_work_minutes
-          ? `${(todayRec.total_work_minutes / 60).toFixed(1)}h`
-          : (todayRec?.first_check_in || checkInDisplay)
-          ? 'Active'
-          : '0h';
 
         // Quotas: Give priority to employee tier, fallback to company settings, then defaults
         const defCl = companySetting?.casual_leave_quota != null && !isNaN(Number(companySetting.casual_leave_quota))
@@ -1873,8 +1911,13 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             status: todayStatus,
             checkIn: checkInDisplay,
             checkOut: checkOutDisplay,
-            totalWorkMinutes: todayRec?.total_work_minutes || 0,
+            totalWorkMinutes: totalActiveMinutes || todayRec?.total_work_minutes || 0,
             totalBreakMinutes: todayRec?.total_break_minutes || 0,
+            inOfficeMinutes: inOfficeMins,
+            outOfOfficeMinutes: outOfOfficeMins,
+            inOfficeHours: inOfficeHoursFormatted,
+            outOfOfficeHours: outOfOfficeHoursFormatted,
+            currentWorkMode,
             hoursWorked: totalHoursWorked,
             isLate,
             isHalfDay,
@@ -1929,6 +1972,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         kpi: {
           totalEmployees,
           presentToday: presentTodayCount,
+          onShootToday: onShootTodayCount,
           onBreakToday: onBreakTodayCount,
           lateToday: lateTodayCount,
           halfDaysToday: halfDaysTodayCount,

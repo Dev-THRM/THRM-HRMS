@@ -1818,8 +1818,23 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           onChange={(e) => {
                             const newDept = e.target.value;
                             let newDesig = onboardForm.designation;
-                            if (!newDesig || newDesig === 'Software Engineer' || newDesig === 'Content Writer' || newDesig === 'Social Media Specialist') {
-                              if (newDept === 'Content') newDesig = 'Content Creator / Writer';
+                            if (
+                              !newDesig ||
+                              newDesig === 'Software Engineer' ||
+                              newDesig === 'Content Writer' ||
+                              newDesig === 'Content Creator / Writer' ||
+                              newDesig === 'Social Media Specialist' ||
+                              newDesig === 'Film Director' ||
+                              newDesig === 'Cinematographer' ||
+                              newDesig === 'Senior Video Editor'
+                            ) {
+                              if (newDept === 'Direction & Filmmaking') newDesig = 'Film Director';
+                              else if (newDept === 'Cinematography & Camera') newDesig = 'Cinematographer';
+                              else if (newDept === 'Video Editing & Post-Production') newDesig = 'Senior Video Editor';
+                              else if (newDept === 'Sound & Audio Engineering') newDesig = 'Sound Recordist';
+                              else if (newDept === 'Lighting & Grip') newDesig = 'Gaffer';
+                              else if (newDept === 'Creative & Art Direction') newDesig = 'Art Director';
+                              else if (newDept === 'Content') newDesig = 'Content Creator / Writer';
                               else if (newDept === 'Social Media') newDesig = 'Social Media Specialist';
                               else if (newDept === 'Engineering') newDesig = 'Software Engineer';
                               else if (newDept === 'Product') newDesig = 'Product Associate';
@@ -1831,15 +1846,25 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           }}
                           className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none cursor-pointer"
                         >
-                          <option value="Engineering">Engineering</option>
-                          <option value="Content">Content</option>
-                          <option value="Social Media">Social Media</option>
-                          <option value="Product">Product</option>
-                          <option value="Marketing">Marketing</option>
-                          <option value="Sales">Sales</option>
-                          <option value="Design">Design</option>
-                          <option value="Operations">Operations</option>
-                          <option value="Human Resources">Human Resources (HR)</option>
+                          <optgroup label="🎬 Film, Camera & Production">
+                            <option value="Direction & Filmmaking">Direction & Filmmaking</option>
+                            <option value="Cinematography & Camera">Cinematography & Camera</option>
+                            <option value="Video Editing & Post-Production">Video Editing & Post-Production</option>
+                            <option value="Sound & Audio Engineering">Sound & Audio Engineering</option>
+                            <option value="Lighting & Grip">Lighting & Grip</option>
+                            <option value="Creative & Art Direction">Creative & Art Direction</option>
+                          </optgroup>
+                          <optgroup label="🏢 Corporate & Creative">
+                            <option value="Content">Content & Scripting</option>
+                            <option value="Social Media">Social Media</option>
+                            <option value="Design">Design</option>
+                            <option value="Engineering">Engineering</option>
+                            <option value="Product">Product</option>
+                            <option value="Marketing">Marketing</option>
+                            <option value="Sales">Sales</option>
+                            <option value="Operations">Operations</option>
+                            <option value="Human Resources">Human Resources (HR)</option>
+                          </optgroup>
                         </select>
                       </div>
 
@@ -1851,9 +1876,34 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           type="text"
                           value={onboardForm.designation}
                           onChange={(e) => setOnboardForm({ ...onboardForm, designation: e.target.value })}
-                          placeholder="e.g. Frontend Intern / Junior Dev"
+                          placeholder="e.g. Cinematographer / DoP, Film Director, Video Editor"
                           className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none"
                         />
+                        {/* Quick Role Suggestions */}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                          <span className="text-[10px] text-slate-400 font-medium">Suggestions:</span>
+                          {(onboardForm.department === 'Cinematography & Camera'
+                            ? ['Director of Photography (DoP)', 'Cinematographer', 'Camera Operator', 'Assistant Camera (AC)']
+                            : onboardForm.department === 'Direction & Filmmaking'
+                            ? ['Film Director', 'Assistant Director (AD)', 'Production Manager', 'Creative Director']
+                            : onboardForm.department === 'Video Editing & Post-Production'
+                            ? ['Senior Video Editor', 'Colorist', 'Motion Graphics Artist']
+                            : onboardForm.department === 'Sound & Audio Engineering'
+                            ? ['Sound Recordist', 'Audio Engineer', 'Boom Operator']
+                            : onboardForm.department === 'Lighting & Grip'
+                            ? ['Gaffer', 'Best Boy Electric', 'Key Grip']
+                            : ['Creative Specialist', 'Lead Creator', 'Associate']
+                          ).map((suggestion) => (
+                            <button
+                              key={suggestion}
+                              type="button"
+                              onClick={() => setOnboardForm({ ...onboardForm, designation: suggestion })}
+                              className="text-[10px] px-2 py-0.5 rounded-md bg-slate-100 hover:bg-teal-50 hover:text-teal-700 text-slate-600 border border-slate-200 transition-colors cursor-pointer"
+                            >
+                              + {suggestion}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
                   </div>

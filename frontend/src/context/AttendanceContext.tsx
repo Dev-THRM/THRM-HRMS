@@ -8,9 +8,10 @@ import { getTodayISTString } from '../utils/timeUtils';
 import { 
   AttendanceContext, 
   type PunchState, 
+  type WorkMode,
   type PunchAuditItem, 
   type BreakRecord, 
-  type BreakPolicyInfo,
+  type BreakPolicyInfo, 
   type EmployeeProfile 
 } from './AttendanceContextValue';
 
@@ -149,6 +150,48 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return [];
   });
 
+  const [currentWorkMode, setCurrentWorkMode] = useState<WorkMode>(() => {
+    const emp = authService.getStoredEmployee();
+    if (!emp) return 'OFFICE';
+    const raw = localStorage.getItem(getTodayKey(emp.id));
+    if (raw) {
+      try {
+        return JSON.parse(raw).currentWorkMode || 'OFFICE';
+      } catch {
+        return 'OFFICE';
+      }
+    }
+    return 'OFFICE';
+  });
+
+  const [inOfficeMinutes, setInOfficeMinutes] = useState<number>(() => {
+    const emp = authService.getStoredEmployee();
+    if (!emp) return 0;
+    const raw = localStorage.getItem(getTodayKey(emp.id));
+    if (raw) {
+      try {
+        return JSON.parse(raw).inOfficeMinutes || 0;
+      } catch {
+        return 0;
+      }
+    }
+    return 0;
+  });
+
+  const [outOfOfficeMinutes, setOutOfOfficeMinutes] = useState<number>(() => {
+    const emp = authService.getStoredEmployee();
+    if (!emp) return 0;
+    const raw = localStorage.getItem(getTodayKey(emp.id));
+    if (raw) {
+      try {
+        return JSON.parse(raw).outOfOfficeMinutes || 0;
+      } catch {
+        return 0;
+      }
+    }
+    return 0;
+  });
+
   // Office Location / Geofence State
   const [officeInfo, setOfficeInfo] = useState({
     name: 'Main Office',
@@ -163,6 +206,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Sync state into localStorage whenever it changes
   const persistState = useCallback((state: {
     punchState: PunchState;
+    currentWorkMode?: WorkMode;
+    inOfficeMinutes?: number;
+    outOfOfficeMinutes?: number;
     clockInTime: string | null;
     clockInTimestamp: number | null;
     clockOutTime: string | null;
@@ -227,34 +273,58 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     fetch(`${API_BASE}/attendance/today/${emp.id}`)
       .then((res) => res.json())
       .then((data) => {
+        if (data.success) {
+          if (data.currentWorkMode) {
+            setCurrentWorkMode(data.currentWorkMode);
+          }
+          if (typeof data.inOfficeMinutes === 'number') {
+            setInOfficeMinutes(data.inOfficeMinutes);
+          }
+          if (typeof data.outOfOfficeMinutes === 'number') {
+            setOutOfOfficeMinutes(data.outOfOfficeMinutes);
+          }
+        }
+
         if (data.success && Array.isArray(data.punches) && data.punches.length > 0) {
           const formatted: PunchAuditItem[] = data.punches.map((p: any) => ({
             id: p.id,
             type: p.type,
-            label: p.type === 'IN' ? 'Punch In' : p.type === 'OUT' ? 'Punch Out' : 'Break',
+            workMode: p.workMode || (p.type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE'),
+            label:
+              p.type === 'IN'
+                ? p.workMode === 'SHOOT'
+                  ? 'Punch In (On Shoot)'
+                  : 'Punch In'
+                : p.type === 'SHOOT_START'
+                ? 'Switched to Shoot / Field'
+                : p.type === 'SHOOT_END'
+                ? 'Returned to Office'
+                : p.type === 'OUT'
+                ? 'Punch Out'
+                : 'Break',
             time: p.time,
-            location: 'Office Geofence Verified',
+            location: p.workMode === 'SHOOT' || p.type === 'SHOOT_START' ? 'On-Location Shoot' : 'Office Geofence Verified',
             verified: true,
-            network: 'Office Network',
+            network: p.workMode === 'SHOOT' || p.type === 'SHOOT_START' ? 'Field GPS Verified' : 'Office Network',
             device: p.device || 'Mobile',
           }));
           setTodayPunches(formatted);
 
           // The first IN punch of the day (chronologically) is the clock-in anchor.
-          // Use its rawTimestamp from the DB to reconstruct elapsed seconds so the
-          // timer is fully database-authoritative — immune to localStorage being wiped
-          // or the employee switching devices.
           const chronological = [...data.punches].reverse();
           const firstIn = chronological.find((x: any) => x.type === 'IN');
 
           // Determine state from the most-recent punch
           const latest = data.punches[0];
-          if (latest.type === 'IN' || latest.type === 'BREAK_END') {
+          if (latest.type === 'IN' || latest.type === 'BREAK_END' || latest.type === 'SHOOT_START' || latest.type === 'SHOOT_END') {
             setPunchState('CLOCKED_IN');
+            if (latest.type === 'SHOOT_START') {
+              setCurrentWorkMode('SHOOT');
+            } else if (latest.type === 'SHOOT_END') {
+              setCurrentWorkMode('OFFICE');
+            }
             if (firstIn) {
               setClockInTime(firstIn.time);
-              // Reconstruct timestamp from DB rawTimestamp when available,
-              // fall back to local cache only as a last resort.
               if (firstIn.rawTimestamp) {
                 const dbTs = new Date(firstIn.rawTimestamp).getTime();
                 setClockInTimestamp(dbTs);
@@ -268,7 +338,6 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
               if (firstIn.rawTimestamp) {
                 const dbTs = new Date(firstIn.rawTimestamp).getTime();
                 setClockInTimestamp(dbTs);
-                // Elapsed = total since clock-in; the break timer will add on top
                 setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
               }
             }
@@ -276,7 +345,6 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             setPunchState('CLOCKED_OUT');
             setClockOutTime(latest.time);
             if (firstIn) setClockInTime(firstIn.time);
-            // Compute total worked minutes from DB timestamps if available
             if (firstIn?.rawTimestamp && latest.rawTimestamp) {
               const worked = Math.max(0, Math.floor(
                 (new Date(latest.rawTimestamp).getTime() - new Date(firstIn.rawTimestamp).getTime()) / 1000
@@ -296,10 +364,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     let timer: ReturnType<typeof setInterval>;
     if (punchState === 'CLOCKED_IN') {
       timer = setInterval(() => {
-        setElapsedSeconds((prev) => {
-          const next = prev + 1;
-          return next;
-        });
+        setElapsedSeconds((prev) => prev + 1);
+        if (currentWorkMode === 'SHOOT') {
+          setOutOfOfficeMinutes((prev) => prev + (1 / 60));
+        } else {
+          setInOfficeMinutes((prev) => prev + (1 / 60));
+        }
       }, 1000);
     } else if (punchState === 'ON_BREAK') {
       timer = setInterval(() => {
@@ -307,7 +377,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }, 1000);
     }
     return () => clearInterval(timer);
-  }, [punchState]);
+  }, [punchState, currentWorkMode]);
 
   const toggleSimulatedLocation = () => {
     setIsInOfficeGeofence((prev) => {
@@ -330,10 +400,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const sendPunchToServer = async (
     employeeId: string,
-    punchType: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END',
+    punchType: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END' | 'SHOOT_START' | 'SHOOT_END',
     deviceId: string,
     deviceName: string,
-    isWfh: boolean
+    isWfh: boolean,
+    workMode: WorkMode = 'OFFICE'
   ) => {
     let latitude = officeInfo.latitude;
     let longitude = officeInfo.longitude;
@@ -346,29 +417,33 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       // Fallback to configured office coordinates when browser GPS is unavailable
     }
 
-    fetch(`${API_BASE}/attendance/punch`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        employeeId,
-        punchType,
-        latitude,
-        longitude,
-        deviceId,
-        deviceName,
-        isWfh,
-      }),
-    }).catch(() => {
+    try {
+      await fetch(`${API_BASE}/attendance/punch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId,
+          punchType,
+          workMode,
+          latitude,
+          longitude,
+          deviceId,
+          deviceName,
+          isWfh,
+        }),
+      });
+    } catch {
       // Backend error handled gracefully
-    });
+    }
   };
 
   // 1. Punch In
-  const punchIn = (isRemote = false, _note?: string) => {
-    if (!isInOfficeGeofence && !isRemote) {
+  const punchIn = (isRemote = false, _note?: string, workMode: WorkMode = 'OFFICE') => {
+    // If not remote and work mode is OFFICE, require presence within office geofence
+    if (workMode !== 'SHOOT' && !isInOfficeGeofence && !isRemote) {
       return {
         success: false,
-        message: `You are outside the office geofence! Must be within ${officeInfo.radiusMeters}m of the office.`,
+        message: `You are outside the office geofence! Must be within ${officeInfo.radiusMeters}m of the office, or select 'On Shoot / Field Work'.`,
       };
     }
 
@@ -379,19 +454,22 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const deviceName = getDeviceName();
 
     setPunchState('CLOCKED_IN');
+    setCurrentWorkMode(workMode);
     setClockInTime(timeStr);
     setClockInTimestamp(nowTs);
     setClockOutTime(null);
     setElapsedSeconds(0);
 
+    const isShoot = workMode === 'SHOOT';
     const newPunch: PunchAuditItem = {
       id: `p-${nowTs}`,
       type: 'IN',
-      label: isRemote ? 'Punch In (WFH)' : 'Punch In',
+      workMode,
+      label: isRemote ? 'Punch In (WFH)' : isShoot ? 'Punch In (On Shoot)' : 'Punch In',
       time: timeStr,
-      location: isRemote ? 'Remote / WFH' : 'Office Geofence Verified',
+      location: isRemote ? 'Remote / WFH' : isShoot ? 'On-Location Shoot' : 'Office Geofence Verified',
       verified: true,
-      network: isRemote ? 'Remote Network' : 'Office Network',
+      network: isRemote ? 'Remote Network' : isShoot ? 'Field GPS Verified' : 'Office Network',
       device: deviceName,
     };
 
@@ -400,6 +478,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     persistState({
       punchState: 'CLOCKED_IN',
+      currentWorkMode: workMode,
+      inOfficeMinutes: 0,
+      outOfOfficeMinutes: 0,
       clockInTime: timeStr,
       clockInTimestamp: nowTs,
       clockOutTime: null,
@@ -409,12 +490,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Record to Backend API / MySQL
     if (emp) {
-      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, isRemote);
+      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, isRemote, workMode);
     }
 
     return {
       success: true,
-      message: `Punch In recorded at ${timeStr}. Welcome to work!`,
+      message: isShoot
+        ? `Punch In (On Shoot) recorded at ${timeStr}. Field/Shoot hours are actively counted!`
+        : `Punch In recorded at ${timeStr}. Welcome to work!`,
     };
   };
 
@@ -436,11 +519,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const newPunch: PunchAuditItem = {
       id: `p-${nowTs}`,
       type: 'OUT',
+      workMode: currentWorkMode,
       label: 'Punch Out',
       time: timeStr,
-      location: 'Office Geofence Verified',
+      location: currentWorkMode === 'SHOOT' ? 'Field / On-Location' : 'Office Geofence Verified',
       verified: true,
-      network: 'Office Network',
+      network: currentWorkMode === 'SHOOT' ? 'Field Network' : 'Office Network',
       device: deviceName,
     };
 
@@ -449,6 +533,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     persistState({
       punchState: 'CLOCKED_OUT',
+      currentWorkMode,
+      inOfficeMinutes,
+      outOfOfficeMinutes,
       clockInTime,
       clockInTimestamp,
       clockOutTime: timeStr,
@@ -458,7 +545,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Record to Backend API / MySQL
     if (emp) {
-      void sendPunchToServer(emp.id, 'OUT', deviceId, deviceName, false);
+      void sendPunchToServer(emp.id, 'OUT', deviceId, deviceName, false, currentWorkMode);
     }
 
     return {
@@ -467,7 +554,91 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   };
 
-  // 3. Start Break
+  // 3. Switch to Shoot / Field Work
+  const startShootWork = () => {
+    const timeStr = formatCurrentTime();
+    const nowTs = Date.now();
+    const emp = authService.getStoredEmployee();
+    const deviceId = getOrCreateDeviceId();
+    const deviceName = getDeviceName();
+
+    setCurrentWorkMode('SHOOT');
+
+    const newPunch: PunchAuditItem = {
+      id: `p-${nowTs}`,
+      type: 'SHOOT_START',
+      workMode: 'SHOOT',
+      label: 'Switched to Shoot / Field',
+      time: timeStr,
+      location: 'Heading to On-Location Shoot',
+      verified: true,
+      network: 'Field GPS Verified',
+      device: deviceName,
+    };
+
+    const updated = [newPunch, ...todayPunches];
+    setTodayPunches(updated);
+
+    persistState({
+      punchState,
+      currentWorkMode: 'SHOOT',
+      inOfficeMinutes,
+      outOfOfficeMinutes,
+      clockInTime,
+      clockInTimestamp,
+      clockOutTime,
+      elapsedSeconds,
+      todayPunches: updated,
+    });
+
+    if (emp) {
+      void sendPunchToServer(emp.id, 'SHOOT_START', deviceId, deviceName, false, 'SHOOT');
+    }
+  };
+
+  // 4. Return to Office
+  const returnToOffice = () => {
+    const timeStr = formatCurrentTime();
+    const nowTs = Date.now();
+    const emp = authService.getStoredEmployee();
+    const deviceId = getOrCreateDeviceId();
+    const deviceName = getDeviceName();
+
+    setCurrentWorkMode('OFFICE');
+
+    const newPunch: PunchAuditItem = {
+      id: `p-${nowTs}`,
+      type: 'SHOOT_END',
+      workMode: 'OFFICE',
+      label: 'Returned to Office',
+      time: timeStr,
+      location: 'Office Geofence Verified',
+      verified: true,
+      network: 'Office Network',
+      device: deviceName,
+    };
+
+    const updated = [newPunch, ...todayPunches];
+    setTodayPunches(updated);
+
+    persistState({
+      punchState,
+      currentWorkMode: 'OFFICE',
+      inOfficeMinutes,
+      outOfOfficeMinutes,
+      clockInTime,
+      clockInTimestamp,
+      clockOutTime,
+      elapsedSeconds,
+      todayPunches: updated,
+    });
+
+    if (emp) {
+      void sendPunchToServer(emp.id, 'SHOOT_END', deviceId, deviceName, false, 'OFFICE');
+    }
+  };
+
+  // 5. Start Break
   const startBreak = (breakType: string = 'Break') => {
     const timeStr = formatCurrentTime();
     const nowTs = Date.now();
@@ -486,9 +657,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       type: 'BREAK_START',
       label: `Break (${breakType})`,
       time: timeStr,
-      location: 'Office',
+      location: currentWorkMode === 'SHOOT' ? 'Shoot / Field Break' : 'Office',
       verified: true,
-      network: 'Office Network',
+      network: currentWorkMode === 'SHOOT' ? 'Field GPS Verified' : 'Office Network',
       device: getDeviceName(),
     };
     const updated = [newPunch, ...todayPunches];
@@ -496,6 +667,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     persistState({
       punchState: 'ON_BREAK',
+      currentWorkMode,
+      inOfficeMinutes,
+      outOfOfficeMinutes,
       clockInTime,
       clockInTimestamp,
       clockOutTime,
@@ -506,11 +680,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const emp = authService.getStoredEmployee();
     const deviceId = getOrCreateDeviceId();
     if (emp) {
-      void sendPunchToServer(emp.id, 'BREAK_START', deviceId, getDeviceName(), false);
+      void sendPunchToServer(emp.id, 'BREAK_START', deviceId, getDeviceName(), false, currentWorkMode);
     }
   };
 
-  // 4. Resume Work
+  // 6. Resume Work
   const resumeFromBreak = () => {
     const timeStr = formatCurrentTime();
     const nowTs = Date.now();
@@ -522,9 +696,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       type: 'BREAK_END',
       label: 'Resumed Work',
       time: timeStr,
-      location: 'Office',
+      location: currentWorkMode === 'SHOOT' ? 'Shoot / Field' : 'Office',
       verified: true,
-      network: 'Office Network',
+      network: currentWorkMode === 'SHOOT' ? 'Field GPS Verified' : 'Office Network',
       device: getDeviceName(),
     };
     const updated = [newPunch, ...todayPunches];
@@ -532,6 +706,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     persistState({
       punchState: 'CLOCKED_IN',
+      currentWorkMode,
+      inOfficeMinutes,
+      outOfOfficeMinutes,
       clockInTime,
       clockInTimestamp,
       clockOutTime,
@@ -542,17 +719,20 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const emp = authService.getStoredEmployee();
     const deviceId = getOrCreateDeviceId();
     if (emp) {
-      void sendPunchToServer(emp.id, 'BREAK_END', deviceId, getDeviceName(), false);
+      void sendPunchToServer(emp.id, 'BREAK_END', deviceId, getDeviceName(), false, currentWorkMode);
     }
   };
 
-  // 5. Reset Today
+  // 7. Reset Today
   const resetTodayForDemo = () => {
     const emp = authService.getStoredEmployee();
     if (emp) {
       localStorage.removeItem(getTodayKey(emp.id));
     }
     setPunchState('NOT_CLOCKED_IN');
+    setCurrentWorkMode('OFFICE');
+    setInOfficeMinutes(0);
+    setOutOfOfficeMinutes(0);
     setClockInTime(null);
     setClockInTimestamp(null);
     setClockOutTime(null);
@@ -568,6 +748,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         currentEmployee,
         setCurrentEmployee,
         punchState,
+        currentWorkMode,
+        inOfficeMinutes: Math.floor(inOfficeMinutes),
+        outOfOfficeMinutes: Math.floor(outOfOfficeMinutes),
         clockInTime,
         clockOutTime,
         elapsedSeconds,
@@ -582,6 +765,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         toggleSimulatedLocation,
         punchIn,
         punchOut,
+        startShootWork,
+        returnToOffice,
         startBreak,
         resumeFromBreak,
         resetTodayForDemo,

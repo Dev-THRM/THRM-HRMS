@@ -49,8 +49,16 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query("ALTER TABLE company_settings ADD COLUMN tea_break_start TIME NULL DEFAULT '16:30:00'").catch(() => {});
     await connection.query("ALTER TABLE company_settings ADD COLUMN tea_break_end TIME NULL DEFAULT '16:45:00'").catch(() => {});
 
-    // Auto-migrate schema: ensure total_break_minutes exists in attendance_records
+    // Auto-migrate schema: ensure total_break_minutes, in_office_minutes, out_of_office_minutes, current_work_mode, last_mode_switch_time exist in attendance_records
     await connection.query("ALTER TABLE attendance_records ADD COLUMN total_break_minutes INT DEFAULT 0").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN in_office_minutes INT DEFAULT 0").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN out_of_office_minutes INT DEFAULT 0").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN current_work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN last_mode_switch_time TIME NULL").catch(() => {});
+
+    // Auto-migrate schema: ensure attendance_punches accepts shoot/custom punches and has work_mode
+    await connection.query("ALTER TABLE attendance_punches MODIFY COLUMN punch_type VARCHAR(30) NOT NULL").catch(() => {});
+    await connection.query("ALTER TABLE attendance_punches ADD COLUMN work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});
 
     // Auto-repair any attendance records whose first_check_in or last_check_out was recorded with UTC offset
     await connection.query(`

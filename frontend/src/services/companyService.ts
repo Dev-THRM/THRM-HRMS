@@ -32,6 +32,7 @@ export interface CompanyConfig {
 export interface DashboardKPI {
   totalEmployees: number;
   presentToday: number;
+  onShootToday?: number;
   onBreakToday?: number;
   lateToday: number;
   halfDaysToday: number;
@@ -56,11 +57,16 @@ export interface EmployeeRosterItem {
   registeredDeviceName?: string | null;
   registeredDeviceId?: string | null;
   todayAttendance: {
-    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK';
+    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK' | 'ON_SHOOT';
     checkIn: string | null;
     checkOut: string | null;
     totalWorkMinutes: number;
     totalBreakMinutes?: number;
+    inOfficeMinutes?: number;
+    outOfOfficeMinutes?: number;
+    inOfficeHours?: string;
+    outOfOfficeHours?: string;
+    currentWorkMode?: 'OFFICE' | 'SHOOT';
     hoursWorked: string;
     isLate: boolean;
     isHalfDay: boolean;
