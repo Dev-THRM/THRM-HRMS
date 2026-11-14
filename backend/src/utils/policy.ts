@@ -10,6 +10,12 @@ export interface EffectivePolicySettings {
   allowedRadiusMeters: number;
   maxDevicesPerEmployee: number;
   allowWfh: boolean;
+  maxBreaksPerDay: number;
+  maxBreakMinutesTotal: number;
+  lunchBreakStart?: string;
+  lunchBreakEnd?: string;
+  teaBreakStart?: string;
+  teaBreakEnd?: string;
 }
 
 const DEFAULT_POLICY: EffectivePolicySettings = {
@@ -22,6 +28,12 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   allowedRadiusMeters: 150,
   maxDevicesPerEmployee: 1,
   allowWfh: true,
+  maxBreaksPerDay: 2,
+  maxBreakMinutesTotal: 60,
+  lunchBreakStart: '13:30',
+  lunchBreakEnd: '14:15',
+  teaBreakStart: '16:30',
+  teaBreakEnd: '16:45',
 };
 
 /**
@@ -58,7 +70,8 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   }
 
   const [settingRows]: any = await pool.query(
-    `SELECT office_name, latitude, longitude, geofence_radius_meters, max_devices_per_employee, allow_wfh
+    `SELECT office_name, latitude, longitude, geofence_radius_meters, max_devices_per_employee, allow_wfh,
+            max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
      FROM company_settings
      WHERE company_id = ? OR company_id = 'default'
      ORDER BY (company_id = ?) DESC
@@ -67,7 +80,8 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   );
 
   const [tierRows]: any = await pool.query(
-    `SELECT geofence_enforced, allowed_radius_meters, max_devices_per_employee, allow_wfh
+    `SELECT geofence_enforced, allowed_radius_meters, max_devices_per_employee, allow_wfh,
+            max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
      FROM company_policy_tiers
      WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
      ORDER BY (company_id = ?) DESC
@@ -95,6 +109,28 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
         ? Boolean(settings.allow_wfh)
         : true;
 
+  const maxBreaksPerDay =
+    Number(tier?.max_breaks_per_day) || Number(settings?.max_breaks_per_day) || 2;
+
+  const maxBreakMinutesTotal =
+    Number(tier?.max_break_minutes_total) || Number(settings?.max_break_minutes_total) || 60;
+
+  const lunchBreakStart =
+    tier?.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) :
+    settings?.lunch_break_start ? String(settings.lunch_break_start).substring(0, 5) : '13:30';
+
+  const lunchBreakEnd =
+    tier?.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) :
+    settings?.lunch_break_end ? String(settings.lunch_break_end).substring(0, 5) : '14:15';
+
+  const teaBreakStart =
+    tier?.tea_break_start ? String(tier.tea_break_start).substring(0, 5) :
+    settings?.tea_break_start ? String(settings.tea_break_start).substring(0, 5) : '16:30';
+
+  const teaBreakEnd =
+    tier?.tea_break_end ? String(tier.tea_break_end).substring(0, 5) :
+    settings?.tea_break_end ? String(settings.tea_break_end).substring(0, 5) : '16:45';
+
   return {
     companyId,
     tierCode,
@@ -105,6 +141,12 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     allowedRadiusMeters,
     maxDevicesPerEmployee,
     allowWfh,
+    maxBreaksPerDay,
+    maxBreakMinutesTotal,
+    lunchBreakStart,
+    lunchBreakEnd,
+    teaBreakStart,
+    teaBreakEnd,
   };
 }
 

@@ -21,6 +21,7 @@ import type { AuthenticatedEmployee } from '../../services/authService';
 import { getDeviceName } from '../../services/deviceService';
 import { calculateDistance, getCurrentGpsPosition } from '../../services/geoService';
 import { companyService } from '../../services/companyService';
+import { format12Hour } from '../../utils/timeUtils';
 
 interface EmployeePunchPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -80,6 +81,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     minHalfDayHours: number;
     shiftStartTime?: string;
     shiftEndTime?: string;
+    lunchBreakStart?: string;
+    lunchBreakEnd?: string;
+    teaBreakStart?: string;
+    teaBreakEnd?: string;
+    maxBreaksPerDay?: number;
+    maxBreakMinutesTotal?: number;
   } | null>(null);
 
   const deviceName = getDeviceName();
@@ -433,13 +440,22 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <span>Punch Out</span>
                     </button>
 
-                    <button
-                      onClick={() => startBreak('Break')}
-                      className="w-full py-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-700 text-xs font-semibold border border-slate-200 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <Coffee className="w-4 h-4 text-amber-500" />
-                      <span>Take Break</span>
-                    </button>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        onClick={() => startBreak('Lunch')}
+                        className="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span>🍱 Lunch Break</span>
+                      </button>
+
+                      <button
+                        onClick={() => startBreak('Tea')}
+                        className="py-2.5 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold border border-orange-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Coffee className="w-3.5 h-3.5 text-orange-600" />
+                        <span>Tea Break</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -451,8 +467,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     <span className="text-5xl font-mono font-black text-amber-600 tracking-tight">
                       {formatTimer(breakSeconds)}
                     </span>
-                    <p className="text-xs text-amber-600 font-semibold mt-1.5">
-                      On Break
+                    <p className="text-xs text-amber-600 font-semibold mt-1.5 flex items-center justify-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+                      <span>On Break • Max {effectivePolicy?.maxBreakMinutesTotal ?? 60}m allowed</span>
                     </p>
                   </div>
 
@@ -544,6 +561,37 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   <span className="font-mono text-slate-600 truncate max-w-[130px]" title={deviceName}>
                     {deviceName}
                   </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Break Windows & Allowances Card */}
+            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Coffee className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Company Break Timings</span>
+                </p>
+                <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
+                  {effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m Total
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
+                  <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
+                  <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                    {format12Hour(effectivePolicy?.lunchBreakStart || '13:30')} – {format12Hour(effectivePolicy?.lunchBreakEnd || '14:15')}
+                  </span>
+                  <span className="text-[9px] text-amber-700/80">45 mins designated</span>
+                </div>
+
+                <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
+                  <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Short Break</span>
+                  <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                    {format12Hour(effectivePolicy?.teaBreakStart || '16:30')} – {format12Hour(effectivePolicy?.teaBreakEnd || '16:45')}
+                  </span>
+                  <span className="text-[9px] text-orange-700/80">15 mins designated</span>
                 </div>
               </div>
             </div>

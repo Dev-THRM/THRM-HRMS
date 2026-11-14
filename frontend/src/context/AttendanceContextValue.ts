@@ -22,6 +22,15 @@ export interface BreakRecord {
   durationMinutes: number;
 }
 
+export interface BreakPolicyInfo {
+  maxBreaksPerDay: number;
+  maxBreakMinutesTotal: number;
+  lunchBreakStart: string;
+  lunchBreakEnd: string;
+  teaBreakStart: string;
+  teaBreakEnd: string;
+}
+
 export interface EmployeeProfile {
   id: string;
   employeeCode: string;
@@ -46,6 +55,7 @@ export interface AttendanceContextType {
   breakSeconds: number;
   todayPunches: PunchAuditItem[];
   breaks: BreakRecord[];
+  breakPolicy: BreakPolicyInfo;
 
   // Geofence & Office Simulation
   isInOfficeGeofence: boolean;

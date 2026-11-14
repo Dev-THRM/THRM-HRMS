@@ -25,7 +25,8 @@ import {
   Phone,
   Mail,
   User,
-  Lock
+  Lock,
+  Coffee
 } from 'lucide-react';
 import { 
   companyService, 
@@ -58,6 +59,10 @@ const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   gracePeriodMinutes: 15,
   maxBreaksPerDay: 2,
   maxBreakMinutesTotal: 60,
+  lunchBreakStart: '13:30',
+  lunchBreakEnd: '14:15',
+  teaBreakStart: '16:30',
+  teaBreakEnd: '16:45',
   minHalfDayHours: 4.0,
   minFullDayHours: 8.0,
   allowWfh: true,
@@ -1162,6 +1167,116 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       <span className="text-[9px] text-slate-400 block text-center mt-1">
                         {activeTierData.paidLeaveQuota === 12 ? '1 day / month' : 'Planned vacations'}
                       </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* CARD E: BREAK POLICY & DESIGNATED TIMINGS */}
+              <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-4 md:col-span-2">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                  <div className="flex items-center gap-2">
+                    <Coffee className="w-4 h-4 text-amber-600" />
+                    <h3 className="text-xs font-bold text-slate-900">Workplace Break Policy & Designated Timings</h3>
+                  </div>
+                  <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                    Allowance: {activeTierData.maxBreaksPerDay ?? 2} Breaks / {activeTierData.maxBreakMinutesTotal ?? 60}m Total
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Max Breaks / Day</label>
+                    <select
+                      value={activeTierData.maxBreaksPerDay ?? 2}
+                      onChange={(e) => setActiveTierData({ ...activeTierData, maxBreaksPerDay: parseInt(e.target.value) || 2 })}
+                      className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500 cursor-pointer"
+                    >
+                      <option value={1}>1 Break / Day</option>
+                      <option value={2}>2 Breaks / Day (Recommended)</option>
+                      <option value={3}>3 Breaks / Day</option>
+                      <option value={4}>4 Breaks / Day (Flexible)</option>
+                      <option value={6}>6 Breaks / Day</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">Total Break Allowance</label>
+                    <div className="relative">
+                      <input
+                        type="number"
+                        min="15"
+                        max="180"
+                        step="5"
+                        value={activeTierData.maxBreakMinutesTotal ?? 60}
+                        onChange={(e) => setActiveTierData({ ...activeTierData, maxBreakMinutesTotal: parseInt(e.target.value) || 60 })}
+                        className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+                      />
+                      <span className="absolute right-3 top-2 text-[10px] text-slate-400 font-medium">Minutes</span>
+                    </div>
+                  </div>
+
+                  {/* Lunch Break Window */}
+                  <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
+                        <span>🍱 Lunch Break</span>
+                      </label>
+                      <span className="text-[10px] font-mono font-bold text-amber-800">
+                        {format12Hour(activeTierData.lunchBreakStart || '13:30')} – {format12Hour(activeTierData.lunchBreakEnd || '14:15')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[9px] text-amber-800/80 block">Start</span>
+                        <input
+                          type="time"
+                          value={activeTierData.lunchBreakStart || '13:30'}
+                          onChange={(e) => setActiveTierData({ ...activeTierData, lunchBreakStart: e.target.value })}
+                          className="w-full text-xs bg-white border border-amber-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[9px] text-amber-800/80 block">End</span>
+                        <input
+                          type="time"
+                          value={activeTierData.lunchBreakEnd || '14:15'}
+                          onChange={(e) => setActiveTierData({ ...activeTierData, lunchBreakEnd: e.target.value })}
+                          className="w-full text-xs bg-white border border-amber-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Tea / Short Break Window */}
+                  <div className="bg-orange-50/70 p-3 rounded-xl border border-orange-200/80">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-[11px] font-bold text-orange-900 flex items-center gap-1">
+                        <span>☕ Tea / Short Break</span>
+                      </label>
+                      <span className="text-[10px] font-mono font-bold text-orange-800">
+                        {format12Hour(activeTierData.teaBreakStart || '16:30')} – {format12Hour(activeTierData.teaBreakEnd || '16:45')}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-[9px] text-orange-800/80 block">Start</span>
+                        <input
+                          type="time"
+                          value={activeTierData.teaBreakStart || '16:30'}
+                          onChange={(e) => setActiveTierData({ ...activeTierData, teaBreakStart: e.target.value })}
+                          className="w-full text-xs bg-white border border-orange-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[9px] text-orange-800/80 block">End</span>
+                        <input
+                          type="time"
+                          value={activeTierData.teaBreakEnd || '16:45'}
+                          onChange={(e) => setActiveTierData({ ...activeTierData, teaBreakEnd: e.target.value })}
+                          className="w-full text-xs bg-white border border-orange-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-orange-500"
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>

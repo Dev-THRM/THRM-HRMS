@@ -10,6 +10,7 @@ import {
   type PunchState, 
   type PunchAuditItem, 
   type BreakRecord, 
+  type BreakPolicyInfo,
   type EmployeeProfile 
 } from './AttendanceContextValue';
 
@@ -125,6 +126,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [breakSeconds, setBreakSeconds] = useState<number>(0);
   const [breaks, setBreaks] = useState<BreakRecord[]>([]);
 
+  const [breakPolicy, setBreakPolicy] = useState<BreakPolicyInfo>({
+    maxBreaksPerDay: 2,
+    maxBreakMinutesTotal: 60,
+    lunchBreakStart: '13:30',
+    lunchBreakEnd: '14:15',
+    teaBreakStart: '16:30',
+    teaBreakEnd: '16:45',
+  });
+
   const [todayPunches, setTodayPunches] = useState<PunchAuditItem[]>(() => {
     const emp = authService.getStoredEmployee();
     if (!emp) return [];
@@ -179,6 +189,35 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             latitude: Number(data.config.latitude) || 0,
             longitude: Number(data.config.longitude) || 0,
             radiusMeters: Number(data.config.geofenceRadiusMeters) || 150,
+          });
+          if (data.config.lunchBreakStart) {
+            setBreakPolicy((prev) => ({
+              ...prev,
+              maxBreaksPerDay: Number(data.config.maxBreaksPerDay) || prev.maxBreaksPerDay,
+              maxBreakMinutesTotal: Number(data.config.maxBreakMinutesTotal) || prev.maxBreakMinutesTotal,
+              lunchBreakStart: data.config.lunchBreakStart || prev.lunchBreakStart,
+              lunchBreakEnd: data.config.lunchBreakEnd || prev.lunchBreakEnd,
+              teaBreakStart: data.config.teaBreakStart || prev.teaBreakStart,
+              teaBreakEnd: data.config.teaBreakEnd || prev.teaBreakEnd,
+            }));
+          }
+        }
+      })
+      .catch(() => {});
+
+    // Fetch employee tier effective policy for tier-specific break timings
+    fetch(`${API_BASE}/company/employee-effective-policy/${emp.id}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.effectivePolicy) {
+          const p = data.effectivePolicy;
+          setBreakPolicy({
+            maxBreaksPerDay: Number(p.maxBreaksPerDay) || 2,
+            maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) || 60,
+            lunchBreakStart: p.lunchBreakStart || '13:30',
+            lunchBreakEnd: p.lunchBreakEnd || '14:15',
+            teaBreakStart: p.teaBreakStart || '16:30',
+            teaBreakEnd: p.teaBreakEnd || '16:45',
           });
         }
       })
@@ -291,7 +330,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const sendPunchToServer = async (
     employeeId: string,
-    punchType: 'IN' | 'OUT',
+    punchType: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END',
     deviceId: string,
     deviceName: string,
     isWfh: boolean
@@ -463,6 +502,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       elapsedSeconds,
       todayPunches: updated,
     });
+
+    const emp = authService.getStoredEmployee();
+    const deviceId = getOrCreateDeviceId();
+    if (emp) {
+      void sendPunchToServer(emp.id, 'BREAK_START', deviceId, getDeviceName(), false);
+    }
   };
 
   // 4. Resume Work
@@ -493,6 +538,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       elapsedSeconds,
       todayPunches: updated,
     });
+
+    const emp = authService.getStoredEmployee();
+    const deviceId = getOrCreateDeviceId();
+    if (emp) {
+      void sendPunchToServer(emp.id, 'BREAK_END', deviceId, getDeviceName(), false);
+    }
   };
 
   // 5. Reset Today
@@ -523,6 +574,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         breakSeconds,
         todayPunches,
         breaks,
+        breakPolicy,
         isInOfficeGeofence,
         officeName: officeInfo.name,
         currentDistanceMeters,

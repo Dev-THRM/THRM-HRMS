@@ -196,9 +196,36 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         await pool.query(
           `UPDATE attendance_records 
            SET last_check_out = ?,
-               total_work_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, first_check_in, ?))
+               total_work_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, first_check_in, ?) - IFNULL(total_break_minutes, 0))
            WHERE employee_id = ? AND work_date = ?`,
           [timeStr24, timeStr24, employeeId, dateStr]
+        );
+      } else if (punchType === 'BREAK_START') {
+        await pool.query(
+          `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE id = id`,
+          [recordId, employeeId, dateStr, recordStatus, timeStr24]
+        );
+      } else if (punchType === 'BREAK_END') {
+        // Calculate break duration from the latest BREAK_START punch of today
+        const [lastBreakStart]: any = await pool.query(
+          `SELECT punch_timestamp FROM attendance_punches 
+           WHERE employee_id = ? AND punch_type = 'BREAK_START' AND DATE(punch_timestamp) = ?
+           ORDER BY punch_timestamp DESC LIMIT 1`,
+          [employeeId, dateStr]
+        );
+        let durationMinutes = 1;
+        if (lastBreakStart && lastBreakStart.length > 0) {
+          const startTime = new Date(lastBreakStart[0].punch_timestamp).getTime();
+          const endTime = Date.now();
+          durationMinutes = Math.max(1, Math.round((endTime - startTime) / (1000 * 60)));
+        }
+        await pool.query(
+          `UPDATE attendance_records 
+           SET total_break_minutes = IFNULL(total_break_minutes, 0) + ?
+           WHERE employee_id = ? AND work_date = ?`,
+          [durationMinutes, employeeId, dateStr]
         );
       }
     } else {
@@ -218,7 +245,9 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         ? `Punch In successful at ${timeStr12}! (📍 ${Math.round(distanceMeters)}m from office - Verified)`
         : punchType === 'OUT'
         ? `Punch Out successful at ${timeStr12}. Have a great evening!`
-        : `Break status updated at ${timeStr12}.`;
+        : punchType === 'BREAK_START'
+        ? `Break started at ${timeStr12}. Enjoy your break! ☕`
+        : `Break ended at ${timeStr12}. Welcome back to work! 💼`;
 
     res.json({
       success: true,

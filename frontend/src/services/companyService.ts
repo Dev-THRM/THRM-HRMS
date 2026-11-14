@@ -14,6 +14,10 @@ export interface CompanyConfig {
   gracePeriodMinutes: number;
   maxBreaksPerDay: number;
   maxBreakMinutesTotal: number;
+  lunchBreakStart?: string;
+  lunchBreakEnd?: string;
+  teaBreakStart?: string;
+  teaBreakEnd?: string;
   minHalfDayHours: number;
   minFullDayHours: number;
   allowWfh: boolean;
@@ -27,6 +31,7 @@ export interface CompanyConfig {
 export interface DashboardKPI {
   totalEmployees: number;
   presentToday: number;
+  onBreakToday?: number;
   lateToday: number;
   halfDaysToday: number;
   onLeaveToday: number;
@@ -50,16 +55,25 @@ export interface EmployeeRosterItem {
   registeredDeviceName?: string | null;
   registeredDeviceId?: string | null;
   todayAttendance: {
-    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN';
+    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK';
     checkIn: string | null;
     checkOut: string | null;
     totalWorkMinutes: number;
+    totalBreakMinutes?: number;
     hoursWorked: string;
     isLate: boolean;
     isHalfDay: boolean;
     isWfh: boolean;
     deviceUsed?: string | null;
     distanceMeters?: number | null;
+    breakPolicy?: {
+      maxBreaksPerDay: number;
+      maxBreakMinutesTotal: number;
+      lunchBreakStart: string;
+      lunchBreakEnd: string;
+      teaBreakStart: string;
+      teaBreakEnd: string;
+    };
   };
   monthlyMetrics: {
     daysPresent: number;
@@ -148,6 +162,10 @@ export interface PolicyTier {
   requireWfhApproval: boolean;
   maxBreaksPerDay: number;
   maxBreakMinutesTotal: number;
+  lunchBreakStart?: string;
+  lunchBreakEnd?: string;
+  teaBreakStart?: string;
+  teaBreakEnd?: string;
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;

@@ -35,6 +35,21 @@ export async function testDbConnection(): Promise<boolean> {
     // Auto-migrate schema: ensure employees.phone is nullable
     await connection.query('ALTER TABLE employees MODIFY COLUMN phone VARCHAR(20) NULL DEFAULT NULL').catch(() => {});
 
+    // Auto-migrate schema: ensure break columns exist in company_policy_tiers
+    await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN lunch_break_end TIME NULL DEFAULT '14:15:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN tea_break_start TIME NULL DEFAULT '16:30:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN tea_break_end TIME NULL DEFAULT '16:45:00'").catch(() => {});
+
+    // Auto-migrate schema: ensure break columns exist in company_settings
+    await connection.query("ALTER TABLE company_settings ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_settings ADD COLUMN lunch_break_end TIME NULL DEFAULT '14:15:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_settings ADD COLUMN tea_break_start TIME NULL DEFAULT '16:30:00'").catch(() => {});
+    await connection.query("ALTER TABLE company_settings ADD COLUMN tea_break_end TIME NULL DEFAULT '16:45:00'").catch(() => {});
+
+    // Auto-migrate schema: ensure total_break_minutes exists in attendance_records
+    await connection.query("ALTER TABLE attendance_records ADD COLUMN total_break_minutes INT DEFAULT 0").catch(() => {});
+
     // Auto-repair any attendance records whose first_check_in or last_check_out was recorded with UTC offset
     await connection.query(`
       UPDATE attendance_records ar

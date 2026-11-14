@@ -280,6 +280,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             Present
           </span>
         );
+      case 'ON_BREAK':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span>
+            ☕ On Break
+          </span>
+        );
       case 'LATE':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
@@ -814,6 +821,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'ON_BREAK' ? 'ALL' : 'ON_BREAK')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'ON_BREAK'
+                      ? 'bg-amber-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  ☕ On Break ({kpi.onBreakToday ?? roster.filter(r => r.todayAttendance.status === 'ON_BREAK').length})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSelectedStatus(selectedStatus === 'LATE' ? 'ALL' : 'LATE')}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
                     selectedStatus === 'LATE'
@@ -884,6 +902,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="PRESENT">Present</option>
+                  <option value="ON_BREAK">☕ On Break</option>
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
                   <option value="WFH">WFH</option>
@@ -1100,6 +1119,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <span className="text-[10px] text-slate-400 font-medium block">Work Logged</span>
                               <span className="font-semibold text-slate-800">
                                 {today.hoursWorked || '0h 00m'}
+                                {today.totalBreakMinutes ? (
+                                  <span className="text-[10px] text-amber-600 font-normal ml-1">
+                                    (☕ {today.totalBreakMinutes}m)
+                                  </span>
+                                ) : null}
                               </span>
                             </div>
                           </div>
@@ -1611,6 +1635,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span className="text-[10px] text-slate-400 italic block">No phone added</span>
                     )}
                   </div>
+                  <div className="col-span-2 pt-1.5 border-t border-slate-200/60">
+                    <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                        🍱 Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
+                        ☕ Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
+                      </span>
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -1624,7 +1662,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate)}
                 </div>
 
-                <div className="grid grid-cols-3 gap-3 pt-1">
+                <div className="grid grid-cols-4 gap-2 pt-1">
                   <div>
                     <span className="text-slate-400 text-[10px] block">First Check-In</span>
                     <span className="font-mono font-bold text-teal-700">
@@ -1641,6 +1679,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <span className="text-slate-400 text-[10px] block">Hours Logged</span>
                     <span className="font-bold text-slate-900">
                       {selectedEmployee.todayAttendance.hoursWorked}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 text-[10px] block">Break Time</span>
+                    <span className="font-mono font-bold text-amber-700">
+                      {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
                     </span>
                   </div>
                 </div>
