@@ -618,6 +618,16 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
           [geofenceRadiusMeters, companyId]
         ).catch(() => {});
       }
+
+      // Sync policy tiers breaks to avoid stale defaults
+      if (maxBreaksPerDay != null || maxBreakMinutesTotal != null) {
+        await pool.query(
+          `UPDATE company_policy_tiers 
+           SET max_breaks_per_day = ?, max_break_minutes_total = ?, break_type = ?
+           WHERE company_id = ? OR company_id = 'default'`,
+          [maxBreaksPerDay, maxBreakMinutesTotal, breakType, companyId]
+        ).catch(() => {});
+      }
     }
 
     res.json({
@@ -736,8 +746,8 @@ const DEFAULT_TIERS = [
     allowWfh: true,
     maxWfhDaysMonthly: 31,
     requireWfhApproval: false,
-    maxBreaksPerDay: 4,
-    maxBreakMinutesTotal: 90,
+    maxBreaksPerDay: 2,
+    maxBreakMinutesTotal: 60,
     breakType: 'FLEXIBLE',
     lunchBreakStart: '13:00',
     lunchBreakEnd: '14:00',
@@ -961,6 +971,23 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
            SET radius_meters = ? 
            WHERE id = ?`,
           [radiusNum, companyId]
+        ).catch(() => {});
+      }
+
+      // Sync company_settings breaks to match tier configuration
+      if (data.maxBreaksPerDay != null || data.maxBreakMinutesTotal != null) {
+        await pool.query(
+          `UPDATE company_settings 
+           SET max_breaks_per_day = COALESCE(?, max_breaks_per_day),
+               max_break_minutes_total = COALESCE(?, max_break_minutes_total),
+               break_type = COALESCE(?, break_type)
+           WHERE company_id = ? OR company_id = 'default'`,
+          [
+            data.maxBreaksPerDay != null ? Number(data.maxBreaksPerDay) : null,
+            data.maxBreakMinutesTotal != null ? Number(data.maxBreakMinutesTotal) : null,
+            breakType || null,
+            companyId,
+          ]
         ).catch(() => {});
       }
     }
