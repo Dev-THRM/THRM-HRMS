@@ -36,12 +36,14 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE employees MODIFY COLUMN phone VARCHAR(20) NULL DEFAULT NULL').catch(() => {});
 
     // Auto-migrate schema: ensure break columns exist in company_policy_tiers
+    await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN break_type VARCHAR(20) DEFAULT 'FLEXIBLE'").catch(() => {});
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN lunch_break_end TIME NULL DEFAULT '14:15:00'").catch(() => {});
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN tea_break_start TIME NULL DEFAULT '16:30:00'").catch(() => {});
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN tea_break_end TIME NULL DEFAULT '16:45:00'").catch(() => {});
 
     // Auto-migrate schema: ensure break columns exist in company_settings
+    await connection.query("ALTER TABLE company_settings ADD COLUMN break_type VARCHAR(20) DEFAULT 'FLEXIBLE'").catch(() => {});
     await connection.query("ALTER TABLE company_settings ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});
     await connection.query("ALTER TABLE company_settings ADD COLUMN lunch_break_end TIME NULL DEFAULT '14:15:00'").catch(() => {});
     await connection.query("ALTER TABLE company_settings ADD COLUMN tea_break_start TIME NULL DEFAULT '16:30:00'").catch(() => {});

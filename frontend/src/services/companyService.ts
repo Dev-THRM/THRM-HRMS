@@ -14,6 +14,7 @@ export interface CompanyConfig {
   gracePeriodMinutes: number;
   maxBreaksPerDay: number;
   maxBreakMinutesTotal: number;
+  breakType?: 'FIXED' | 'FLEXIBLE';
   lunchBreakStart?: string;
   lunchBreakEnd?: string;
   teaBreakStart?: string;
@@ -67,6 +68,7 @@ export interface EmployeeRosterItem {
     deviceUsed?: string | null;
     distanceMeters?: number | null;
     breakPolicy?: {
+      breakType?: 'FIXED' | 'FLEXIBLE';
       maxBreaksPerDay: number;
       maxBreakMinutesTotal: number;
       lunchBreakStart: string;
@@ -162,6 +164,7 @@ export interface PolicyTier {
   requireWfhApproval: boolean;
   maxBreaksPerDay: number;
   maxBreakMinutesTotal: number;
+  breakType?: 'FIXED' | 'FLEXIBLE';
   lunchBreakStart?: string;
   lunchBreakEnd?: string;
   teaBreakStart?: string;
@@ -436,9 +439,12 @@ export const companyService = {
   /**
    * Get the Effective Policy for an Employee (used by punch clock & dashboard)
    */
-  async getEmployeeEffectivePolicy(employeeId: string): Promise<{ success: boolean; effectivePolicy: PolicyTier; employee?: any; message?: string }> {
+  async getEmployeeEffectivePolicy(employeeId: string, companyId?: string): Promise<{ success: boolean; effectivePolicy: PolicyTier; employee?: any; message?: string }> {
     try {
-      const response = await fetch(`${API_BASE}/company/employee-effective-policy/${encodeURIComponent(employeeId)}`);
+      const url = companyId
+        ? `${API_BASE}/company/employee-effective-policy/${encodeURIComponent(employeeId)}?companyId=${encodeURIComponent(companyId)}`
+        : `${API_BASE}/company/employee-effective-policy/${encodeURIComponent(employeeId)}`;
+      const response = await fetch(url);
       const res = await response.json();
       return res;
     } catch {

@@ -14,7 +14,8 @@ import {
   Sliders,
   CalendarDays,
   Crown,
-  GraduationCap
+  GraduationCap,
+  Sparkles
 } from 'lucide-react';
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
@@ -87,6 +88,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     teaBreakEnd?: string;
     maxBreaksPerDay?: number;
     maxBreakMinutesTotal?: number;
+    breakType?: 'FIXED' | 'FLEXIBLE';
   } | null>(null);
 
   const deviceName = getDeviceName();
@@ -109,7 +111,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     }).catch(() => {});
 
     if (authenticatedEmployee?.id) {
-      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id).then((res) => {
+      companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id, authenticatedEmployee.companyId).then((res) => {
         if (res.success && res.effectivePolicy) {
           setEffectivePolicy(res.effectivePolicy);
           setOfficeConfig((prev) => ({
@@ -572,28 +574,63 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   <Coffee className="w-3.5 h-3.5 text-amber-500" />
                   <span>Company Break Timings</span>
                 </p>
-                <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
-                  {effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m Total
+                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200 flex items-center gap-1">
+                  {effectivePolicy?.breakType === 'FIXED' ? (
+                    <>
+                      <Clock className="w-3 h-3 text-amber-600" />
+                      <span>{effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3 h-3 text-amber-600" />
+                      <span>Flexible • {effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
+                    </>
+                  )}
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                  <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
-                  <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                    {format12Hour(effectivePolicy?.lunchBreakStart || '13:30')} – {format12Hour(effectivePolicy?.lunchBreakEnd || '14:15')}
-                  </span>
-                  <span className="text-[9px] text-amber-700/80">45 mins designated</span>
-                </div>
+              {effectivePolicy?.breakType === 'FIXED' ? (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
+                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
+                    <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                      {format12Hour(effectivePolicy?.lunchBreakStart || '13:30')} – {format12Hour(effectivePolicy?.lunchBreakEnd || '14:15')}
+                    </span>
+                    <span className="text-[9px] text-amber-700/80">Designated Window</span>
+                  </div>
 
-                <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                  <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Short Break</span>
-                  <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                    {format12Hour(effectivePolicy?.teaBreakStart || '16:30')} – {format12Hour(effectivePolicy?.teaBreakEnd || '16:45')}
-                  </span>
-                  <span className="text-[9px] text-orange-700/80">15 mins designated</span>
+                  <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
+                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Short Break</span>
+                    <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                      {format12Hour(effectivePolicy?.teaBreakStart || '16:30')} – {format12Hour(effectivePolicy?.teaBreakEnd || '16:45')}
+                    </span>
+                    <span className="text-[9px] text-orange-700/80">Designated Window</span>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
+                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
+                      <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                        Flexible
+                      </span>
+                      <span className="text-[9px] text-amber-700/80">Suggested ~45 mins</span>
+                    </div>
+
+                    <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
+                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Coffee</span>
+                      <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                        Flexible
+                      </span>
+                      <span className="text-[9px] text-orange-700/80">Suggested ~15 mins</span>
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-slate-400 text-center">
+                    Take breaks flexibly at your convenience within daily shift limits.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Today's Punches Card */}

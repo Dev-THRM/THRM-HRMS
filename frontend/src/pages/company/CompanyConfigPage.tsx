@@ -623,7 +623,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Office Name</label>
               <input
@@ -663,6 +663,19 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 placeholder="e.g. 72.8777"
                 value={config.longitude || ''}
                 onChange={(e) => setConfig({ ...config, longitude: parseFloat(e.target.value) || 0 })}
+                className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Geofence Radius (meters)</label>
+              <input
+                type="number"
+                min="25"
+                max="5000"
+                step="25"
+                placeholder="e.g. 150"
+                value={config.geofenceRadiusMeters || 150}
+                onChange={(e) => setConfig({ ...config, geofenceRadiusMeters: parseInt(e.target.value) || 150 })}
                 className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
@@ -1174,14 +1187,77 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
               {/* CARD E: BREAK POLICY & DESIGNATED TIMINGS */}
               <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs space-y-4 md:col-span-2">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2">
                     <Coffee className="w-4 h-4 text-amber-600" />
-                    <h3 className="text-xs font-bold text-slate-900">Workplace Break Policy & Designated Timings</h3>
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-900">Workplace Break Policy & Designated Timings</h3>
+                      <p className="text-[10px] text-slate-500">Configure flexible break allowances or strict scheduled windows</p>
+                    </div>
                   </div>
-                  <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                    Allowance: {activeTierData.maxBreaksPerDay ?? 2} Breaks / {activeTierData.maxBreakMinutesTotal ?? 60}m Total
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
+                      Allowance: {activeTierData.maxBreaksPerDay ?? 2} Breaks / {activeTierData.maxBreakMinutesTotal ?? 60}m Total
+                    </span>
+                  </div>
+                </div>
+
+                {/* Break Schedule Mode Selector (Flexible vs Fixed) */}
+                <div className="bg-slate-50 p-3 rounded-xl border border-slate-200/70 space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-bold text-slate-900">Break Schedule Mode</span>
+                      <p className="text-[11px] text-slate-500">Choose between flexible breaks anytime vs fixed designated windows</p>
+                    </div>
+                    <div className="inline-flex p-1 bg-white border border-slate-200 rounded-xl text-xs font-semibold shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={() => setActiveTierData({ ...activeTierData, breakType: 'FLEXIBLE' })}
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                          activeTierData.breakType !== 'FIXED'
+                            ? 'bg-amber-500 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Flexible (Anytime)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTierData({ ...activeTierData, breakType: 'FIXED' })}
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                          activeTierData.breakType === 'FIXED'
+                            ? 'bg-amber-500 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" />
+                        <span>Fixed Windows</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeTierData.breakType !== 'FIXED' ? (
+                    <div className="p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-lg text-[11px] text-amber-900 flex items-start gap-2">
+                      <Sparkles className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Flexible Breaks Policy:</span>
+                        <p className="mt-0.5">
+                          Employees can take breaks flexibly at any time during their shift within the total daily limit ({activeTierData.maxBreaksPerDay ?? 2} breaks, max {activeTierData.maxBreakMinutesTotal ?? 60}m total). Configured lunch and tea windows below act as flexible recommended guidelines.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="p-2.5 bg-sky-50/80 border border-sky-200/80 rounded-lg text-[11px] text-sky-900 flex items-start gap-2">
+                      <Clock className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />
+                      <div>
+                        <span className="font-bold">Fixed Scheduled Windows:</span>
+                        <p className="mt-0.5">
+                          Breaks are scheduled during the designated Lunch and Tea time slots below.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
@@ -1246,6 +1322,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         />
                       </div>
                     </div>
+                    {activeTierData.breakType !== 'FIXED' && (
+                      <span className="text-[9px] text-amber-700/70 block mt-1">Suggested ~45m guideline</span>
+                    )}
                   </div>
 
                   {/* Tea / Short Break Window */}
@@ -1278,6 +1357,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         />
                       </div>
                     </div>
+                    {activeTierData.breakType !== 'FIXED' && (
+                      <span className="text-[9px] text-orange-700/70 block mt-1">Suggested ~15m guideline</span>
+                    )}
                   </div>
                 </div>
               </div>

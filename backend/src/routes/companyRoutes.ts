@@ -411,6 +411,7 @@ const DEFAULT_CONFIG = {
   gracePeriodMinutes: 15,
   maxBreaksPerDay: 2,
   maxBreakMinutesTotal: 60,
+  breakType: 'FLEXIBLE',
   lunchBreakStart: '13:30',
   lunchBreakEnd: '14:15',
   teaBreakStart: '16:30',
@@ -460,6 +461,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
             gracePeriodMinutes: Number(r.grace_period_minutes),
             maxBreaksPerDay: Number(r.max_breaks_per_day),
             maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+            breakType: r.break_type || 'FLEXIBLE',
             lunchBreakStart: r.lunch_break_start ? String(r.lunch_break_start).substring(0, 5) : '13:30',
             lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
             teaBreakStart: r.tea_break_start ? String(r.tea_break_start).substring(0, 5) : '16:30',
@@ -507,6 +509,7 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
     const gracePeriodMinutes = data.gracePeriodMinutes ? Number(data.gracePeriodMinutes) : 15;
     const maxBreaksPerDay = data.maxBreaksPerDay ? Number(data.maxBreaksPerDay) : 2;
     const maxBreakMinutesTotal = data.maxBreakMinutesTotal ? Number(data.maxBreakMinutesTotal) : 60;
+    const breakType = data.breakType === 'FIXED' ? 'FIXED' : 'FLEXIBLE';
     const lunchBreakStart = data.lunchBreakStart ? `${data.lunchBreakStart}:00` : '13:30:00';
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
@@ -525,11 +528,11 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
         `INSERT INTO company_settings (
           id, company_id, office_name, office_address, latitude, longitude, geofence_radius_meters,
           max_devices_per_employee, allow_device_reset_by_employee, shift_start_time, shift_end_time, grace_period_minutes,
-          max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
+          max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
           min_half_day_hours, min_full_day_hours,
           allow_wfh, max_wfh_days_monthly, require_wfh_approval,
           casual_leave_quota, sick_leave_quota, paid_leave_quota
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           office_name = VALUES(office_name),
           office_address = VALUES(office_address),
@@ -543,6 +546,7 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
           grace_period_minutes = VALUES(grace_period_minutes),
           max_breaks_per_day = VALUES(max_breaks_per_day),
           max_break_minutes_total = VALUES(max_break_minutes_total),
+          break_type = VALUES(break_type),
           lunch_break_start = VALUES(lunch_break_start),
           lunch_break_end = VALUES(lunch_break_end),
           tea_break_start = VALUES(tea_break_start),
@@ -570,6 +574,7 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
           gracePeriodMinutes,
           maxBreaksPerDay,
           maxBreakMinutesTotal,
+          breakType,
           lunchBreakStart,
           lunchBreakEnd,
           teaBreakStart,
@@ -585,13 +590,21 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
         ]
       );
 
+      // Sync companies table
+      await pool.query(
+        `UPDATE companies 
+         SET address = COALESCE(?, address), latitude = COALESCE(?, latitude), longitude = COALESCE(?, longitude), radius_meters = ?
+         WHERE id = ?`,
+        [officeAddress, latitude, longitude, geofenceRadiusMeters, companyId]
+      ).catch(() => {});
+
       // Sync office_locations
       await pool.query(
         `UPDATE office_locations 
          SET name = ?, address = ?, latitude = ?, longitude = ?, radius_meters = ?
          WHERE company_id = ? OR id = 'loc-01'`,
         [officeName, officeAddress, latitude, longitude, geofenceRadiusMeters, companyId]
-      );
+      ).catch(() => {});
     }
 
     res.json({
@@ -611,6 +624,7 @@ companyRouter.put('/config/:companyId', async (req: Request, res: Response): Pro
         gracePeriodMinutes,
         maxBreaksPerDay,
         maxBreakMinutesTotal,
+        breakType,
         lunchBreakStart: lunchBreakStart.substring(0, 5),
         lunchBreakEnd: lunchBreakEnd.substring(0, 5),
         teaBreakStart: teaBreakStart.substring(0, 5),
@@ -655,6 +669,7 @@ const DEFAULT_TIERS = [
     requireWfhApproval: true,
     maxBreaksPerDay: 2,
     maxBreakMinutesTotal: 60,
+    breakType: 'FLEXIBLE',
     lunchBreakStart: '13:30',
     lunchBreakEnd: '14:15',
     teaBreakStart: '16:30',
@@ -682,6 +697,7 @@ const DEFAULT_TIERS = [
     requireWfhApproval: true,
     maxBreaksPerDay: 2,
     maxBreakMinutesTotal: 45,
+    breakType: 'FLEXIBLE',
     lunchBreakStart: '13:00',
     lunchBreakEnd: '13:45',
     teaBreakStart: '15:30',
@@ -709,6 +725,7 @@ const DEFAULT_TIERS = [
     requireWfhApproval: false,
     maxBreaksPerDay: 4,
     maxBreakMinutesTotal: 90,
+    breakType: 'FLEXIBLE',
     lunchBreakStart: '13:00',
     lunchBreakEnd: '14:00',
     teaBreakStart: '17:00',
@@ -755,6 +772,7 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
           requireWfhApproval: Boolean(r.require_wfh_approval),
           maxBreaksPerDay: Number(r.max_breaks_per_day),
           maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+          breakType: r.break_type || 'FLEXIBLE',
           lunchBreakStart: r.lunch_break_start ? String(r.lunch_break_start).substring(0, 5) : '13:30',
           lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
           teaBreakStart: r.tea_break_start ? String(r.tea_break_start).substring(0, 5) : '16:30',
@@ -778,9 +796,9 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
             min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
             max_devices_per_employee, allow_device_reset_by_employee,
             allow_wfh, max_wfh_days_monthly, require_wfh_approval,
-            max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
+            max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
             casual_leave_quota, sick_leave_quota, paid_leave_quota
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE tier_name = VALUES(tier_name)`,
           [
             tierId,
@@ -803,6 +821,7 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
             t.requireWfhApproval ? 1 : 0,
             t.maxBreaksPerDay,
             t.maxBreakMinutesTotal,
+            t.breakType,
             `${t.lunchBreakStart}:00`,
             `${t.lunchBreakEnd}:00`,
             `${t.teaBreakStart}:00`,
@@ -840,6 +859,7 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
 
     const shiftStartTime = data.shiftStartTime ? `${data.shiftStartTime}:00` : '09:30:00';
     const shiftEndTime = data.shiftEndTime ? `${data.shiftEndTime}:00` : '18:30:00';
+    const breakType = data.breakType === 'FIXED' ? 'FIXED' : 'FLEXIBLE';
     const lunchBreakStart = data.lunchBreakStart ? `${data.lunchBreakStart}:00` : '13:30:00';
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
@@ -853,9 +873,9 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
           min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
           max_devices_per_employee, allow_device_reset_by_employee,
           allow_wfh, max_wfh_days_monthly, require_wfh_approval,
-          max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
+          max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
           casual_leave_quota, sick_leave_quota, paid_leave_quota
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           tier_name = VALUES(tier_name),
           description = VALUES(description),
@@ -874,6 +894,7 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
           require_wfh_approval = VALUES(require_wfh_approval),
           max_breaks_per_day = VALUES(max_breaks_per_day),
           max_break_minutes_total = VALUES(max_break_minutes_total),
+          break_type = VALUES(break_type),
           lunch_break_start = VALUES(lunch_break_start),
           lunch_break_end = VALUES(lunch_break_end),
           tea_break_start = VALUES(tea_break_start),
@@ -902,6 +923,7 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
           data.requireWfhApproval !== undefined ? (data.requireWfhApproval ? 1 : 0) : 1,
           data.maxBreaksPerDay ?? 2,
           data.maxBreakMinutesTotal ?? 60,
+          breakType,
           lunchBreakStart,
           lunchBreakEnd,
           teaBreakStart,
@@ -937,6 +959,7 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
         requireWfhApproval: Boolean(data.requireWfhApproval ?? true),
         maxBreaksPerDay: data.maxBreaksPerDay ?? 2,
         maxBreakMinutesTotal: data.maxBreakMinutesTotal ?? 60,
+        breakType,
         lunchBreakStart: lunchBreakStart.substring(0, 5),
         lunchBreakEnd: lunchBreakEnd.substring(0, 5),
         teaBreakStart: teaBreakStart.substring(0, 5),
@@ -1046,8 +1069,11 @@ companyRouter.put('/employee-policy/:employeeId', async (req: Request, res: Resp
 companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
+    const queryCompanyId = (req.query.companyId as string) || '';
 
     if (getDbStatus()) {
+      let emp: any = null;
+
       const [empRows]: any = await pool.query(
         `SELECT id, company_id, name, designation, role, policy_tier_code, shift_name, shift_start, shift_end 
          FROM employees 
@@ -1056,8 +1082,35 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
       );
 
       if (empRows && empRows.length > 0) {
-        const emp = empRows[0];
-        const companyId = emp.company_id || 'default';
+        emp = empRows[0];
+      } else {
+        // If not in employees, check if the caller is a company founder/admin (whose ID is comp-... or admin-...)
+        const targetCompId = employeeId.replace(/^admin-/, '');
+        const [compRows]: any = await pool.query(
+          `SELECT id, company_name, admin_name, admin_email, latitude, longitude, radius_meters, address 
+           FROM companies 
+           WHERE id = ? OR id = ? OR id = ? LIMIT 1`,
+          [employeeId, targetCompId, queryCompanyId]
+        );
+
+        if (compRows && compRows.length > 0) {
+          const comp = compRows[0];
+          emp = {
+            id: employeeId,
+            company_id: comp.id,
+            name: comp.admin_name || 'Company Director',
+            designation: 'Company Director / Founder',
+            role: 'ADMIN',
+            policy_tier_code: 'DIRECTOR',
+            shift_name: 'Flexible Executive Shift',
+            shift_start: null,
+            shift_end: null,
+          };
+        }
+      }
+
+      if (emp) {
+        const companyId = emp.company_id || queryCompanyId || 'default';
 
         // Determine effective tier code
         let effectiveTierCode = emp.policy_tier_code;
@@ -1072,6 +1125,16 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           }
         }
 
+        // Fetch company settings for baseline customizations
+        const [settingRows]: any = await pool.query(
+          `SELECT * FROM company_settings 
+           WHERE company_id = ? OR company_id = 'default'
+           ORDER BY (company_id = ?) DESC
+           LIMIT 1`,
+          [companyId, companyId]
+        );
+        const companySetting = settingRows && settingRows.length > 0 ? settingRows[0] : null;
+
         // Fetch policy tier from database (prefer company-specific over default)
         const [tierRows]: any = await pool.query(
           `SELECT * FROM company_policy_tiers 
@@ -1080,46 +1143,95 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
            LIMIT 1`,
           [companyId, effectiveTierCode, companyId]
         );
+        const tier = tierRows && tierRows.length > 0 ? tierRows[0] : null;
+        const baseDefault = DEFAULT_TIERS.find((t) => t.tierCode === effectiveTierCode) || DEFAULT_TIERS[0];
 
-        let policyData: any = DEFAULT_TIERS.find((t) => t.tierCode === effectiveTierCode) || DEFAULT_TIERS[0];
-        if (tierRows && tierRows.length > 0) {
-          const r = tierRows[0];
-          policyData = {
-            tierCode: r.tier_code,
-            tierName: r.tier_name,
-            description: r.description,
-            shiftType: r.shift_type,
-            shiftStartTime: String(r.shift_start_time).substring(0, 5),
-            shiftEndTime: String(r.shift_end_time).substring(0, 5),
-            gracePeriodMinutes: Number(r.grace_period_minutes),
-            minHalfDayHours: Number(r.min_half_day_hours),
-            minFullDayHours: Number(r.min_full_day_hours),
-            geofenceEnforced: Boolean(r.geofence_enforced),
-            allowedRadiusMeters: Number(r.allowed_radius_meters),
-            maxDevicesPerEmployee: Number(r.max_devices_per_employee),
-            allowDeviceResetByEmployee: Boolean(r.allow_device_reset_by_employee),
-            allowWfh: Boolean(r.allow_wfh),
-            maxWfhDaysMonthly: Number(r.max_wfh_days_monthly),
-            requireWfhApproval: Boolean(r.require_wfh_approval),
-            maxBreaksPerDay: Number(r.max_breaks_per_day),
-            maxBreakMinutesTotal: Number(r.max_break_minutes_total),
-            lunchBreakStart: r.lunch_break_start ? String(r.lunch_break_start).substring(0, 5) : '13:30',
-            lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
-            teaBreakStart: r.tea_break_start ? String(r.tea_break_start).substring(0, 5) : '16:30',
-            teaBreakEnd: r.tea_break_end ? String(r.tea_break_end).substring(0, 5) : '16:45',
-            casualLeaveQuota: r.casual_leave_quota != null && !isNaN(Number(r.casual_leave_quota)) ? Number(r.casual_leave_quota) : 8,
-            sickLeaveQuota: r.sick_leave_quota != null && !isNaN(Number(r.sick_leave_quota)) ? Number(r.sick_leave_quota) : 6,
-            paidLeaveQuota: r.paid_leave_quota != null && !isNaN(Number(r.paid_leave_quota)) ? Number(r.paid_leave_quota) : 12,
-          };
-        } else {
-          policyData.casualLeaveQuota = policyData.casualLeaveQuota != null && !isNaN(Number(policyData.casualLeaveQuota)) ? Number(policyData.casualLeaveQuota) : 8;
-          policyData.sickLeaveQuota = policyData.sickLeaveQuota != null && !isNaN(Number(policyData.sickLeaveQuota)) ? Number(policyData.sickLeaveQuota) : 6;
-          policyData.paidLeaveQuota = policyData.paidLeaveQuota != null && !isNaN(Number(policyData.paidLeaveQuota)) ? Number(policyData.paidLeaveQuota) : 12;
-          policyData.lunchBreakStart = policyData.lunchBreakStart || '13:30';
-          policyData.lunchBreakEnd = policyData.lunchBreakEnd || '14:15';
-          policyData.teaBreakStart = policyData.teaBreakStart || '16:30';
-          policyData.teaBreakEnd = policyData.teaBreakEnd || '16:45';
-        }
+        // Break timings and mode resolution (Tier -> Company Settings -> Default)
+        const breakType = tier?.break_type || companySetting?.break_type || baseDefault.breakType || 'FLEXIBLE';
+        const lunchBreakStart = tier?.lunch_break_start
+          ? String(tier.lunch_break_start).substring(0, 5)
+          : companySetting?.lunch_break_start
+          ? String(companySetting.lunch_break_start).substring(0, 5)
+          : (baseDefault.lunchBreakStart || '13:30');
+        const lunchBreakEnd = tier?.lunch_break_end
+          ? String(tier.lunch_break_end).substring(0, 5)
+          : companySetting?.lunch_break_end
+          ? String(companySetting.lunch_break_end).substring(0, 5)
+          : (baseDefault.lunchBreakEnd || '14:15');
+        const teaBreakStart = tier?.tea_break_start
+          ? String(tier.tea_break_start).substring(0, 5)
+          : companySetting?.tea_break_start
+          ? String(companySetting.tea_break_start).substring(0, 5)
+          : (baseDefault.teaBreakStart || '16:30');
+        const teaBreakEnd = tier?.tea_break_end
+          ? String(tier.tea_break_end).substring(0, 5)
+          : companySetting?.tea_break_end
+          ? String(companySetting.tea_break_end).substring(0, 5)
+          : (baseDefault.teaBreakEnd || '16:45');
+
+        const maxBreaksPerDay = tier?.max_breaks_per_day != null
+          ? Number(tier.max_breaks_per_day)
+          : companySetting?.max_breaks_per_day != null
+          ? Number(companySetting.max_breaks_per_day)
+          : (baseDefault.maxBreaksPerDay || 2);
+
+        const maxBreakMinutesTotal = tier?.max_break_minutes_total != null
+          ? Number(tier.max_break_minutes_total)
+          : companySetting?.max_break_minutes_total != null
+          ? Number(companySetting.max_break_minutes_total)
+          : (baseDefault.maxBreakMinutesTotal || 60);
+
+        // Leave quotas resolution (Tier -> Company Settings -> Default)
+        const casualLeaveQuota = tier?.casual_leave_quota != null && !isNaN(Number(tier.casual_leave_quota))
+          ? Number(tier.casual_leave_quota)
+          : companySetting?.casual_leave_quota != null && !isNaN(Number(companySetting.casual_leave_quota))
+          ? Number(companySetting.casual_leave_quota)
+          : baseDefault.casualLeaveQuota;
+
+        const sickLeaveQuota = tier?.sick_leave_quota != null && !isNaN(Number(tier.sick_leave_quota))
+          ? Number(tier.sick_leave_quota)
+          : companySetting?.sick_leave_quota != null && !isNaN(Number(companySetting.sick_leave_quota))
+          ? Number(companySetting.sick_leave_quota)
+          : baseDefault.sickLeaveQuota;
+
+        const paidLeaveQuota = tier?.paid_leave_quota != null && !isNaN(Number(tier.paid_leave_quota))
+          ? Number(tier.paid_leave_quota)
+          : companySetting?.paid_leave_quota != null && !isNaN(Number(companySetting.paid_leave_quota))
+          ? Number(companySetting.paid_leave_quota)
+          : baseDefault.paidLeaveQuota;
+
+        const isDirector = effectiveTierCode === 'DIRECTOR';
+        const geofenceEnforced = isDirector ? false : (tier ? Boolean(tier.geofence_enforced) : baseDefault.geofenceEnforced);
+        const allowedRadiusMeters = Number(companySetting?.geofence_radius_meters) || Number(tier?.allowed_radius_meters) || baseDefault.allowedRadiusMeters || 150;
+
+        const policyData: any = {
+          tierCode: effectiveTierCode,
+          tierName: tier?.tier_name || baseDefault.tierName,
+          description: tier?.description || baseDefault.description,
+          shiftType: tier?.shift_type || baseDefault.shiftType,
+          shiftStartTime: tier?.shift_start_time ? String(tier.shift_start_time).substring(0, 5) : baseDefault.shiftStartTime,
+          shiftEndTime: tier?.shift_end_time ? String(tier.shift_end_time).substring(0, 5) : baseDefault.shiftEndTime,
+          gracePeriodMinutes: tier?.grace_period_minutes != null ? Number(tier.grace_period_minutes) : baseDefault.gracePeriodMinutes,
+          minHalfDayHours: tier?.min_half_day_hours != null ? Number(tier.min_half_day_hours) : baseDefault.minHalfDayHours,
+          minFullDayHours: tier?.min_full_day_hours != null ? Number(tier.min_full_day_hours) : baseDefault.minFullDayHours,
+          geofenceEnforced,
+          allowedRadiusMeters,
+          maxDevicesPerEmployee: tier?.max_devices_per_employee != null ? Number(tier.max_devices_per_employee) : baseDefault.maxDevicesPerEmployee,
+          allowDeviceResetByEmployee: tier?.allow_device_reset_by_employee != null ? Boolean(tier.allow_device_reset_by_employee) : baseDefault.allowDeviceResetByEmployee,
+          allowWfh: tier?.allow_wfh != null ? Boolean(tier.allow_wfh) : baseDefault.allowWfh,
+          maxWfhDaysMonthly: tier?.max_wfh_days_monthly != null ? Number(tier.max_wfh_days_monthly) : baseDefault.maxWfhDaysMonthly,
+          requireWfhApproval: tier?.require_wfh_approval != null ? Boolean(tier.require_wfh_approval) : baseDefault.requireWfhApproval,
+          maxBreaksPerDay,
+          maxBreakMinutesTotal,
+          breakType,
+          lunchBreakStart,
+          lunchBreakEnd,
+          teaBreakStart,
+          teaBreakEnd,
+          casualLeaveQuota,
+          sickLeaveQuota,
+          paidLeaveQuota,
+        };
 
         // If employee has custom shift timings, override shift
         if (emp.shift_start && emp.shift_end) {
@@ -1134,20 +1246,10 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           policyData.shiftEndTime = sEnd;
         }
 
-        // Fetch office settings (prefer company-specific over default)
-        const [settingRows]: any = await pool.query(
-          `SELECT office_name, office_address, geofence_radius_meters 
-           FROM company_settings 
-           WHERE company_id = ? OR company_id = 'default'
-           ORDER BY (company_id = ?) DESC
-           LIMIT 1`,
-          [companyId, companyId]
-        );
-
         const officeInfo = {
-          name: settingRows?.[0]?.office_name || 'Main Office',
-          address: settingRows?.[0]?.office_address || '',
-          radiusMeters: Number(settingRows?.[0]?.geofence_radius_meters) || Number(policyData.allowedRadiusMeters) || 150,
+          name: companySetting?.office_name || 'Main Office',
+          address: companySetting?.office_address || '',
+          radiusMeters: Number(companySetting?.geofence_radius_meters) || allowedRadiusMeters || 150,
         };
 
         // Fetch approved leaves taken by this employee
@@ -1198,7 +1300,10 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
 
     res.json({
       success: true,
-      effectivePolicy: DEFAULT_TIERS[0],
+      effectivePolicy: {
+        ...DEFAULT_TIERS[0],
+        breakType: 'FLEXIBLE',
+      },
     });
   } catch (err: any) {
     console.error('Get employee effective policy error:', err);
@@ -1777,12 +1882,13 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             deviceUsed: latestPunch?.device_name || emp.registered_device_name || null,
             distanceMeters: latestPunch?.distance_from_office_meters ? Math.round(Number(latestPunch.distance_from_office_meters)) : null,
             breakPolicy: {
-              maxBreaksPerDay: Number(tier.max_breaks_per_day) || 2,
-              maxBreakMinutesTotal: Number(tier.max_break_minutes_total) || 60,
-              lunchBreakStart: tier.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) : '13:30',
-              lunchBreakEnd: tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : '14:15',
-              teaBreakStart: tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : '16:30',
-              teaBreakEnd: tier.tea_break_end ? String(tier.tea_break_end).substring(0, 5) : '16:45',
+              breakType: tier.break_type || companySetting?.break_type || 'FLEXIBLE',
+              maxBreaksPerDay: Number(tier.max_breaks_per_day) || Number(companySetting?.max_breaks_per_day) || 2,
+              maxBreakMinutesTotal: Number(tier.max_break_minutes_total) || Number(companySetting?.max_break_minutes_total) || 60,
+              lunchBreakStart: tier.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) : companySetting?.lunch_break_start ? String(companySetting.lunch_break_start).substring(0, 5) : '13:30',
+              lunchBreakEnd: tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : companySetting?.lunch_break_end ? String(companySetting.lunch_break_end).substring(0, 5) : '14:15',
+              teaBreakStart: tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : companySetting?.tea_break_start ? String(companySetting.tea_break_start).substring(0, 5) : '16:30',
+              teaBreakEnd: tier.tea_break_end ? String(tier.tea_break_end).substring(0, 5) : companySetting?.tea_break_end ? String(companySetting.tea_break_end).substring(0, 5) : '16:45',
             },
           },
           monthlyMetrics: {
