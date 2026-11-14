@@ -35,6 +35,7 @@ import {
 } from '../../services/companyService';
 import { getCurrentGpsPosition } from '../../services/geoService';
 import type { AuthenticatedEmployee } from '../../services/authService';
+import { format12Hour } from '../../utils/timeUtils';
 
 interface CompanyConfigPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -430,17 +431,6 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     const hours = Math.floor(diffMinutes / 60);
     const mins = diffMinutes % 60;
     return `${hours}h ${mins > 0 ? `${mins}m` : ''}`;
-  };
-
-  const format12Hour = (time24?: string) => {
-    if (!time24) return '';
-    const [hStr, mStr] = time24.split(':');
-    let h = parseInt(hStr, 10);
-    const m = mStr || '00';
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    let h12 = h % 12;
-    if (h12 === 0) h12 = 12;
-    return `${h12}:${m} ${ampm}`;
   };
 
   return (

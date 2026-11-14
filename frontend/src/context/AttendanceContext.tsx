@@ -4,6 +4,7 @@ import { authService } from '../services/authService';
 import { getOrCreateDeviceId, getDeviceName } from '../services/deviceService';
 import { getCurrentGpsPosition } from '../services/geoService';
 import { API_BASE } from '../config/api';
+import { getTodayISTString } from '../utils/timeUtils';
 import { 
   AttendanceContext, 
   type PunchState, 
@@ -24,7 +25,7 @@ const DEFAULT_EMPLOYEE: EmployeeProfile = {
 };
 
 function getTodayKey(employeeId: string): string {
-  return `thrm_punch_${employeeId || 'guest'}_${new Date().toISOString().split('T')[0]}`;
+  return `thrm_punch_${employeeId || 'guest'}_${getTodayISTString()}`;
 }
 
 export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -280,7 +281,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const formatCurrentTime = () => {
     const now = new Date();
-    return now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    return now.toLocaleTimeString('en-US', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
   };
 
   const sendPunchToServer = async (

@@ -24,6 +24,7 @@ import { useAttendance } from '../../context/useAttendance';
 import { getDeviceName } from '../../services/deviceService';
 import { companyService } from '../../services/companyService';
 import { API_BASE } from '../../config/api';
+import { format12Hour } from '../../utils/timeUtils';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -117,17 +118,6 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   const [effectivePolicy, setEffectivePolicy] = useState<any>(null);
 
   const deviceName = getDeviceName();
-
-  const format12Hour = (time24?: string) => {
-    if (!time24) return '';
-    const [hStr, mStr] = time24.split(':');
-    let h = parseInt(hStr, 10);
-    const m = mStr || '00';
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    let h12 = h % 12;
-    if (h12 === 0) h12 = 12;
-    return `${h12}:${m} ${ampm}`;
-  };
 
   // Load employee effective workplace policy & leave balances
   useEffect(() => {

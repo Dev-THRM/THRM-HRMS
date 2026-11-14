@@ -32,6 +32,7 @@ import {
   type RecordLeavePayload
 } from '../../services/companyService';
 import type { AuthenticatedEmployee } from '../../services/authService';
+import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
 interface AdminDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -86,8 +87,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   }>({
     employeeId: '',
     leaveCategory: 'CASUAL',
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date().toISOString().split('T')[0],
+    startDate: getTodayISTString(),
+    endDate: getTodayISTString(),
     reason: '',
   });
 
@@ -200,8 +201,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         setLeaveForm({
           employeeId: '',
           leaveCategory: 'CASUAL',
-          startDate: new Date().toISOString().split('T')[0],
-          endDate: new Date().toISOString().split('T')[0],
+          startDate: getTodayISTString(),
+          endDate: getTodayISTString(),
           reason: '',
         });
         // Reload fresh data
@@ -268,18 +269,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       return matchSearch && matchDept && matchTier && matchStatus;
     });
   }, [roster, searchQuery, selectedDepartment, selectedTier, selectedStatus]);
-
-  // Format 12-hour time
-  const format12Hour = (time24?: string | null) => {
-    if (!time24) return '—';
-    const [hStr, mStr] = time24.split(':');
-    let h = parseInt(hStr, 10);
-    const m = mStr || '00';
-    const ampm = h >= 12 ? 'PM' : 'AM';
-    let h12 = h % 12;
-    if (h12 === 0) h12 = 12;
-    return `${h12}:${m} ${ampm}`;
-  };
 
   // Helper for status badge
   const renderStatusBadge = (status: string, _isLate = false) => {

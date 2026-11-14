@@ -1,5 +1,6 @@
 import { getOrCreateDeviceId, getDeviceName } from './deviceService';
 import { API_BASE } from '../config/api';
+import { getTodayISTString } from '../utils/timeUtils';
 
 export interface AuthenticatedEmployee {
   id: string;
@@ -131,7 +132,7 @@ export const authService = {
           avatarText: res.employee.name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
         };
         // Clear any old mock punch cache so new user starts completely fresh (NOT_CLOCKED_IN)
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getTodayISTString();
         localStorage.removeItem(`thrm_punch_${emp.id}_${todayStr}`);
         localStorage.removeItem(`thrm_punch_guest_${todayStr}`);
         this.saveSession(res.token, emp, data.pin);

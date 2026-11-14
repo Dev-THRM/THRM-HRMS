@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { sendEmployeeOnboardingEmail } from '../utils/mailer';
+import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 
 export const companyRouter = Router();
 
@@ -1436,7 +1437,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         tierMap[t.tier_code] = t;
       });
 
-      // 3. Fetch today's attendance records
+      // 3. Fetch today's attendance records in IST
+      const { dateStr, year, month } = getISTDate();
       const [todayRecords]: any = await pool.query(
         `SELECT ar.employee_id, ar.status, 
                 DATE_FORMAT(ar.first_check_in, '%h:%i %p') as check_in_formatted,
@@ -1445,20 +1447,23 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 ar.last_check_out,
                 ar.total_work_minutes
          FROM attendance_records ar
-         WHERE ar.work_date = CURDATE()`
+         WHERE ar.work_date = ?`,
+        [dateStr]
       );
       const todayRecordMap: Record<string, any> = {};
       todayRecords.forEach((r: any) => {
         todayRecordMap[r.employee_id] = r;
       });
 
-      // 4. Fetch today's latest punches for device and distance
+      // 4. Fetch today's latest punches for device and distance (in IST)
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.device_name, ap.distance_from_office_meters,
-                ap.is_remote_exception, DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time
+                ap.is_remote_exception, 
+                DATE_FORMAT(IFNULL(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), DATE_ADD(ap.punch_timestamp, INTERVAL 330 MINUTE)), '%h:%i %p') as punch_time
          FROM attendance_punches ap
-         WHERE DATE(ap.punch_timestamp) = CURDATE()
-         ORDER BY ap.punch_timestamp DESC`
+         WHERE DATE(IFNULL(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), DATE_ADD(ap.punch_timestamp, INTERVAL 330 MINUTE))) = ?
+         ORDER BY ap.punch_timestamp DESC`,
+        [dateStr]
       );
       const latestPunchMap: Record<string, any> = {};
       todayPunches.forEach((p: any) => {
@@ -1474,8 +1479,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 SUM(CASE WHEN status = 'HALF_DAY' OR (total_work_minutes > 0 AND total_work_minutes < 300) THEN 1 ELSE 0 END) as half_days,
                 ROUND(IFNULL(SUM(total_work_minutes), 0) / 60, 1) as total_hours
          FROM attendance_records
-         WHERE MONTH(work_date) = MONTH(CURDATE()) AND YEAR(work_date) = YEAR(CURDATE())
-         GROUP BY employee_id`
+         WHERE MONTH(work_date) = ? AND YEAR(work_date) = ?
+         GROUP BY employee_id`,
+        [month, year]
       );
       const monthlyAttMap: Record<string, any> = {};
       monthlyAttendance.forEach((m: any) => {
@@ -1490,8 +1496,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
          FROM employee_leaves
          WHERE (company_id = ? OR ? = 'default')
            AND status = 'APPROVED'
-           AND YEAR(start_date) = YEAR(CURDATE())`,
-        [companyId, companyId]
+           AND YEAR(start_date) = ?`,
+        [companyId, companyId, year]
       );
       const leaveStatsMap: Record<string, { casual: number; sick: number; paid: number; unpaid: number; halfDay: number }> = {};
       leaves.forEach((l: any) => {
@@ -1540,16 +1546,28 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let isHalfDay = false;
         let isWfh = Boolean(latestPunch?.is_remote_exception);
 
-        // Check if employee is on leave today
-        const todayStr = new Date().toISOString().split('T')[0];
+        // Check if employee is on leave today (using IST today date)
+        const todayStr = dateStr;
         const isOnLeave = leaves.some(
           (l: any) => l.employee_id === emp.id && !l.is_half_day && todayStr >= l.start_date && todayStr <= l.end_date
         );
 
+        // Determine clean formatted check-in & check-out time in IST
+        let checkInDisplay: string | null = todayRec?.check_in_formatted ? formatTo12Hour(todayRec.check_in_formatted) : null;
+        let checkOutDisplay: string | null = todayRec?.check_out_formatted ? formatTo12Hour(todayRec.check_out_formatted) : null;
+
+        // If todayRec has first_check_in, but was saved in UTC (e.g. cinH < 7 for daytime shift >= 9),
+        // or if latestPunch has the true punch_time, prioritize the IST formatted punch_time:
+        if (latestPunchMap[emp.id]?.punch_time) {
+          if (!checkInDisplay || (todayRec?.first_check_in && parseInt(String(todayRec.first_check_in).split(':')[0], 10) < 7 && parseInt(shiftStart.split(':')[0], 10) >= 9)) {
+            checkInDisplay = formatTo12Hour(latestPunchMap[emp.id].punch_time);
+          }
+        }
+
         if (isOnLeave) {
           todayStatus = 'ON_LEAVE';
           onLeaveTodayCount++;
-        } else if (todayRec?.first_check_in) {
+        } else if (todayRec?.first_check_in || checkInDisplay) {
           presentTodayCount++;
           if (isWfh) wfhTodayCount++;
 
@@ -1557,8 +1575,26 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           const grace = Number(tier.grace_period_minutes) || 15;
           const [shH, shM] = shiftStart.split(':').map(Number);
           const shiftStartMin = shH * 60 + shM;
-          const [cinH, cinM] = String(todayRec.first_check_in).split(':').map(Number);
-          const checkInMin = cinH * 60 + cinM;
+          
+          let checkInMin = 0;
+          if (todayRec?.first_check_in) {
+            const [cinH, cinM] = String(todayRec.first_check_in).split(':').map(Number);
+            checkInMin = cinH * 60 + cinM;
+            // Compensate for legacy UTC records if cinH is ~5.5 hours early
+            if (cinH < 7 && shiftStartMin >= 9 * 60) {
+              checkInMin += 330;
+            }
+          } else if (checkInDisplay) {
+            const match = checkInDisplay.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+            if (match) {
+              let h = parseInt(match[1], 10);
+              const m = parseInt(match[2], 10);
+              const ap = match[3]?.toUpperCase();
+              if (ap === 'PM' && h < 12) h += 12;
+              if (ap === 'AM' && h === 12) h = 0;
+              checkInMin = h * 60 + m;
+            }
+          }
 
           if (checkInMin > shiftStartMin + grace) {
             isLate = true;
@@ -1567,7 +1603,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
           // Check if half day (work minutes < min_full_day_hours * 60)
           const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
-          if (todayRec.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin) {
+          if (todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin) {
             isHalfDay = true;
             halfDaysTodayCount++;
           }
@@ -1580,7 +1616,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
         const totalHoursWorked = todayRec?.total_work_minutes
           ? `${(todayRec.total_work_minutes / 60).toFixed(1)}h`
-          : todayRec?.first_check_in
+          : (todayRec?.first_check_in || checkInDisplay)
           ? 'Active'
           : '0h';
 
@@ -1608,8 +1644,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           registeredDeviceId: emp.registered_device_id,
           todayAttendance: {
             status: todayStatus,
-            checkIn: todayRec?.check_in_formatted || null,
-            checkOut: todayRec?.check_out_formatted || null,
+            checkIn: checkInDisplay,
+            checkOut: checkOutDisplay,
             totalWorkMinutes: todayRec?.total_work_minutes || 0,
             hoursWorked: totalHoursWorked,
             isLate,

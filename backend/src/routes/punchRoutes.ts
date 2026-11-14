@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
+import { getISTDate } from '../utils/timeUtils';
 
 export const punchRouter = Router();
 
@@ -160,8 +161,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
     // 3. Record Punch
     const punchId = `punch-${Date.now()}`;
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const { dateStr, timeStr24, timeStr12 } = getISTDate();
 
     if (getDbStatus()) {
       await pool.query(
@@ -182,23 +182,23 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         ]
       );
 
-      // Maintain daily attendance_records
-      const recordId = `rec-${employeeId}-${now.toISOString().split('T')[0]}`;
+      // Maintain daily attendance_records in IST
+      const recordId = `rec-${employeeId}-${dateStr}`;
       const recordStatus = isWfh ? 'WFH' : 'PRESENT';
       if (punchType === 'IN') {
         await pool.query(
           `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
-           VALUES (?, ?, CURDATE(), ?, CURTIME())
-           ON DUPLICATE KEY UPDATE first_check_in = IFNULL(first_check_in, CURTIME()), status = ?`,
-          [recordId, employeeId, recordStatus, recordStatus]
+           VALUES (?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE first_check_in = IFNULL(first_check_in, ?), status = ?`,
+          [recordId, employeeId, dateStr, recordStatus, timeStr24, timeStr24, recordStatus]
         );
       } else if (punchType === 'OUT') {
         await pool.query(
           `UPDATE attendance_records 
-           SET last_check_out = CURTIME(),
-               total_work_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, first_check_in, CURTIME()))
-           WHERE employee_id = ? AND work_date = CURDATE()`,
-          [employeeId]
+           SET last_check_out = ?,
+               total_work_minutes = GREATEST(0, TIMESTAMPDIFF(MINUTE, first_check_in, ?))
+           WHERE employee_id = ? AND work_date = ?`,
+          [timeStr24, timeStr24, employeeId, dateStr]
         );
       }
     } else {
@@ -206,7 +206,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       MOCK_PUNCHES[employeeId].unshift({
         id: punchId,
         type: punchType,
-        time: timeStr,
+        time: timeStr12,
         distanceMeters,
         verified: true,
         device: deviceName || 'Mobile',
@@ -215,10 +215,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
     const message =
       punchType === 'IN'
-        ? `Punch In successful at ${timeStr}! (📍 ${Math.round(distanceMeters)}m from office - Verified)`
+        ? `Punch In successful at ${timeStr12}! (📍 ${Math.round(distanceMeters)}m from office - Verified)`
         : punchType === 'OUT'
-        ? `Punch Out successful at ${timeStr}. Have a great evening!`
-        : `Break status updated at ${timeStr}.`;
+        ? `Punch Out successful at ${timeStr12}. Have a great evening!`
+        : `Break status updated at ${timeStr12}.`;
 
     res.json({
       success: true,
@@ -226,7 +226,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       punch: {
         id: punchId,
         type: punchType,
-        time: timeStr,
+        time: timeStr12,
         distanceMeters,
         isGeofenceVerified: true,
       },
@@ -246,14 +246,17 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
     const { employeeId } = req.params;
 
     if (getDbStatus()) {
+      const { dateStr } = getISTDate();
       const [rows]: any = await pool.query(
-        `SELECT id, punch_type as type, DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
+        `SELECT id, punch_type as type, 
+                DATE_FORMAT(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE)), '%h:%i %p') as time,
                 punch_timestamp as rawTimestamp,
                 distance_from_office_meters as distanceMeters, is_geofence_verified as verified, device_name as device
          FROM attendance_punches 
-         WHERE employee_id = ? AND DATE(punch_timestamp) = CURDATE()
+         WHERE employee_id = ? 
+           AND DATE(IFNULL(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), DATE_ADD(punch_timestamp, INTERVAL 330 MINUTE))) = ?
          ORDER BY punch_timestamp DESC`,
-        [employeeId]
+        [employeeId, dateStr]
       );
       res.json({ success: true, punches: rows || [] });
       return;
@@ -310,14 +313,15 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
     const { employeeId } = req.params;
 
     if (getDbStatus()) {
+      const { month, year } = getISTDate();
       const [rows]: any = await pool.query(
         `SELECT 
            COUNT(DISTINCT work_date) as daysPresent,
            ROUND(IFNULL(SUM(total_work_minutes), 0) / 60, 1) as totalHours,
            ROUND(IFNULL(AVG(total_work_minutes), 0) / 60, 1) as avgDailyHours
          FROM attendance_records
-         WHERE employee_id = ? AND MONTH(work_date) = MONTH(CURDATE()) AND YEAR(work_date) = YEAR(CURDATE())`,
-        [employeeId]
+         WHERE employee_id = ? AND MONTH(work_date) = ? AND YEAR(work_date) = ?`,
+        [employeeId, month, year]
       );
       const summary = rows[0] || { daysPresent: 0, totalHours: 0, avgDailyHours: 0 };
       res.json({
