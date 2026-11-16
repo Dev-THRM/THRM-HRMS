@@ -35,6 +35,9 @@ export async function testDbConnection(): Promise<boolean> {
     // Auto-migrate schema: ensure employees.phone is nullable
     await connection.query('ALTER TABLE employees MODIFY COLUMN phone VARCHAR(20) NULL DEFAULT NULL').catch(() => {});
 
+    // Auto-migrate schema: ensure companies has pin_hash for Quick PIN unlock
+    await connection.query('ALTER TABLE companies ADD COLUMN pin_hash VARCHAR(255) NULL').catch(() => {});
+
     // Auto-migrate schema: ensure break columns exist in company_policy_tiers
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN break_type VARCHAR(20) DEFAULT 'FLEXIBLE'").catch(() => {});
     await connection.query("ALTER TABLE company_policy_tiers ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});

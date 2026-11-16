@@ -39,9 +39,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
   // Employee Sign In mode: defaults to PIN if a user is remembered on this device
   const [authMode, setAuthMode] = useState<'password' | 'pin'>(() => {
-    const remembered = authService.getRememberedEmployee();
-    const hasPin = authService.hasPinConfigured();
-    return remembered && hasPin ? 'pin' : 'password';
+    return authService.getRememberedEmployee() ? 'pin' : 'password';
   });
 
   // Employee Sign In State
@@ -69,7 +67,10 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
   // Quick PIN Pad state
   const [pinDigits, setPinDigits] = useState<string[]>([]);
-  const [isSettingPin, setIsSettingPin] = useState(false);
+  const [isSettingPin, setIsSettingPin] = useState<boolean>(() => {
+    const rem = authService.getRememberedEmployee();
+    return Boolean(rem && !authService.hasPinConfigured());
+  });
   const [newPinDigits, setNewPinDigits] = useState<string[]>([]);
 
   // Feedback & Status
@@ -142,24 +143,23 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     setIsLoading(false);
 
     if (result.success && result.admin && result.company) {
-      setSuccessMessage(`Company "${result.company.name}" registered! Opening workplace configuration...`);
+      setSuccessMessage(`Company "${result.company.name}" registered! Setting up 4-digit Quick PIN...`);
       const adminEmployee: AuthenticatedEmployee = {
         id: result.admin.id,
         employeeCode: 'ADMIN',
         name: result.admin.name,
         email: result.admin.email,
         phone: compPhone || '',
-        department: 'Management',
-        designation: 'Company Owner & Admin',
+        department: 'Direction & Management',
+        designation: 'Company Director & Owner',
         avatarText: result.admin.name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
         companyId: result.company.id,
         role: 'ADMIN',
       };
       const token = companyService.getToken() || '';
-      authService.saveSession(token, adminEmployee);
-      setTimeout(() => {
-        onAuthenticated(adminEmployee, 'config');
-      }, 600);
+      authService.saveSession(token, adminEmployee, undefined, false);
+      setRememberedEmployee(adminEmployee);
+      setIsSettingPin(true);
     } else {
       setErrorMessage(result.message);
     }
@@ -186,15 +186,21 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         name: result.admin.name,
         email: result.admin.email,
         phone: '',
-        department: 'Management',
-        designation: 'Company Owner & Admin',
+        department: 'Direction & Management',
+        designation: 'Company Director & Owner',
         avatarText: result.admin.name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
         companyId: result.company.id,
         role: 'ADMIN',
       };
       const token = companyService.getToken() || '';
-      authService.saveSession(token, adminEmployee);
-      onAuthenticated(adminEmployee, 'dashboard');
+      const hasPin = Boolean((result as any).hasPin || authService.hasPinConfigured());
+      authService.saveSession(token, adminEmployee, undefined, hasPin);
+      setRememberedEmployee(adminEmployee);
+      if (hasPin) {
+        onAuthenticated(adminEmployee, 'dashboard');
+      } else {
+        setIsSettingPin(true);
+      }
     } else {
       setErrorMessage(result.message);
     }
@@ -211,12 +217,13 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       setIsLoading(true);
       setErrorMessage(null);
 
-      const empId = rememberedEmployee?.id || '';
+      const emp = rememberedEmployee || authService.getRememberedEmployee();
+      const empId = emp?.id || emp?.email || '';
       const result = await authService.pinLogin(empId, enteredPin);
       setIsLoading(false);
 
       if (result.success && result.data) {
-        onAuthenticated(result.data);
+        onAuthenticated(result.data, result.data.role === 'ADMIN' ? 'dashboard' : undefined);
       } else {
         setErrorMessage(result.message || 'Incorrect PIN');
         setTimeout(() => setPinDigits([]), 500);
@@ -232,12 +239,18 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
     if (updated.length === 4) {
       const pinStr = updated.join('');
-      if (rememberedEmployee) {
+      const emp = rememberedEmployee || authService.getRememberedEmployee() || authService.getStoredEmployee();
+      if (emp) {
         setIsLoading(true);
-        await authService.setPin(rememberedEmployee.id, pinStr);
+        await authService.setPin(emp.id, pinStr);
         setIsLoading(false);
         setIsSettingPin(false);
-        onAuthenticated(rememberedEmployee);
+        setRememberedEmployee(emp);
+        setAuthMode('pin');
+        setSuccessMessage('Quick 4-Digit PIN configured! Entering portal...');
+        setTimeout(() => {
+          onAuthenticated(emp, emp.role === 'ADMIN' ? 'dashboard' : undefined);
+        }, 400);
       }
     }
   };
@@ -307,17 +320,31 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 <div>
                   <span className="font-extrabold text-slate-900 tracking-tight text-lg">THRM</span>
                   <span className="text-xs text-teal-600 font-semibold block">
-                    {portalType === 'company' ? 'Company Administration' : 'Employee Attendance'}
+                    {rememberedEmployee && (authMode === 'pin' || isSettingPin)
+                      ? 'Fast Device Access'
+                      : portalType === 'company'
+                      ? 'Company Administration'
+                      : 'Employee Attendance'}
                   </span>
                 </div>
               </div>
 
               <div className="mt-12 space-y-2">
                 <h2 className="text-2xl font-bold text-slate-900 leading-snug">
-                  {portalType === 'company' ? 'Register Your Company' : 'Workplace Portal'}
+                  {rememberedEmployee && authMode === 'pin'
+                    ? 'Quick Device Unlock'
+                    : isSettingPin
+                    ? 'Setup 4-Digit PIN'
+                    : portalType === 'company'
+                    ? 'Register Your Company'
+                    : 'Workplace Portal'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  {portalType === 'company'
+                  {rememberedEmployee && authMode === 'pin'
+                    ? `This device is configured for ${rememberedEmployee.name}. Enter your 4-digit code to immediately access your dashboard.`
+                    : isSettingPin
+                    ? 'Set a 4-digit numeric code on this device so you never need to enter your email and password again.'
+                    : portalType === 'company'
                     ? 'Register your organization, set your office coordinates, and enable self-service attendance for employees.'
                     : 'Sign in with your employee account to record attendance.'}
                 </p>
@@ -336,7 +363,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 </div>
                 <div className="flex items-center gap-2.5 text-xs text-slate-700 bg-white/80 p-3 rounded-2xl border border-slate-200/60 shadow-xs">
                   <Smartphone className="w-4 h-4 text-teal-600 shrink-0" />
-                  <span className="font-semibold">Configurable Device Security</span>
+                  <span className="font-semibold">Quick 4-Digit Device Unlock</span>
                 </div>
               </div>
             </div>
@@ -360,40 +387,42 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
               </div>
             </div>
 
-            {/* PORTAL TYPE TOGGLE: Employee vs Company */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalType('employee');
-                  setErrorMessage(null);
-                  setSuccessMessage(null);
-                }}
-                className={`text-xs font-bold pb-1 transition-all cursor-pointer border-b-2 ${
-                  portalType === 'employee'
-                    ? 'border-teal-600 text-teal-700'
-                    : 'border-transparent text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                Employee Portal
-              </button>
+            {/* PORTAL TYPE TOGGLE: Employee vs Company (only shown when signing in fresh with password) */}
+            {(!rememberedEmployee || authMode === 'password') && (
+              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalType('employee');
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                  }}
+                  className={`text-xs font-bold pb-1 transition-all cursor-pointer border-b-2 ${
+                    portalType === 'employee'
+                      ? 'border-teal-600 text-teal-700'
+                      : 'border-transparent text-slate-400 hover:text-slate-700'
+                  }`}
+                >
+                  Employee Portal
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalType('company');
-                  setErrorMessage(null);
-                  setSuccessMessage(null);
-                }}
-                className={`text-xs font-bold pb-1 transition-all cursor-pointer border-b-2 ${
-                  portalType === 'company'
-                    ? 'border-teal-600 text-teal-700'
-                    : 'border-transparent text-slate-400 hover:text-slate-700'
-                }`}
-              >
-                Company Auth
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPortalType('company');
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                  }}
+                  className={`text-xs font-bold pb-1 transition-all cursor-pointer border-b-2 ${
+                    portalType === 'company'
+                      ? 'border-teal-600 text-teal-700'
+                      : 'border-transparent text-slate-400 hover:text-slate-700'
+                  }`}
+                >
+                  Company Auth
+                </button>
+              </div>
+            )}
 
             {/* Error & Success Alerts */}
             {errorMessage && (
@@ -413,7 +442,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
             {/* ======================================================== */}
             {/* VIEW A: COMPANY AUTH (Register Company or Sign In)     */}
             {/* ======================================================== */}
-            {portalType === 'company' ? (
+            {(!rememberedEmployee || authMode === 'password') && portalType === 'company' ? (
               <div className="space-y-4">
                 
                 {/* Company Tab Toggle: Register / Admin Sign In */}
@@ -662,31 +691,33 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
               /* ======================================================== */
               <div className="space-y-4">
                 
-                {/* Employee Provisioning Notice */}
-                <div className="p-3 bg-teal-50/80 border border-teal-100 rounded-2xl flex items-start gap-2.5 text-xs text-teal-950">
-                  <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-bold block text-teal-900">Company-Provisioned Accounts</span>
-                    <span className="text-teal-800/90 text-[11px] leading-relaxed block mt-0.5">
-                      Employee accounts are registered by your company HR/Admin according to your position and workplace policy tier. Please sign in below.
-                    </span>
+                {/* Employee Provisioning Notice (shown only when signing in fresh with email/password) */}
+                {(!rememberedEmployee || authMode === 'password') && (
+                  <div className="p-3 bg-teal-50/80 border border-teal-100 rounded-2xl flex items-start gap-2.5 text-xs text-teal-950">
+                    <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-bold block text-teal-900">Company-Provisioned Accounts</span>
+                      <span className="text-teal-800/90 text-[11px] leading-relaxed block mt-0.5">
+                        Employee accounts are registered by your company HR/Admin according to your position and workplace policy tier. Please sign in below.
+                      </span>
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Subtitle */}
                 <div>
                   <h1 className="text-xl font-bold text-slate-900 tracking-tight">
                     {isSettingPin
-                      ? 'Create 4-Digit PIN'
+                      ? 'Create 4-Digit Quick PIN'
                       : authMode === 'pin' && rememberedEmployee
                       ? `Welcome, ${rememberedEmployee.name.split(' ')[0]}!`
                       : 'Employee Sign In'}
                   </h1>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {isSettingPin
-                      ? 'Set 4 digits for instant unlock next time'
+                      ? 'Set a 4-digit code once for instant unlock on this device'
                       : authMode === 'pin' && rememberedEmployee
-                      ? 'Enter your 4-digit PIN to sign in'
+                      ? 'Enter your 4-digit code to sign in'
                       : 'Enter credentials to mark attendance'}
                   </p>
                 </div>
@@ -694,6 +725,20 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 {/* FLOW 1: SET PIN */}
                 {isSettingPin ? (
                   <div className="space-y-6 text-center">
+                    {rememberedEmployee && (
+                      <div className="flex flex-col items-center gap-1 -mt-1">
+                        <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 text-white font-extrabold text-sm flex items-center justify-center shadow-md shadow-teal-700/20">
+                          {rememberedEmployee.avatarText || rememberedEmployee.name.substring(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                          <h3 className="font-bold text-slate-900 text-sm">{rememberedEmployee.name}</h3>
+                          <p className="text-[11px] text-teal-600 font-semibold">
+                            {rememberedEmployee.role === 'ADMIN' ? 'Company Administrator' : rememberedEmployee.employeeCode}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="flex justify-center gap-3">
                       {[0, 1, 2, 3].map((idx) => (
                         <div
@@ -737,10 +782,20 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
                     <button
                       type="button"
-                      onClick={() => rememberedEmployee && onAuthenticated(rememberedEmployee)}
+                      onClick={() => {
+                        authService.clearRememberedEmployee();
+                        setRememberedEmployee(null);
+                        setAuthMode('password');
+                        setIsSettingPin(false);
+                        setPinDigits([]);
+                        setNewPinDigits([]);
+                        setIdentifier('');
+                        setPassword('');
+                        setErrorMessage(null);
+                      }}
                       className="text-xs text-slate-400 hover:text-slate-600 underline cursor-pointer"
                     >
-                      Skip PIN Setup
+                      Use a different account
                     </button>
                   </div>
                 ) : authMode === 'pin' && rememberedEmployee ? (
@@ -754,7 +809,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       <div>
                         <h3 className="font-bold text-slate-900 text-sm leading-snug">{rememberedEmployee.name}</h3>
                         <p className="text-[11px] text-slate-400 font-medium">
-                          {rememberedEmployee.employeeCode} {rememberedEmployee.designation ? `• ${rememberedEmployee.designation}` : ''}
+                          {rememberedEmployee.role === 'ADMIN' ? 'Company Administrator' : (rememberedEmployee.employeeCode + (rememberedEmployee.designation ? ` • ${rememberedEmployee.designation}` : ''))}
                         </p>
                       </div>
                     </div>
@@ -824,10 +879,13 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                           authService.clearRememberedEmployee();
                           setRememberedEmployee(null);
                           setAuthMode('password');
+                          setIsSettingPin(false);
                           setPinDigits([]);
+                          setNewPinDigits([]);
                           setIdentifier('');
                           setPassword('');
                           setErrorMessage(null);
+                          setSuccessMessage(null);
                         }}
                         className="text-slate-400 hover:text-slate-600 cursor-pointer"
                       >

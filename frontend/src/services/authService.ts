@@ -216,8 +216,9 @@ export const authService = {
     } catch {
       const storedPin = this.getStoredPin();
       if (storedPin && pin === storedPin) {
-        const stored = this.getStoredEmployee();
+        const stored = this.getRememberedEmployee() || this.getStoredEmployee();
         if (stored) {
+          this.saveSession('offline-pin-token', stored, pin, true);
           return { success: true, message: 'PIN verified!', data: stored };
         }
       }

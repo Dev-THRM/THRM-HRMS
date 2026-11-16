@@ -237,7 +237,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
     if (getDbStatus()) {
       // 1. Primary check: Query companies table directly
       const [compRows]: any = await pool.query(
-        `SELECT id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, radius_meters 
+        `SELECT id, company_name, company_code, admin_email, admin_name, password_hash, pin_hash, phone, address, radius_meters 
          FROM companies 
          WHERE admin_email = ? 
          LIMIT 1`,
@@ -268,6 +268,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
           success: true,
           message: `Welcome back, ${comp.admin_name}!`,
           token,
+          hasPin: Boolean(comp.pin_hash),
           company: {
             id: comp.id,
             name: comp.company_name,
@@ -320,6 +321,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
           success: true,
           message: `Welcome back, ${user.name}!`,
           token,
+          hasPin: Boolean(user.pin_hash),
           company: {
             id: user.company_id,
             name: user.company_name,
