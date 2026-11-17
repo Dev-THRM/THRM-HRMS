@@ -27,6 +27,10 @@ export function App() {
   });
 
   const [currentView, setCurrentView] = useState<'punch' | 'dashboard' | 'config'>(() => {
+    // On mobile devices, default to punch view for 1-tap instant punching!
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      return 'punch';
+    }
     return 'dashboard';
   });
 

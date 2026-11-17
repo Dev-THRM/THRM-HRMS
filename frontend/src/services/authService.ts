@@ -1,6 +1,7 @@
 import { getOrCreateDeviceId, getDeviceName } from './deviceService';
 import { API_BASE } from '../config/api';
 import { getTodayISTString } from '../utils/timeUtils';
+import { getPersistentItem, setPersistentItem, removePersistentItem } from '../utils/persistentStorage';
 
 export interface AuthenticatedEmployee {
   id: string;
@@ -36,12 +37,12 @@ const PIN_KEY = 'thrm_auth_pin_code';
 export const authService = {
   // Get active session token
   getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY) || localStorage.getItem('thrm_company_token');
+    return getPersistentItem(TOKEN_KEY) || getPersistentItem('thrm_company_token');
   },
 
   // Get active session employee profile
   getStoredEmployee(): AuthenticatedEmployee | null {
-    const raw = localStorage.getItem(EMPLOYEE_KEY);
+    const raw = getPersistentItem(EMPLOYEE_KEY);
     if (raw) {
       try {
         const emp = JSON.parse(raw);
@@ -53,11 +54,11 @@ export const authService = {
 
     // Check company admin stored session
     const token = this.getToken();
-    const adminRaw = localStorage.getItem('thrm_company_admin');
+    const adminRaw = getPersistentItem('thrm_company_admin');
     if (token && adminRaw) {
       try {
         const admin = JSON.parse(adminRaw);
-        const compRaw = localStorage.getItem('thrm_company_data');
+        const compRaw = getPersistentItem('thrm_company_data');
         const comp = compRaw ? JSON.parse(compRaw) : null;
         if (admin && admin.email) {
           return {
@@ -81,9 +82,9 @@ export const authService = {
     return null;
   },
 
-  // Get remembered employee on this device (persists across logout for quick PIN unlock)
+  // Get remembered employee on this device (persists across logout & cache clears for quick PIN unlock)
   getRememberedEmployee(): AuthenticatedEmployee | null {
-    const raw = localStorage.getItem(REMEMBERED_KEY) || localStorage.getItem(EMPLOYEE_KEY);
+    const raw = getPersistentItem(REMEMBERED_KEY) || getPersistentItem(EMPLOYEE_KEY);
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
@@ -96,11 +97,11 @@ export const authService = {
     }
 
     // Admin fallback: check if company administrator is stored on this device
-    const adminRaw = localStorage.getItem('thrm_company_admin');
+    const adminRaw = getPersistentItem('thrm_company_admin');
     if (adminRaw) {
       try {
         const admin = JSON.parse(adminRaw);
-        const compRaw = localStorage.getItem('thrm_company_data');
+        const compRaw = getPersistentItem('thrm_company_data');
         const comp = compRaw ? JSON.parse(compRaw) : null;
         if (admin && admin.email) {
           const adminEmp: AuthenticatedEmployee = {
@@ -115,7 +116,7 @@ export const authService = {
             companyId: comp?.id,
             role: 'ADMIN',
           };
-          localStorage.setItem(REMEMBERED_KEY, JSON.stringify(adminEmp));
+          setPersistentItem(REMEMBERED_KEY, JSON.stringify(adminEmp));
           return adminEmp;
         }
       } catch {
@@ -128,55 +129,88 @@ export const authService = {
 
   // Check if PIN is configured for the remembered employee
   hasPinConfigured(): boolean {
-    const hasPinFlag = localStorage.getItem(HAS_PIN_KEY) === 'true';
-    const pinCode = localStorage.getItem(PIN_KEY);
-    if (hasPinFlag || Boolean(pinCode)) return true;
+    const hasPinFlag = getPersistentItem(HAS_PIN_KEY);
+    const pinCode = getPersistentItem(PIN_KEY);
+    if (hasPinFlag === 'true' || Boolean(pinCode)) return true;
+    if (hasPinFlag === 'false') return false;
     // Fallback: If an employee is remembered on this device, allow PIN unlock by default
     return Boolean(this.getRememberedEmployee());
   },
 
   // Get stored PIN (fallback)
   getStoredPin(): string | null {
-    return localStorage.getItem(PIN_KEY);
+    return getPersistentItem(PIN_KEY);
   },
 
-  // Save session to localStorage
+  // Save session to multi-tier persistent storage (LocalStorage + 10-year Cookie)
   saveSession(token: string, employee: AuthenticatedEmployee, pin?: string, hasPin?: boolean) {
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(employee));
-    // Persist remembered employee on this device for Quick PIN unlock
-    localStorage.setItem(REMEMBERED_KEY, JSON.stringify(employee));
+    setPersistentItem(TOKEN_KEY, token);
+    setPersistentItem(EMPLOYEE_KEY, JSON.stringify(employee));
+    setPersistentItem(REMEMBERED_KEY, JSON.stringify(employee));
 
-    const existingPin = localStorage.getItem(PIN_KEY);
-    const existingHasPin = localStorage.getItem(HAS_PIN_KEY) === 'true';
+    const existingPin = getPersistentItem(PIN_KEY);
+    const existingHasPin = getPersistentItem(HAS_PIN_KEY) === 'true';
     if (pin) {
-      localStorage.setItem(PIN_KEY, pin);
-      localStorage.setItem(HAS_PIN_KEY, 'true');
+      setPersistentItem(PIN_KEY, pin);
+      setPersistentItem(HAS_PIN_KEY, 'true');
     } else if (hasPin === true || existingHasPin || Boolean(existingPin)) {
-      localStorage.setItem(HAS_PIN_KEY, 'true');
+      setPersistentItem(HAS_PIN_KEY, 'true');
     } else if (hasPin === false) {
-      localStorage.setItem(HAS_PIN_KEY, 'false');
+      setPersistentItem(HAS_PIN_KEY, 'false');
     }
+
+    // Keep registered device id durable in cookies
+    const deviceId = getOrCreateDeviceId();
+    setPersistentItem('thrm_registered_device_id', deviceId);
   },
 
   // Clear active session (Logout)
-  // Keeps remembered employee on this device so they can unlock with their existing PIN
+  // Keeps remembered employee and PIN on this device so they can unlock with their 4-digit code in 1 second!
   logout() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(EMPLOYEE_KEY);
-    localStorage.removeItem('thrm_company_token');
+    removePersistentItem(TOKEN_KEY);
+    removePersistentItem(EMPLOYEE_KEY);
+    removePersistentItem('thrm_company_token');
   },
 
   // Explicitly forget employee on this device (Switch Account)
   clearRememberedEmployee() {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(EMPLOYEE_KEY);
-    localStorage.removeItem(REMEMBERED_KEY);
-    localStorage.removeItem(HAS_PIN_KEY);
-    localStorage.removeItem(PIN_KEY);
-    localStorage.removeItem('thrm_company_token');
-    localStorage.removeItem('thrm_company_admin');
-    localStorage.removeItem('thrm_company_data');
+    removePersistentItem(TOKEN_KEY);
+    removePersistentItem(EMPLOYEE_KEY);
+    removePersistentItem(REMEMBERED_KEY);
+    removePersistentItem(HAS_PIN_KEY);
+    removePersistentItem(PIN_KEY);
+    removePersistentItem('thrm_company_token');
+    removePersistentItem('thrm_company_admin');
+    removePersistentItem('thrm_company_data');
+  },
+
+  /**
+   * Check backend server for registered employee on this device
+   * (Allows zero-friction recovery when phone clears webclip cache)
+   */
+  async checkRememberedDevice(): Promise<{ success: boolean; found: boolean; employee?: AuthenticatedEmployee; hasPin?: boolean }> {
+    const deviceId = getOrCreateDeviceId();
+    try {
+      const response = await fetch(`${API_BASE}/auth/remembered-device?deviceId=${encodeURIComponent(deviceId)}`);
+      const res = await response.json();
+      if (res.success && res.found && res.employee) {
+        setPersistentItem(REMEMBERED_KEY, JSON.stringify(res.employee));
+        if (res.hasPin) {
+          setPersistentItem(HAS_PIN_KEY, 'true');
+        }
+        return { success: true, found: true, employee: res.employee, hasPin: Boolean(res.hasPin) };
+      }
+    } catch {
+      // Offline fallback
+    }
+
+    const localRem = this.getRememberedEmployee();
+    return {
+      success: Boolean(localRem),
+      found: Boolean(localRem),
+      employee: localRem || undefined,
+      hasPin: this.hasPinConfigured(),
+    };
   },
 
   /**
@@ -307,17 +341,18 @@ export const authService = {
    * 3. Set Quick PIN
    */
   async setPin(employeeId: string, pin: string): Promise<{ success: boolean; message: string }> {
-    localStorage.setItem(PIN_KEY, pin);
-    localStorage.setItem(HAS_PIN_KEY, 'true');
+    setPersistentItem(PIN_KEY, pin);
+    setPersistentItem(HAS_PIN_KEY, 'true');
     const emp = this.getRememberedEmployee() || this.getStoredEmployee();
     if (emp) {
-      localStorage.setItem(REMEMBERED_KEY, JSON.stringify(emp));
+      setPersistentItem(REMEMBERED_KEY, JSON.stringify(emp));
     }
+    const deviceId = getOrCreateDeviceId();
     try {
       await fetch(`${API_BASE}/auth/set-pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employeeId, pin }),
+        body: JSON.stringify({ employeeId, pin, deviceId }),
       });
     } catch {
       // Ignored

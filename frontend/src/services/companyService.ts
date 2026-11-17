@@ -1,5 +1,7 @@
 import { API_BASE } from '../config/api';
 import { authService, type AuthenticatedEmployee } from './authService';
+import { getOrCreateDeviceId, getDeviceName } from './deviceService';
+import { getPersistentItem, setPersistentItem, removePersistentItem } from '../utils/persistentStorage';
 
 export interface CompanyConfig {
   companyId: string;
@@ -268,11 +270,11 @@ const COMPANY_ADMIN_KEY = 'thrm_company_admin';
 
 export const companyService = {
   getToken(): string | null {
-    return localStorage.getItem(COMPANY_TOKEN_KEY);
+    return getPersistentItem(COMPANY_TOKEN_KEY);
   },
 
   getStoredCompany(): RegisteredCompany | null {
-    const raw = localStorage.getItem(COMPANY_DATA_KEY);
+    const raw = getPersistentItem(COMPANY_DATA_KEY);
     if (!raw) return null;
     try {
       return JSON.parse(raw);
@@ -282,7 +284,7 @@ export const companyService = {
   },
 
   getStoredAdmin(): CompanyAdmin | null {
-    const raw = localStorage.getItem(COMPANY_ADMIN_KEY);
+    const raw = getPersistentItem(COMPANY_ADMIN_KEY);
     if (!raw) return null;
     try {
       return JSON.parse(raw);
@@ -292,9 +294,9 @@ export const companyService = {
   },
 
   saveCompanySession(token: string, company: RegisteredCompany, admin: CompanyAdmin, pin?: string, hasPin?: boolean) {
-    localStorage.setItem(COMPANY_TOKEN_KEY, token);
-    localStorage.setItem(COMPANY_DATA_KEY, JSON.stringify(company));
-    localStorage.setItem(COMPANY_ADMIN_KEY, JSON.stringify(admin));
+    setPersistentItem(COMPANY_TOKEN_KEY, token);
+    setPersistentItem(COMPANY_DATA_KEY, JSON.stringify(company));
+    setPersistentItem(COMPANY_ADMIN_KEY, JSON.stringify(admin));
 
     const adminEmployee: AuthenticatedEmployee = {
       id: admin.id || company.id,
@@ -312,9 +314,9 @@ export const companyService = {
   },
 
   logoutCompany() {
-    localStorage.removeItem(COMPANY_TOKEN_KEY);
-    localStorage.removeItem(COMPANY_DATA_KEY);
-    localStorage.removeItem(COMPANY_ADMIN_KEY);
+    removePersistentItem(COMPANY_TOKEN_KEY);
+    removePersistentItem(COMPANY_DATA_KEY);
+    removePersistentItem(COMPANY_ADMIN_KEY);
     authService.logout();
   },
 
@@ -363,10 +365,12 @@ export const companyService = {
    */
   async loginCompany(email: string, password: string): Promise<{ success: boolean; message: string; company?: RegisteredCompany; admin?: CompanyAdmin; hasPin?: boolean }> {
     try {
+      const deviceId = getOrCreateDeviceId();
+      const deviceName = getDeviceName();
       const response = await fetch(`${API_BASE}/company/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, deviceId, deviceName }),
       });
 
       const res = await response.json();

@@ -1,24 +1,26 @@
 /**
  * Device Fingerprinting & Binding Service
  * Generates and stores a unique device ID to enforce the "1 Device per Employee" anti-proxy rule.
+ * Uses persistent multi-tier storage (LocalStorage + 10-year Cookie) to survive WebClip reloads and cache flushes.
  */
+import { getPersistentItem, setPersistentItem } from '../utils/persistentStorage';
 
 const DEVICE_ID_KEY = 'thrm_registered_device_id';
 const DEVICE_NAME_KEY = 'thrm_registered_device_name';
 
 export function getOrCreateDeviceId(): string {
-  let deviceId = localStorage.getItem(DEVICE_ID_KEY);
+  let deviceId = getPersistentItem(DEVICE_ID_KEY);
   if (!deviceId) {
     const randomBytes = Math.random().toString(36).substring(2, 10);
     const timeStamp = Date.now().toString(36);
     deviceId = `dev-${timeStamp}-${randomBytes}`;
-    localStorage.setItem(DEVICE_ID_KEY, deviceId);
+    setPersistentItem(DEVICE_ID_KEY, deviceId);
   }
   return deviceId;
 }
 
 export function getDeviceName(): string {
-  let cachedName = localStorage.getItem(DEVICE_NAME_KEY);
+  let cachedName = getPersistentItem(DEVICE_NAME_KEY);
   if (cachedName) return cachedName;
 
   const ua = navigator.userAgent;
@@ -49,7 +51,7 @@ export function getDeviceName(): string {
     name += ' (Edge)';
   }
 
-  localStorage.setItem(DEVICE_NAME_KEY, name);
+  setPersistentItem(DEVICE_NAME_KEY, name);
   return name;
 }
 

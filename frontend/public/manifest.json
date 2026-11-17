@@ -1,0 +1,19 @@
+{
+  "short_name": "THRM HRMS",
+  "name": "THRM HRMS - Workplace Attendance",
+  "description": "Fast 1-Tap Attendance & People Operations",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "type": "image/svg+xml",
+      "sizes": "192x192 512x512",
+      "purpose": "any maskable"
+    }
+  ],
+  "start_url": "/",
+  "background_color": "#0D9488",
+  "theme_color": "#0D9488",
+  "display": "standalone",
+  "orientation": "portrait",
+  "scope": "/"
+}

@@ -225,7 +225,7 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
  */
 companyRouter.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password } = req.body;
+    const { email, password, deviceId, deviceName } = req.body;
 
     if (!email || !password) {
       res.status(400).json({ success: false, message: 'Admin email and password are required.' });
@@ -259,10 +259,26 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
             companyCode: comp.company_code,
             role: 'ADMIN',
             email: comp.admin_email,
+            deviceId,
           },
           JWT_SECRET as jwt.Secret,
           { expiresIn: '30d' }
         );
+
+        if (deviceId) {
+          await pool.query(
+            `UPDATE employees SET registered_device_id = ?, registered_device_name = ?, device_registered_at = NOW() WHERE email = ?`,
+            [deviceId, deviceName || 'Primary Admin Device', cleanEmail]
+          ).catch(() => {});
+          await pool.query(
+            `UPDATE companies SET registered_device_id = ? WHERE id = ?`,
+            [deviceId, comp.id]
+          ).catch(() => {});
+          res.setHeader(
+            'Set-Cookie',
+            `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax`
+          );
+        }
 
         res.json({
           success: true,

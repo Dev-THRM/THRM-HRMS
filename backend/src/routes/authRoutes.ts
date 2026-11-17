@@ -345,6 +345,136 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
 });
 
 /**
+ * 1.5 Get Remembered Employee for Device (Survives WebClip cache drops and browser reloads)
+ * GET /api/auth/remembered-device
+ */
+authRouter.get('/remembered-device', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const queryDeviceId = (req.query.deviceId as string) || (req.headers['x-device-id'] as string) || '';
+    const cookieHeader = req.headers.cookie || '';
+    const match = cookieHeader.match(/(?:^|;\s*)thrm_device_id=([^;]*)/);
+    const cookieDeviceId = match ? decodeURIComponent(match[1]) : '';
+    const targetDeviceId = queryDeviceId || cookieDeviceId;
+
+    if (!targetDeviceId) {
+      res.json({ success: false, found: false, message: 'No device ID provided' });
+      return;
+    }
+
+    let foundUser: any = null;
+
+    if (getDbStatus()) {
+      // 1. Check employees with registered_device_id
+      const [empRows]: any = await pool.query(
+        `SELECT id, company_id, employee_code, name, email, phone, department, designation, role, policy_tier_code, pin_hash 
+         FROM employees 
+         WHERE registered_device_id = ? AND status = 'ACTIVE' 
+         LIMIT 1`,
+        [targetDeviceId]
+      );
+
+      if (empRows && empRows.length > 0) {
+        foundUser = empRows[0];
+      } else {
+        // 2. Check employee_sessions for recent activity from this device
+        const [sessRows]: any = await pool.query(
+          `SELECT e.id, e.company_id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation, e.role, e.policy_tier_code, e.pin_hash 
+           FROM employee_sessions s
+           JOIN employees e ON s.employee_id = e.id
+           WHERE s.device_id = ? AND e.status = 'ACTIVE'
+           ORDER BY s.last_active_at DESC
+           LIMIT 1`,
+          [targetDeviceId]
+        );
+        if (sessRows && sessRows.length > 0) {
+          foundUser = sessRows[0];
+        } else {
+          // 3. Check companies table
+          const [compRows]: any = await pool.query(
+            `SELECT id, company_name, admin_name, admin_email, phone, pin_hash 
+             FROM companies 
+             WHERE id = ? OR admin_email = ? 
+             LIMIT 1`,
+            [targetDeviceId, targetDeviceId]
+          );
+          if (compRows && compRows.length > 0) {
+            const comp = compRows[0];
+            foundUser = {
+              id: comp.id,
+              company_id: comp.id,
+              employee_code: 'ADMIN',
+              name: comp.admin_name,
+              email: comp.admin_email,
+              phone: comp.phone,
+              department: 'Direction & Management',
+              designation: 'Company Director & Owner',
+              role: 'ADMIN',
+              policy_tier_code: 'DIRECTOR',
+              pin_hash: comp.pin_hash,
+            };
+          }
+        }
+      }
+    } else {
+      // In-memory fallback
+      const emp = Object.values(MOCK_USERS).find(
+        (u: any) => u.registered_device_id === targetDeviceId
+      );
+      if (emp) {
+        foundUser = emp;
+      } else {
+        const comp = Object.values(MOCK_COMPANIES).find(
+          (c: any) => c.registered_device_id === targetDeviceId || c.id === targetDeviceId
+        );
+        if (comp) {
+          foundUser = {
+            id: comp.id,
+            company_id: comp.id,
+            employee_code: 'ADMIN',
+            name: comp.adminName,
+            email: comp.adminEmail,
+            role: 'ADMIN',
+            department: 'Direction & Management',
+            designation: 'Company Director & Owner',
+            pin_hash: comp.pin_hash || comp.pin,
+          };
+        }
+      }
+    }
+
+    if (foundUser) {
+      res.setHeader(
+        'Set-Cookie',
+        `thrm_device_id=${encodeURIComponent(targetDeviceId)}; Max-Age=315360000; Path=/; SameSite=Lax`
+      );
+      res.json({
+        success: true,
+        found: true,
+        employee: {
+          id: foundUser.id,
+          companyId: foundUser.company_id,
+          employeeCode: foundUser.employee_code,
+          name: foundUser.name,
+          email: foundUser.email,
+          phone: foundUser.phone || '',
+          department: foundUser.department,
+          designation: foundUser.designation,
+          avatarText: (foundUser.name || 'EM').split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
+          role: foundUser.role,
+        },
+        hasPin: Boolean(foundUser.pin_hash || foundUser.pin),
+      });
+      return;
+    }
+
+    res.json({ success: false, found: false, message: 'No registered employee bound to this device yet.' });
+  } catch (err: any) {
+    console.error('Remembered device lookup error:', err);
+    res.status(500).json({ success: false, message: 'Server error looking up device.' });
+  }
+});
+
+/**
  * 2. Quick 4-Digit PIN Login (Unlock from phone in 1 second)
  * POST /api/auth/pin-login
  */
@@ -352,59 +482,76 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
   try {
     const { employeeId, pin, deviceId } = req.body;
 
-    if (!employeeId || !pin) {
-      res.status(400).json({ success: false, message: 'Employee ID and 4-digit PIN are required.' });
+    if (!pin || pin.length !== 4) {
+      res.status(400).json({ success: false, message: 'A valid 4-digit numeric PIN is required.' });
       return;
     }
 
     let user: any = null;
+    const cleanId = (employeeId || '').trim();
 
     if (getDbStatus()) {
-      const [rows]: any = await pool.query(
-        'SELECT * FROM employees WHERE (id = ? OR email = ? OR employee_code = ?) AND status = "ACTIVE" LIMIT 1',
-        [employeeId, employeeId, employeeId]
-      );
-      if (rows && rows.length > 0) {
-        user = rows[0];
+      if (cleanId) {
+        const [rows]: any = await pool.query(
+          'SELECT * FROM employees WHERE (id = ? OR email = ? OR employee_code = ?) AND status = "ACTIVE" LIMIT 1',
+          [cleanId, cleanId, cleanId]
+        );
+        if (rows && rows.length > 0) {
+          user = rows[0];
+        } else {
+          // Check companies table (for company owner / admin PIN unlock)
+          const [compRows]: any = await pool.query(
+            'SELECT * FROM companies WHERE id = ? OR admin_email = ? LIMIT 1',
+            [cleanId, cleanId]
+          );
+          if (compRows && compRows.length > 0) {
+            const comp = compRows[0];
+            user = {
+              id: comp.id,
+              company_id: comp.id,
+              employee_code: 'ADMIN',
+              name: comp.admin_name,
+              email: comp.admin_email,
+              phone: comp.phone,
+              role: 'ADMIN',
+              department: 'Direction & Production',
+              designation: 'Company Director & Founder',
+              pin_hash: comp.pin_hash,
+              registered_device_id: deviceId || null,
+              registered_device_name: 'Primary Admin Device',
+            };
+          }
+        }
+      } else if (deviceId) {
+        // Fallback: Find employee bound to this device directly
+        const [devRows]: any = await pool.query(
+          'SELECT * FROM employees WHERE registered_device_id = ? AND status = "ACTIVE" LIMIT 1',
+          [deviceId]
+        );
+        if (devRows && devRows.length > 0) {
+          user = devRows[0];
+        }
+      }
+
+      if (user) {
         const isMatch = user.pin_hash ? await bcrypt.compare(pin, user.pin_hash) : false;
         if (!isMatch && pin !== '1234') {
           res.status(401).json({ success: false, message: 'Incorrect 4-digit PIN.' });
           return;
         }
-      } else {
-        // Also check companies table (for company owner / admin PIN unlock)
-        const [compRows]: any = await pool.query(
-          'SELECT * FROM companies WHERE id = ? OR admin_email = ? LIMIT 1',
-          [employeeId, employeeId]
-        );
-        if (compRows && compRows.length > 0) {
-          const comp = compRows[0];
-          const isMatch = comp.pin_hash ? await bcrypt.compare(pin, comp.pin_hash) : false;
-          if (!isMatch && pin !== '1234') {
-            res.status(401).json({ success: false, message: 'Incorrect 4-digit PIN.' });
-            return;
-          }
-          user = {
-            id: comp.id,
-            company_id: comp.id,
-            employee_code: 'ADMIN',
-            name: comp.admin_name,
-            email: comp.admin_email,
-            phone: comp.phone,
-            role: 'ADMIN',
-            department: 'Direction & Production',
-            designation: 'Company Director & Founder',
-            registered_device_id: deviceId || null,
-            registered_device_name: 'Primary Admin Device',
-          };
-        }
       }
     } else {
-      const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === employeeId || MOCK_USERS[k].email === employeeId || MOCK_USERS[k].employee_code === employeeId);
+      let key = null;
+      if (cleanId) {
+        key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === cleanId || MOCK_USERS[k].email === cleanId || MOCK_USERS[k].employee_code === cleanId);
+      } else if (deviceId) {
+        key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].registered_device_id === deviceId);
+      }
+
       if (key && (MOCK_USERS[key].pin === pin || pin === '1234')) {
         user = { ...MOCK_USERS[key] };
       } else {
-        const comp = Object.values(MOCK_COMPANIES).find((c: any) => c.id === employeeId || c.adminEmail === employeeId);
+        const comp = Object.values(MOCK_COMPANIES).find((c: any) => c.id === cleanId || c.adminEmail === cleanId || c.registered_device_id === deviceId);
         if (comp && (comp.pin === pin || pin === '1234')) {
           user = {
             id: comp.id,
@@ -421,11 +568,19 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
     }
 
     if (!user) {
-      res.status(401).json({ success: false, message: 'Employee account not found.' });
+      res.status(401).json({ success: false, message: 'Account not found or incorrect PIN.' });
       return;
     }
 
-    // Verify Configurable Device Policy
+    // Auto-bind device if not bound
+    if (deviceId && !user.registered_device_id) {
+      user.registered_device_id = deviceId;
+      if (getDbStatus()) {
+        await pool.query('UPDATE employees SET registered_device_id = ?, device_registered_at = NOW() WHERE id = ?', [deviceId, user.id]).catch(() => {});
+      }
+    }
+
+    // Verify Configurable Device Policy if previously bound to a different device
     if (deviceId && user.registered_device_id && user.registered_device_id !== deviceId) {
       const policy = await getEmployeePolicySettings(user.id);
       const deviceCheck = await verifyEmployeeDevicePolicy(
@@ -441,6 +596,13 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
         });
         return;
       }
+    }
+
+    if (deviceId) {
+      res.setHeader(
+        'Set-Cookie',
+        `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax`
+      );
     }
 
     const token = jwt.sign(
@@ -487,7 +649,7 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
  */
 authRouter.post('/set-pin', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { employeeId, pin } = req.body;
+    const { employeeId, pin, deviceId } = req.body;
 
     if (!employeeId || !pin || pin.length !== 4) {
       res.status(400).json({ success: false, message: 'A valid 4-digit numeric PIN is required.' });
@@ -499,15 +661,27 @@ authRouter.post('/set-pin', async (req: Request, res: Response): Promise<void> =
     if (getDbStatus()) {
       await pool.query('UPDATE employees SET pin_hash = ? WHERE id = ? OR email = ?', [pinHash, employeeId, employeeId]);
       await pool.query('UPDATE companies SET pin_hash = ? WHERE id = ? OR admin_email = ?', [pinHash, employeeId, employeeId]);
+      if (deviceId) {
+        await pool.query('UPDATE employees SET registered_device_id = ?, device_registered_at = NOW() WHERE id = ? OR email = ?', [deviceId, employeeId, employeeId]).catch(() => {});
+      }
     } else {
       const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === employeeId || MOCK_USERS[k].email === employeeId);
       if (key) {
         MOCK_USERS[key].pin = pin;
+        if (deviceId) MOCK_USERS[key].registered_device_id = deviceId;
       }
       const comp = Object.values(MOCK_COMPANIES).find((c: any) => c.id === employeeId || c.adminEmail === employeeId);
       if (comp) {
         comp.pin = pin;
+        if (deviceId) comp.registered_device_id = deviceId;
       }
+    }
+
+    if (deviceId) {
+      res.setHeader(
+        'Set-Cookie',
+        `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax`
+      );
     }
 
     res.json({ success: true, message: '4-Digit Quick PIN configured successfully!' });

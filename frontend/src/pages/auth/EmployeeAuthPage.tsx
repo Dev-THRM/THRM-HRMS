@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   Lock, 
   Mail, 
@@ -70,7 +70,9 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [isSettingPin, setIsSettingPin] = useState<boolean>(() => {
     const rem = authService.getRememberedEmployee();
     if (!rem) return false;
-    return localStorage.getItem('thrm_auth_has_pin') === 'false' && !localStorage.getItem('thrm_auth_pin_code');
+    const hasPinFlag = localStorage.getItem('thrm_auth_has_pin');
+    const storedPin = localStorage.getItem('thrm_auth_pin_code');
+    return hasPinFlag === 'false' && !storedPin;
   });
   const [newPinDigits, setNewPinDigits] = useState<string[]>([]);
 
@@ -78,6 +80,21 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  // Auto-discover remembered employee on this device (survives app switcher kills & cache drops)
+  useEffect(() => {
+    authService.checkRememberedDevice().then((res) => {
+      if (res.success && res.found && res.employee) {
+        setRememberedEmployee(res.employee);
+        setAuthMode('pin');
+        if (res.hasPin) {
+          setIsSettingPin(false);
+        } else if (!authService.getStoredPin()) {
+          setIsSettingPin(true);
+        }
+      }
+    }).catch(() => {});
+  }, []);
 
   // Forgot Password
   const [showForgotPassword, setShowForgotPassword] = useState(false);
@@ -102,7 +119,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       setRememberedEmployee(result.data);
       // If user already has a PIN in database OR on device, proceed directly!
       if (result.hasPin || authService.hasPinConfigured()) {
-        onAuthenticated(result.data);
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        onAuthenticated(result.data, isMobile ? 'punch' : (result.data.role === 'ADMIN' ? 'dashboard' : 'punch'));
       } else {
         // First-time setup: prompt once to configure 4-digit quick PIN
         setIsSettingPin(true);
@@ -198,7 +216,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       authService.saveSession(token, adminEmployee, undefined, hasPin);
       setRememberedEmployee(adminEmployee);
       if (hasPin) {
-        onAuthenticated(adminEmployee, 'dashboard');
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        onAuthenticated(adminEmployee, isMobile ? 'punch' : 'dashboard');
       } else {
         setIsSettingPin(true);
       }
@@ -224,7 +243,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       setIsLoading(false);
 
       if (result.success && result.data) {
-        onAuthenticated(result.data, result.data.role === 'ADMIN' ? 'dashboard' : undefined);
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
+        onAuthenticated(result.data, isMobile ? 'punch' : (result.data.role === 'ADMIN' ? 'dashboard' : 'punch'));
       } else {
         setErrorMessage(result.message || 'Incorrect PIN');
         setTimeout(() => setPinDigits([]), 500);
@@ -251,8 +271,9 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         setRememberedEmployee(emp);
         setAuthMode('pin');
         setSuccessMessage('Quick 4-Digit PIN configured! Entering portal...');
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
         setTimeout(() => {
-          onAuthenticated(emp, emp.role === 'ADMIN' ? 'dashboard' : undefined);
+          onAuthenticated(emp, isMobile ? 'punch' : (emp.role === 'ADMIN' ? 'dashboard' : 'punch'));
         }, 400);
       }
     }
