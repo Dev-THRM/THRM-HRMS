@@ -11,7 +11,7 @@ export const companyRouter = Router();
 const JWT_SECRET = process.env.JWT_SECRET || 'thrm_hrms_super_secure_jwt_secret_key_2026';
 
 // In-memory fallback if MySQL is offline
-const MOCK_COMPANIES: Record<string, any> = {};
+export const MOCK_COMPANIES: Record<string, any> = {};
 
 /**
  * 1. Register a New Company & Create Primary Admin Account
@@ -355,6 +355,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
         success: true,
         message: `Welcome back, ${comp.adminName}!`,
         token,
+        hasPin: Boolean(comp.pin_hash || comp.pin || comp.pinHash),
         company: comp,
         admin: {
           id: 'admin-fallback',

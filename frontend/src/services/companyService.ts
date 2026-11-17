@@ -1,4 +1,5 @@
 import { API_BASE } from '../config/api';
+import { authService, type AuthenticatedEmployee } from './authService';
 
 export interface CompanyConfig {
   companyId: string;
@@ -257,6 +258,7 @@ export interface CompanyAdmin {
   employeeCode?: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: 'ADMIN';
 }
 
@@ -289,16 +291,31 @@ export const companyService = {
     }
   },
 
-  saveCompanySession(token: string, company: RegisteredCompany, admin: CompanyAdmin) {
+  saveCompanySession(token: string, company: RegisteredCompany, admin: CompanyAdmin, pin?: string, hasPin?: boolean) {
     localStorage.setItem(COMPANY_TOKEN_KEY, token);
     localStorage.setItem(COMPANY_DATA_KEY, JSON.stringify(company));
     localStorage.setItem(COMPANY_ADMIN_KEY, JSON.stringify(admin));
+
+    const adminEmployee: AuthenticatedEmployee = {
+      id: admin.id || company.id,
+      employeeCode: 'ADMIN',
+      name: admin.name || 'Company Director',
+      email: admin.email,
+      phone: admin.phone || '',
+      department: 'Direction & Management',
+      designation: 'Company Director & Owner',
+      avatarText: (admin.name || 'CD').split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
+      companyId: company.id,
+      role: 'ADMIN',
+    };
+    authService.saveSession(token, adminEmployee, pin, hasPin);
   },
 
   logoutCompany() {
     localStorage.removeItem(COMPANY_TOKEN_KEY);
     localStorage.removeItem(COMPANY_DATA_KEY);
     localStorage.removeItem(COMPANY_ADMIN_KEY);
+    authService.logout();
   },
 
   /**
@@ -344,7 +361,7 @@ export const companyService = {
   /**
    * Login as company administrator
    */
-  async loginCompany(email: string, password: string): Promise<{ success: boolean; message: string; company?: RegisteredCompany; admin?: CompanyAdmin }> {
+  async loginCompany(email: string, password: string): Promise<{ success: boolean; message: string; company?: RegisteredCompany; admin?: CompanyAdmin; hasPin?: boolean }> {
     try {
       const response = await fetch(`${API_BASE}/company/login`, {
         method: 'POST',
@@ -355,12 +372,13 @@ export const companyService = {
       const res = await response.json();
 
       if (response.ok && res.success) {
-        this.saveCompanySession(res.token, res.company, res.admin);
+        this.saveCompanySession(res.token, res.company, res.admin, undefined, Boolean(res.hasPin));
         return { 
           success: true, 
           message: res.message, 
           company: res.company, 
-          admin: res.admin 
+          admin: res.admin,
+          hasPin: Boolean(res.hasPin),
         };
       }
 

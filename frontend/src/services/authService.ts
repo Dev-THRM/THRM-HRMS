@@ -36,34 +36,103 @@ const PIN_KEY = 'thrm_auth_pin_code';
 export const authService = {
   // Get active session token
   getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
+    return localStorage.getItem(TOKEN_KEY) || localStorage.getItem('thrm_company_token');
   },
 
   // Get active session employee profile
   getStoredEmployee(): AuthenticatedEmployee | null {
     const raw = localStorage.getItem(EMPLOYEE_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
+    if (raw) {
+      try {
+        const emp = JSON.parse(raw);
+        if (emp && (emp.id || emp.email)) return emp;
+      } catch {
+        // continue
+      }
     }
+
+    // Check company admin stored session
+    const token = this.getToken();
+    const adminRaw = localStorage.getItem('thrm_company_admin');
+    if (token && adminRaw) {
+      try {
+        const admin = JSON.parse(adminRaw);
+        const compRaw = localStorage.getItem('thrm_company_data');
+        const comp = compRaw ? JSON.parse(compRaw) : null;
+        if (admin && admin.email) {
+          return {
+            id: admin.id || comp?.id || 'admin',
+            employeeCode: 'ADMIN',
+            name: admin.name || 'Company Director',
+            email: admin.email,
+            phone: admin.phone || '',
+            department: 'Direction & Management',
+            designation: 'Company Director & Owner',
+            avatarText: (admin.name || 'CD').split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
+            companyId: comp?.id,
+            role: 'ADMIN',
+          };
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    return null;
   },
 
   // Get remembered employee on this device (persists across logout for quick PIN unlock)
   getRememberedEmployee(): AuthenticatedEmployee | null {
     const raw = localStorage.getItem(REMEMBERED_KEY) || localStorage.getItem(EMPLOYEE_KEY);
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw);
-    } catch {
-      return null;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && (parsed.id || parsed.email)) {
+          return parsed;
+        }
+      } catch {
+        // continue to check admin fallback
+      }
     }
+
+    // Admin fallback: check if company administrator is stored on this device
+    const adminRaw = localStorage.getItem('thrm_company_admin');
+    if (adminRaw) {
+      try {
+        const admin = JSON.parse(adminRaw);
+        const compRaw = localStorage.getItem('thrm_company_data');
+        const comp = compRaw ? JSON.parse(compRaw) : null;
+        if (admin && admin.email) {
+          const adminEmp: AuthenticatedEmployee = {
+            id: admin.id || comp?.id || 'admin',
+            employeeCode: 'ADMIN',
+            name: admin.name || 'Company Director',
+            email: admin.email,
+            phone: admin.phone || '',
+            department: 'Direction & Management',
+            designation: 'Company Director & Owner',
+            avatarText: (admin.name || 'CD').split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
+            companyId: comp?.id,
+            role: 'ADMIN',
+          };
+          localStorage.setItem(REMEMBERED_KEY, JSON.stringify(adminEmp));
+          return adminEmp;
+        }
+      } catch {
+        // continue
+      }
+    }
+
+    return null;
   },
 
   // Check if PIN is configured for the remembered employee
   hasPinConfigured(): boolean {
-    return localStorage.getItem(HAS_PIN_KEY) === 'true' || Boolean(localStorage.getItem(PIN_KEY));
+    const hasPinFlag = localStorage.getItem(HAS_PIN_KEY) === 'true';
+    const pinCode = localStorage.getItem(PIN_KEY);
+    if (hasPinFlag || Boolean(pinCode)) return true;
+    // Fallback: If an employee is remembered on this device, allow PIN unlock by default
+    return Boolean(this.getRememberedEmployee());
   },
 
   // Get stored PIN (fallback)
@@ -77,12 +146,16 @@ export const authService = {
     localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(employee));
     // Persist remembered employee on this device for Quick PIN unlock
     localStorage.setItem(REMEMBERED_KEY, JSON.stringify(employee));
-    if (hasPin !== undefined) {
-      localStorage.setItem(HAS_PIN_KEY, hasPin ? 'true' : 'false');
-    }
+
+    const existingPin = localStorage.getItem(PIN_KEY);
+    const existingHasPin = localStorage.getItem(HAS_PIN_KEY) === 'true';
     if (pin) {
       localStorage.setItem(PIN_KEY, pin);
       localStorage.setItem(HAS_PIN_KEY, 'true');
+    } else if (hasPin === true || existingHasPin || Boolean(existingPin)) {
+      localStorage.setItem(HAS_PIN_KEY, 'true');
+    } else if (hasPin === false) {
+      localStorage.setItem(HAS_PIN_KEY, 'false');
     }
   },
 
@@ -91,6 +164,7 @@ export const authService = {
   logout() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(EMPLOYEE_KEY);
+    localStorage.removeItem('thrm_company_token');
   },
 
   // Explicitly forget employee on this device (Switch Account)
@@ -100,6 +174,9 @@ export const authService = {
     localStorage.removeItem(REMEMBERED_KEY);
     localStorage.removeItem(HAS_PIN_KEY);
     localStorage.removeItem(PIN_KEY);
+    localStorage.removeItem('thrm_company_token');
+    localStorage.removeItem('thrm_company_admin');
+    localStorage.removeItem('thrm_company_data');
   },
 
   /**
@@ -232,6 +309,10 @@ export const authService = {
   async setPin(employeeId: string, pin: string): Promise<{ success: boolean; message: string }> {
     localStorage.setItem(PIN_KEY, pin);
     localStorage.setItem(HAS_PIN_KEY, 'true');
+    const emp = this.getRememberedEmployee() || this.getStoredEmployee();
+    if (emp) {
+      localStorage.setItem(REMEMBERED_KEY, JSON.stringify(emp));
+    }
     try {
       await fetch(`${API_BASE}/auth/set-pin`, {
         method: 'POST',

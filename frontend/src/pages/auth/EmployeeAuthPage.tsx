@@ -69,7 +69,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [pinDigits, setPinDigits] = useState<string[]>([]);
   const [isSettingPin, setIsSettingPin] = useState<boolean>(() => {
     const rem = authService.getRememberedEmployee();
-    return Boolean(rem && !authService.hasPinConfigured());
+    if (!rem) return false;
+    return localStorage.getItem('thrm_auth_has_pin') === 'false' && !localStorage.getItem('thrm_auth_pin_code');
   });
   const [newPinDigits, setNewPinDigits] = useState<string[]>([]);
 
@@ -193,7 +194,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         role: 'ADMIN',
       };
       const token = companyService.getToken() || '';
-      const hasPin = Boolean((result as any).hasPin || authService.hasPinConfigured());
+      const hasPin = Boolean(result.hasPin || authService.hasPinConfigured());
       authService.saveSession(token, adminEmployee, undefined, hasPin);
       setRememberedEmployee(adminEmployee);
       if (hasPin) {
@@ -243,6 +244,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       if (emp) {
         setIsLoading(true);
         await authService.setPin(emp.id, pinStr);
+        const token = authService.getToken() || 'offline-token';
+        authService.saveSession(token, emp, pinStr, true);
         setIsLoading(false);
         setIsSettingPin(false);
         setRememberedEmployee(emp);

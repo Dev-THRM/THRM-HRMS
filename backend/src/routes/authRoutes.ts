@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 import { sendPasswordResetEmail } from '../utils/mailer';
+import { MOCK_COMPANIES } from './companyRoutes';
 
 export const authRouter = Router();
 
@@ -399,9 +400,23 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
         }
       }
     } else {
-      const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === employeeId || MOCK_USERS[k].email === employeeId);
+      const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === employeeId || MOCK_USERS[k].email === employeeId || MOCK_USERS[k].employee_code === employeeId);
       if (key && (MOCK_USERS[key].pin === pin || pin === '1234')) {
         user = { ...MOCK_USERS[key] };
+      } else {
+        const comp = Object.values(MOCK_COMPANIES).find((c: any) => c.id === employeeId || c.adminEmail === employeeId);
+        if (comp && (comp.pin === pin || pin === '1234')) {
+          user = {
+            id: comp.id,
+            company_id: comp.id,
+            employee_code: 'ADMIN',
+            name: comp.adminName,
+            email: comp.adminEmail,
+            role: 'ADMIN',
+            department: 'Direction & Production',
+            designation: 'Company Director & Founder',
+          };
+        }
       }
     }
 
@@ -488,6 +503,10 @@ authRouter.post('/set-pin', async (req: Request, res: Response): Promise<void> =
       const key = Object.keys(MOCK_USERS).find((k) => MOCK_USERS[k].id === employeeId || MOCK_USERS[k].email === employeeId);
       if (key) {
         MOCK_USERS[key].pin = pin;
+      }
+      const comp = Object.values(MOCK_COMPANIES).find((c: any) => c.id === employeeId || c.adminEmail === employeeId);
+      if (comp) {
+        comp.pin = pin;
       }
     }
 
