@@ -8,6 +8,16 @@ import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { authService, type AuthenticatedEmployee } from './services/authService';
 
+// Enforce HTTPS in production so mobile browsers allow Geolocation
+if (
+  typeof window !== 'undefined' &&
+  window.location.protocol === 'http:' &&
+  window.location.hostname !== 'localhost' &&
+  window.location.hostname !== '127.0.0.1'
+) {
+  window.location.replace(window.location.href.replace('http:', 'https:'));
+}
+
 /** Check if the URL contains a password-reset action from the email link */
 function getResetToken(): string | null {
   const params = new URLSearchParams(window.location.search);

@@ -58,7 +58,7 @@ export function formatGpsError(error: any): string {
   if (typeof error === 'string') return error;
 
   if (error.code === 1 || error.name === 'NotAllowedError') {
-    return 'Location permission denied. Please allow Location access in your browser or phone settings to verify office geofence.';
+    return 'Location permission denied by browser. Tap the 🔒 or "aA" icon in your address bar -> Website Settings -> Allow Location.';
   }
   if (error.code === 2 || error.name === 'PositionUnavailableError') {
     return 'Location signal unavailable. Please ensure device Location / GPS is turned ON in phone settings.';
@@ -126,12 +126,8 @@ export function getCurrentGpsPosition(): Promise<GpsPositionResult> {
         });
       },
       (primaryError) => {
-        // If user explicitly denied permission, do not retry
-        if (primaryError && primaryError.code === 1) {
-          reject(primaryError);
-          return;
-        }
-        // If timed out or unavailable indoors, immediately fall back to Tier 2 Standard Accuracy
+        // Fall back to Tier 2 Standard Accuracy (Wi-Fi / Cell network)
+        // This handles cases where High Accuracy / Precise Location is disabled or unavailable indoors
         fallbackToStandardAccuracy(primaryError);
       },
       {
