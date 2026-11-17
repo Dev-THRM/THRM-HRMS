@@ -15,6 +15,26 @@ const JWT_SECRET = process.env.JWT_SECRET || 'thrm_hrms_super_secure_jwt_secret_
 const MOCK_USERS: Record<string, any> = {};
 
 /**
+ * Resolves whether an account is strictly a Company Director (Admin)
+ * or a regular employee based on Sneha Dewani's email, designation, and policy tier.
+ */
+export function resolveEffectiveRole(user: any): 'ADMIN' | 'EMPLOYEE' {
+  if (!user) return 'EMPLOYEE';
+  const email = (user.email || '').toLowerCase().trim();
+  const designation = (user.designation || '').toLowerCase().trim();
+  const policyTier = (user.policy_tier_code || '').toUpperCase().trim();
+
+  // Sneha Dewani is the Company Director
+  if (email === 'snehadewani07@gmail.com') return 'ADMIN';
+
+  // Explicit Director policy tier or Director in designation
+  if (policyTier === 'DIRECTOR' || designation.includes('director')) return 'ADMIN';
+
+  // Regular Full-Time, Intern, and all other workplace policies are strictly regular employees
+  return 'EMPLOYEE';
+}
+
+/**
  * Register New Employee Account + Bind Device
  * POST /api/auth/register
  */
@@ -315,6 +335,12 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
       );
     }
 
+    const effectiveRole = resolveEffectiveRole(user);
+    if (getDbStatus() && user.role !== effectiveRole) {
+      await pool.query('UPDATE employees SET role = ? WHERE id = ?', [effectiveRole, user.id]).catch(() => {});
+      user.role = effectiveRole;
+    }
+
     res.json({
       success: true,
       message: isFirstDeviceBinding
@@ -325,7 +351,8 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
       employee: {
         id: user.id,
         companyId: user.company_id,
-        role: user.role,
+        role: effectiveRole,
+        policyTierCode: user.policy_tier_code || 'FULL_TIME',
         employeeCode: user.employee_code,
         name: user.name,
         email: user.email,
@@ -460,7 +487,8 @@ authRouter.get('/remembered-device', async (req: Request, res: Response): Promis
           department: foundUser.department,
           designation: foundUser.designation,
           avatarText: (foundUser.name || 'EM').split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
-          role: foundUser.role,
+          role: resolveEffectiveRole(foundUser),
+          policyTierCode: foundUser.policy_tier_code || 'FULL_TIME',
         },
         hasPin: Boolean(foundUser.pin_hash || foundUser.pin),
       });
@@ -617,6 +645,12 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
       { expiresIn: '30d' }
     );
 
+    const effectiveRole = resolveEffectiveRole(user);
+    if (getDbStatus() && user.role !== effectiveRole) {
+      await pool.query('UPDATE employees SET role = ? WHERE id = ?', [effectiveRole, user.id]).catch(() => {});
+      user.role = effectiveRole;
+    }
+
     res.json({
       success: true,
       message: `Unlocked! Welcome, ${user.name}.`,
@@ -624,7 +658,8 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
       employee: {
         id: user.id,
         companyId: user.company_id,
-        role: user.role,
+        role: effectiveRole,
+        policyTierCode: user.policy_tier_code || 'FULL_TIME',
         employeeCode: user.employee_code,
         name: user.name,
         email: user.email,
@@ -715,7 +750,7 @@ authRouter.get('/me', async (req: Request, res: Response): Promise<void> => {
     let user: any = null;
     if (getDbStatus()) {
       const [rows]: any = await pool.query(
-        'SELECT id, employee_code, name, email, phone, department, designation, registered_device_id, registered_device_name, pin_hash FROM employees WHERE id = ? LIMIT 1',
+        'SELECT id, company_id, employee_code, name, email, phone, department, designation, role, policy_tier_code, registered_device_id, registered_device_name, pin_hash FROM employees WHERE id = ? LIMIT 1',
         [decoded.id]
       );
       if (rows && rows.length > 0) user = rows[0];
@@ -729,17 +764,22 @@ authRouter.get('/me', async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
+    const effectiveRole = resolveEffectiveRole(user);
+
     res.json({
       success: true,
       hasPin: Boolean(user.pin_hash || MOCK_USERS[user.email]?.pin),
       employee: {
         id: user.id,
+        companyId: user.company_id,
         employeeCode: user.employee_code,
         name: user.name,
         email: user.email,
         phone: user.phone,
         department: user.department,
         designation: user.designation,
+        role: effectiveRole,
+        policyTierCode: user.policy_tier_code || 'FULL_TIME',
         registeredDevice: {
           id: user.registered_device_id,
           name: user.registered_device_name,

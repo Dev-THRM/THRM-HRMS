@@ -58,6 +58,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     resetTodayForDemo,
   } = useAttendance();
 
+  const isDirectorAdmin = Boolean(
+    authenticatedEmployee &&
+    (authenticatedEmployee.role === 'ADMIN' || (authenticatedEmployee as any).policyTierCode === 'DIRECTOR') &&
+    (authenticatedEmployee.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
+     (authenticatedEmployee as any).policyTierCode === 'DIRECTOR' ||
+     (authenticatedEmployee as any).designation?.toLowerCase().includes('director'))
+  );
+
   const [selectedWorkMode, setSelectedWorkMode] = useState<'OFFICE' | 'SHOOT'>('OFFICE');
   const [liveTime, setLiveTime] = useState<string>('');
   const [liveDate, setLiveDate] = useState<string>('');
@@ -311,7 +319,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
           {/* Center Navigation Tabs: Dashboard vs Punch Clock vs Config */}
           {onNavigate && (
-            <DesktopNavTabs currentView={currentView || 'punch'} onNavigate={onNavigate} />
+            <DesktopNavTabs currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} />
           )}
 
           {/* Center/Right Controls */}
@@ -898,7 +906,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       {onNavigate && (
-        <MobileBottomNav currentView={currentView || 'punch'} onNavigate={onNavigate} />
+        <MobileBottomNav currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} />
       )}
 
       {/* Floating Toast */}

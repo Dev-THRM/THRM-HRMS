@@ -464,7 +464,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
 
           {/* Navigation View Switcher (Consistent across Dashboard, Punch Clock & Config) */}
-          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} />
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} />
 
           {/* Quick Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -2194,7 +2194,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR (Consistent across Dashboard, Punch Clock & Config) */}
-      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} />
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} />
     </div>
   );
 };

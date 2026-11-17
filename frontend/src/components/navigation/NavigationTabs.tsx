@@ -16,7 +16,7 @@ interface NavigationTabsProps {
 export const DesktopNavTabs: React.FC<NavigationTabsProps> = ({
   currentView,
   onNavigate,
-  showConfig = true,
+  showConfig = false,
 }) => {
   return (
     <div className="hidden md:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold shrink-0">
@@ -71,7 +71,7 @@ export const DesktopNavTabs: React.FC<NavigationTabsProps> = ({
 export const MobileBottomNav: React.FC<NavigationTabsProps> = ({
   currentView,
   onNavigate,
-  showConfig = true,
+  showConfig = false,
 }) => {
   return (
     <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200/90 py-2.5 px-6 flex items-center justify-around z-40 shadow-lg">

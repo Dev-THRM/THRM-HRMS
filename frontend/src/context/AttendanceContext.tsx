@@ -450,7 +450,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     try {
-      await fetch(`${API_BASE}/attendance/punch`, {
+      const res = await fetch(`${API_BASE}/attendance/punch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -464,8 +464,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           isWfh,
         }),
       });
-    } catch {
-      // Backend error handled gracefully
+      const data = await res.json().catch(() => null);
+      if (!res.ok && data) {
+        console.warn('Punch rejected by server:', data);
+        if (data.deviceMismatch || data.geofenceBlocked) {
+          alert(data.message || 'Punch rejected by server policy.');
+        }
+      }
+    } catch (err) {
+      console.error('Punch sync network error:', err);
     }
   };
 

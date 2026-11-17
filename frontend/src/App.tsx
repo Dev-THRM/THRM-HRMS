@@ -34,12 +34,26 @@ export function App() {
     return 'dashboard';
   });
 
+  const isDirectorAdmin = Boolean(
+    employee &&
+    (employee.role === 'ADMIN' || (employee as any).policyTierCode === 'DIRECTOR') &&
+    (employee.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
+     (employee as any).policyTierCode === 'DIRECTOR' ||
+     (employee as any).designation?.toLowerCase().includes('director'))
+  );
+
   const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => {
     setEmployee(authenticatedEmp);
-    if (initialView) {
+    const isDirector = Boolean(
+      (authenticatedEmp.role === 'ADMIN' || (authenticatedEmp as any).policyTierCode === 'DIRECTOR') &&
+      (authenticatedEmp.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
+       (authenticatedEmp as any).policyTierCode === 'DIRECTOR' ||
+       (authenticatedEmp as any).designation?.toLowerCase().includes('director'))
+    );
+    if (initialView && (initialView !== 'config' || isDirector)) {
       setCurrentView(initialView);
     } else {
-      setCurrentView('dashboard');
+      setCurrentView(isDirector ? 'dashboard' : 'punch');
     }
   };
 
@@ -68,7 +82,7 @@ export function App() {
     <AttendanceProvider key={employee?.id ?? 'guest'}>
       {employee ? (
         currentView === 'dashboard' ? (
-          employee.role === 'ADMIN' ? (
+          isDirectorAdmin ? (
             <AdminDashboardPage
               authenticatedEmployee={employee}
               onLogout={handleLogout}
@@ -90,11 +104,18 @@ export function App() {
             currentView={currentView}
             onNavigate={setCurrentView}
           />
-        ) : (
+        ) : isDirectorAdmin ? (
           <CompanyConfigPage
             authenticatedEmployee={employee}
             onLogout={handleLogout}
             currentView={currentView}
+            onNavigate={setCurrentView}
+          />
+        ) : (
+          <EmployeeDashboardPage
+            authenticatedEmployee={employee}
+            onLogout={handleLogout}
+            currentView="dashboard"
             onNavigate={setCurrentView}
           />
         )

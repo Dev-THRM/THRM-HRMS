@@ -488,7 +488,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           </div>
 
           {/* Navigation Tabs */}
-          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} />
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} />
 
           {/* Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -2098,7 +2098,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
-      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} />
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} />
 
     </div>
   );

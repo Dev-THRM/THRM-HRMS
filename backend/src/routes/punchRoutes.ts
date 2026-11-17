@@ -403,7 +403,33 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
             segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
           }
         }
-        if (mode === 'SHOOT') {
+
+        if (!prevRec || prevRec.length === 0) {
+          // If no check-in record existed today, fetch the first punch of the day or default to shift start
+          const [earliestPunch]: any = await pool.query(
+            `SELECT DATE_FORMAT(punch_timestamp, '%H:%i:%s') as p_time 
+             FROM attendance_punches 
+             WHERE employee_id = ? AND DATE(punch_timestamp) = ? 
+             ORDER BY punch_timestamp ASC LIMIT 1`,
+            [employeeId, dateStr]
+          );
+          const firstInTime = earliestPunch?.[0]?.p_time || '10:30:00';
+          const [fH, fM] = firstInTime.split(':').map(Number);
+          const [lH, lM] = timeStr24.split(':').map(Number);
+          let totalMins = (lH * 60 + lM) - (fH * 60 + fM);
+          if (totalMins < 0) totalMins = 0;
+
+          await pool.query(
+            `INSERT INTO attendance_records (
+              id, employee_id, work_date, status, first_check_in, last_check_out, 
+              in_office_minutes, total_work_minutes, current_work_mode
+            ) VALUES (?, ?, ?, 'PRESENT', ?, ?, ?, ?, 'OFFICE')
+            ON DUPLICATE KEY UPDATE 
+              last_check_out = VALUES(last_check_out),
+              status = 'PRESENT'`,
+            [recordId, employeeId, dateStr, firstInTime, timeStr24, totalMins, totalMins]
+          );
+        } else if (mode === 'SHOOT') {
           await pool.query(
             `UPDATE attendance_records 
              SET last_check_out = ?,

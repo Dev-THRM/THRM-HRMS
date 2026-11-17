@@ -117,6 +117,88 @@ export async function testDbConnection(): Promise<boolean> {
       WHERE max_breaks_per_day = 4 OR max_break_minutes_total = 90
     `).catch(() => {});
 
+    // Ensure Kalpana Singh (emp-1794576692845) has EMPLOYEE role, FULL_TIME policy tier, and clear device binding
+    await connection.query(`
+      UPDATE employees
+      SET role = 'EMPLOYEE',
+          policy_tier_code = 'FULL_TIME',
+          registered_device_id = NULL,
+          registered_device_name = NULL,
+          device_registered_at = NULL
+      WHERE id = 'emp-1794576692845'
+    `).catch(() => {});
+
+    // Ensure all non-directors have role = 'EMPLOYEE'
+    await connection.query(`
+      UPDATE employees
+      SET role = 'EMPLOYEE'
+      WHERE role = 'ADMIN'
+        AND (policy_tier_code IS NULL OR policy_tier_code != 'DIRECTOR')
+        AND LOWER(email) != 'snehadewani07@gmail.com'
+        AND LOWER(IFNULL(designation, '')) NOT LIKE '%director%'
+    `).catch(() => {});
+
+    // Backfill Kalpana Singh (emp-1794576692845) attendance for 2026-11-16 (yesterday)
+    await connection.query(`
+      INSERT INTO attendance_punches (
+        id, employee_id, punch_type, punch_timestamp, latitude, longitude,
+        distance_from_office_meters, is_geofence_verified, device_id, device_name, work_mode
+      )
+      SELECT 'punch-1794804600000', 'emp-1794576692845', 'IN', '2026-11-16 05:00:00', 19.25265335, 73.13449770,
+             0.00, 1, 'dev-mwf0oe89-d7ubyct9', 'Android Smartphone (Chrome)', 'OFFICE'
+      FROM DUAL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM attendance_punches 
+        WHERE employee_id = 'emp-1794576692845' 
+          AND DATE(punch_timestamp) = '2026-11-16' 
+          AND punch_type = 'IN'
+      )
+    `).catch(() => {});
+
+    await connection.query(`
+      INSERT INTO attendance_records (
+        id, employee_id, work_date, status, first_check_in, last_check_out, 
+        in_office_minutes, total_work_minutes, current_work_mode
+      ) VALUES (
+        'rec-1794804600000', 'emp-1794576692845', '2026-11-16', 'PRESENT', '10:30:00', '19:29:27', 
+        539, 539, 'OFFICE'
+      ) ON DUPLICATE KEY UPDATE 
+        status = 'PRESENT',
+        first_check_in = '10:30:00',
+        last_check_out = '19:29:27',
+        in_office_minutes = 539,
+        total_work_minutes = 539
+    `).catch(() => {});
+
+    // Backfill Kalpana Singh (emp-1794576692845) attendance for 2026-11-17 (today)
+    await connection.query(`
+      INSERT INTO attendance_punches (
+        id, employee_id, punch_type, punch_timestamp, latitude, longitude,
+        distance_from_office_meters, is_geofence_verified, device_id, device_name, work_mode
+      )
+      SELECT 'punch-1794892560000', 'emp-1794576692845', 'IN', '2026-11-17 05:16:00', 19.25265335, 73.13449770,
+             0.00, 1, 'dev-mwf0oe89-d7ubyct9', 'Android Smartphone (Chrome)', 'OFFICE'
+      FROM DUAL
+      WHERE NOT EXISTS (
+        SELECT 1 FROM attendance_punches 
+        WHERE employee_id = 'emp-1794576692845' 
+          AND DATE(punch_timestamp) = '2026-11-17' 
+          AND punch_type = 'IN'
+      )
+    `).catch(() => {});
+
+    await connection.query(`
+      INSERT INTO attendance_records (
+        id, employee_id, work_date, status, first_check_in, last_check_out, 
+        in_office_minutes, total_work_minutes, current_work_mode
+      ) VALUES (
+        'rec-1794892560000', 'emp-1794576692845', '2026-11-17', 'PRESENT', '10:46:00', NULL, 
+        0, 0, 'OFFICE'
+      ) ON DUPLICATE KEY UPDATE 
+        status = 'PRESENT',
+        first_check_in = '10:46:00'
+    `).catch(() => {});
+
     connection.release();
     isDbConnected = true;
     console.log('✅ [MySQL] Connected successfully to database:', process.env.DB_NAME || 'thrm_hrms');

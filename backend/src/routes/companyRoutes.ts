@@ -1135,11 +1135,15 @@ companyRouter.put('/employee-policy/:employeeId', async (req: Request, res: Resp
       await pool.query(
         `UPDATE employees 
          SET policy_tier_code = ?,
+             role = CASE 
+               WHEN ? = 'DIRECTOR' OR LOWER(email) = 'snehadewani07@gmail.com' OR LOWER(IFNULL(designation, '')) LIKE '%director%' THEN 'ADMIN' 
+               ELSE 'EMPLOYEE' 
+             END,
              shift_name = COALESCE(?, shift_name),
              shift_start = COALESCE(?, shift_start),
              shift_end = COALESCE(?, shift_end)
          WHERE id = ?`,
-        [policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, employeeId]
+        [policyTierCode || 'FULL_TIME', policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, employeeId]
       );
 
       res.json({ success: true, message: 'Employee workplace policy updated successfully!' });
@@ -1833,10 +1837,12 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       );
       const latestPunchMap: Record<string, any> = {};
       const firstPunchInMap: Record<string, any> = {};
+      const earliestPunchMap: Record<string, any> = {};
       todayPunches.forEach((p: any) => {
         if (!latestPunchMap[p.employee_id]) {
           latestPunchMap[p.employee_id] = p;
         }
+        earliestPunchMap[p.employee_id] = p; // Since ordered DESC, ending value is the earliest punch of any type
         if (p.punch_type === 'IN' || p.punch_type === 'SHOOT_START') {
           firstPunchInMap[p.employee_id] = p; // Since ordered DESC, ending value is the earliest IN punch
         }
@@ -1937,8 +1943,14 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           ? formatTo12Hour(firstPunchInMap[emp.id].punch_time)
           : todayRec?.first_check_in
           ? formatTo12Hour(todayRec.first_check_in)
+          : earliestPunchMap[emp.id]?.punch_time
+          ? formatTo12Hour(earliestPunchMap[emp.id].punch_time)
           : null;
-        let checkOutDisplay: string | null = todayRec?.check_out_formatted ? formatTo12Hour(todayRec.check_out_formatted) : null;
+        let checkOutDisplay: string | null = todayRec?.check_out_formatted 
+          ? formatTo12Hour(todayRec.check_out_formatted) 
+          : latestPunchMap[emp.id]?.punch_type === 'OUT'
+          ? formatTo12Hour(latestPunchMap[emp.id].punch_time)
+          : null;
 
         // In-Office vs Out-of-Office (Shoot) Hours Calculation
         let inOfficeMins = Number(todayRec?.in_office_minutes) || 0;
@@ -1980,7 +1992,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         if (isOnLeave) {
           todayStatus = 'ON_LEAVE';
           onLeaveTodayCount++;
-        } else if (todayRec?.first_check_in || checkInDisplay) {
+        } else if (todayRec?.first_check_in || checkInDisplay || latestPunchMap[emp.id]) {
           presentTodayCount++;
           if (isWfh) wfhTodayCount++;
 
