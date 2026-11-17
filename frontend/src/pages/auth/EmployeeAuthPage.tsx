@@ -329,10 +329,29 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-4 sm:p-6 lg:p-8 selection:bg-teal-500 selection:text-white font-sans text-slate-900">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900">
+
+      {/* IFRAME DOMAIN MASKING DETECTED BANNER */}
+      {typeof window !== 'undefined' && window.self !== window.top && (
+        <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
+          <div className="flex items-center gap-2">
+            <span className="text-base">📍</span>
+            <span>
+              <strong>GPS Blocked by Frame:</strong> You are opening from <code>thrmuniverse.in</code> inside an iframe. Open directly at <strong>hrms.thrmuniverse.in</strong> for full GPS.
+            </span>
+          </div>
+          <a
+            href={window.location.href}
+            target="_top"
+            className="bg-white text-amber-950 font-bold px-3 py-1.5 rounded-md text-xs hover:bg-amber-50 shrink-0 ml-3 shadow-sm transition-transform active:scale-95"
+          >
+            Open Direct Portal ↗
+          </a>
+        </div>
+      )}
 
       {/* Main Container */}
-      <div className="flex-1 flex items-center justify-center">
+      <div className="flex-1 flex items-center justify-center p-4 sm:p-6 lg:p-8">
         <div className="w-full max-w-sm md:max-w-3xl md:grid md:grid-cols-2 bg-white rounded-3xl border border-slate-200/80 shadow-xl overflow-hidden transition-all duration-300">
           {/* DESKTOP BRAND SIDEBAR */}
           <div className="hidden md:flex flex-col justify-between p-8 lg:p-10 bg-gradient-to-br from-teal-50/70 via-slate-50 to-white border-r border-slate-100">

@@ -18,6 +18,18 @@ if (
   window.location.replace(window.location.href.replace('http:', 'https:'));
 }
 
+// Auto break out of iframe if embedded via domain masking (e.g. thrmuniverse.in framing hrms.thrmuniverse.in)
+// Modern browsers (Chrome, Safari, iOS, Android) strictly block Geolocation inside cross-origin frames
+if (typeof window !== 'undefined' && window.self !== window.top) {
+  try {
+    if (window.top) {
+      window.top.location.href = window.location.href;
+    }
+  } catch (err) {
+    console.warn('Unable to auto-navigate top window from iframe:', err);
+  }
+}
+
 /** Check if the URL contains a password-reset action from the email link */
 function getResetToken(): string | null {
   const params = new URLSearchParams(window.location.search);

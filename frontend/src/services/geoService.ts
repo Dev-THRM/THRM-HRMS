@@ -57,6 +57,11 @@ export function formatGpsError(error: any): string {
   
   if (typeof error === 'string') return error;
 
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  if (isInIframe) {
+    return 'GPS is blocked because thrmuniverse.in is embedding this app in an iframe. Tap "Open Direct Portal" or open hrms.thrmuniverse.in directly.';
+  }
+
   if (error.code === 1 || error.name === 'NotAllowedError') {
     return 'Location permission denied by browser. Tap the 🔒 or "aA" icon in your address bar -> Website Settings -> Allow Location.';
   }

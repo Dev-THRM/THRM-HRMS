@@ -257,6 +257,25 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between selection:bg-teal-500 selection:text-white font-sans text-slate-900 pb-16 md:pb-0">
       
+      {/* IFRAME DOMAIN MASKING DETECTED BANNER */}
+      {typeof window !== 'undefined' && window.self !== window.top && (
+        <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
+          <div className="flex items-center gap-2">
+            <span className="text-base">📍</span>
+            <span>
+              <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS inside embedded domain masking frames. Open directly at <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
+            </span>
+          </div>
+          <a
+            href={window.location.href}
+            target="_top"
+            className="bg-white text-amber-950 font-bold px-3 py-1.5 rounded-md text-xs hover:bg-amber-50 shrink-0 ml-3 shadow-sm transition-transform active:scale-95"
+          >
+            Open Direct Portal ↗
+          </a>
+        </div>
+      )}
+
       {/* TOP NAVIGATION BAR */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
