@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import type { AttendanceRecord } from '../types';
 import { authService } from '../services/authService';
 import { getOrCreateDeviceId, getDeviceName } from '../services/deviceService';
-import { getCurrentGpsPosition } from '../services/geoService';
+import { getCurrentGpsPosition, calculateDistance } from '../services/geoService';
 import { API_BASE } from '../config/api';
 import { getTodayISTString } from '../utils/timeUtils';
 import { 
@@ -205,7 +205,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   });
   const [isInOfficeGeofence, setIsInOfficeGeofence] = useState<boolean>(true);
   const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number>(14);
-  const [officeWifiConnected, setOfficeWifiConnected] = useState<boolean>(true);
+  const [officeWifiConnected] = useState<boolean>(true);
 
   // Sync state into localStorage whenever it changes
   const persistState = useCallback((state: {
@@ -411,13 +411,17 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return () => clearInterval(timer);
   }, [punchState, currentWorkMode]);
 
-  const toggleSimulatedLocation = () => {
-    setIsInOfficeGeofence((prev) => {
-      const next = !prev;
-      setCurrentDistanceMeters(next ? 14 : 4850);
-      setOfficeWifiConnected(next);
-      return next;
-    });
+  const toggleSimulatedLocation = async () => {
+    try {
+      const pos = await getCurrentGpsPosition();
+      if (officeInfo.latitude && officeInfo.longitude) {
+        const dist = calculateDistance(pos.latitude, pos.longitude, officeInfo.latitude, officeInfo.longitude);
+        setCurrentDistanceMeters(Math.round(dist));
+        setIsInOfficeGeofence(dist <= officeInfo.radiusMeters);
+      }
+    } catch {
+      // Kept for backward compatibility
+    }
   };
 
   const formatCurrentTime = () => {
@@ -438,15 +442,16 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     isWfh: boolean,
     workMode: WorkMode = 'OFFICE'
   ) => {
-    let latitude = officeInfo.latitude;
-    let longitude = officeInfo.longitude;
+    let latitude: number | undefined;
+    let longitude: number | undefined;
 
     try {
       const pos = await getCurrentGpsPosition();
       latitude = pos.latitude;
       longitude = pos.longitude;
     } catch {
-      // Fallback to configured office coordinates when browser GPS is unavailable
+      // If GPS is unavailable/denied, do NOT fake office coordinates!
+      // The backend policy will either accept Shoot/WFH punches or enforce mandatory GPS.
     }
 
     try {

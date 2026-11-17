@@ -19,7 +19,7 @@ import {
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { getDeviceName } from '../../services/deviceService';
-import { calculateDistance, getCurrentGpsPosition } from '../../services/geoService';
+import { calculateDistance, getCurrentGpsPosition, formatGpsError } from '../../services/geoService';
 import { companyService } from '../../services/companyService';
 import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
@@ -71,10 +71,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const [liveDate, setLiveDate] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
 
-  // Geofence state
+  // Geofence state (real-time device GPS)
   const [isInsideGeofence, setIsInsideGeofence] = useState<boolean>(true);
   const [isLocating, setIsLocating] = useState<boolean>(false);
-  const [calculatedDistance, setCalculatedDistance] = useState<number>(18);
+  const [calculatedDistance, setCalculatedDistance] = useState<number | null>(null);
 
   // Office configuration state (dynamically loaded from company settings)
   const [officeConfig, setOfficeConfig] = useState({
@@ -175,23 +175,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   // Auto-fetch real-time GPS position on component mount or coordinate resolution
   useEffect(() => {
     if (officeConfig.latitude && officeConfig.longitude) {
-      getCurrentGpsPosition()
-        .then((pos) => {
-          const dist = calculateDistance(
-            pos.latitude,
-            pos.longitude,
-            officeConfig.latitude,
-            officeConfig.longitude
-          );
-          const inside = dist <= officeConfig.radiusMeters;
-          setCalculatedDistance(Math.round(dist));
-          if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
-            setIsInsideGeofence(true);
-          } else {
-            setIsInsideGeofence(inside);
-          }
-        })
-        .catch(() => {});
+      fetchLiveGps(true);
     }
   }, [officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.geofenceEnforced]);
 
@@ -220,41 +204,52 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  const fetchLiveGps = async () => {
+  const fetchLiveGps = async (silent = false) => {
     setIsLocating(true);
     try {
       const pos = await getCurrentGpsPosition();
-      const dist = calculateDistance(
-        pos.latitude,
-        pos.longitude,
-        officeConfig.latitude,
-        officeConfig.longitude
-      );
-      const inside = dist <= officeConfig.radiusMeters;
-      setCalculatedDistance(Math.round(dist));
-      setIsInsideGeofence(inside);
-      showToast(inside ? `GPS Locked: In office (${Math.round(dist)}m)` : `GPS Locked: Outside (${Math.round(dist)}m)`);
-    } catch {
-      showToast('GPS unavailable. Simulation mode active.');
+      if (officeConfig.latitude && officeConfig.longitude) {
+        const dist = calculateDistance(
+          pos.latitude,
+          pos.longitude,
+          officeConfig.latitude,
+          officeConfig.longitude
+        );
+        const radius = Number(effectivePolicy?.allowedRadiusMeters ?? officeConfig.radiusMeters) || 50;
+        const inside = dist <= radius;
+        const roundedDist = Math.round(dist);
+        setCalculatedDistance(roundedDist);
+        if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
+          setIsInsideGeofence(true);
+        } else {
+          setIsInsideGeofence(inside);
+        }
+        if (!silent) {
+          showToast(inside ? `GPS Verified: In office (~${roundedDist}m away)` : `GPS Verified: Outside office (~${roundedDist}m away, allowed within ${radius}m)`);
+        }
+      } else {
+        setCalculatedDistance(0);
+        setIsInsideGeofence(true);
+        if (!silent) {
+          showToast('GPS Verified: Location acquired successfully.');
+        }
+      }
+    } catch (err: any) {
+      const friendlyMsg = formatGpsError(err);
+      if (!silent) {
+        showToast(friendlyMsg);
+      }
     } finally {
       setIsLocating(false);
     }
   };
 
-  const toggleLocation = () => {
-    setIsInsideGeofence((prev) => {
-      const next = !prev;
-      setCalculatedDistance(next ? 18 : 380);
-      return next;
-    });
-  };
-
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 2500);
+    setTimeout(() => setToast(null), 3000);
   };
 
-  const handlePunchIn = () => {
+  const handlePunchIn = async () => {
     // If user explicitly chose Shoot mode, bypass geofence check (authorized on-location work)
     if (selectedWorkMode === 'SHOOT') {
       const res = punchIn(false, undefined, 'SHOOT');
@@ -269,13 +264,18 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       return;
     }
 
+    // If distance hasn't been checked yet, trigger real GPS check
+    if (calculatedDistance === null) {
+      await fetchLiveGps(false);
+    }
+
     if (!isInsideGeofence) {
       if (effectivePolicy?.allowWfh) {
         const res = punchIn(true, undefined, 'OFFICE');
         showToast(`${res.message} (Work From Home)`);
         return;
       }
-      showToast('Must be within office premises to punch in, or select On Shoot / Field Work.');
+      showToast(`Must be within office premises to punch in (~${calculatedDistance ?? '?'}m away, allowed ${officeConfig.radiusMeters}m), or select On Shoot / Field Work.`);
       return;
     }
     const res = punchIn(false, undefined, 'OFFICE');
@@ -328,27 +328,32 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             {/* Geofence Status Pill */}
             <div className="flex items-center gap-1">
               <button
-                onClick={toggleLocation}
-                title="Tap to toggle in-office status"
+                onClick={() => fetchLiveGps(false)}
+                disabled={isLocating}
+                title="Tap to verify live GPS location"
                 className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
-                  isInsideGeofence
+                  isLocating
+                    ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : isInsideGeofence
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
                     : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
                 }`}
               >
-                <span className={`w-2 h-2 rounded-full ${isInsideGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
+                <span className={`w-2 h-2 rounded-full ${isLocating ? 'bg-amber-500 animate-ping' : isInsideGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
                 <MapPin className="w-3.5 h-3.5" />
                 <span>
-                  {calculatedDistance > 0
+                  {isLocating
+                    ? 'Acquiring GPS...'
+                    : calculatedDistance !== null
                     ? (isInsideGeofence ? `In Office (~${calculatedDistance}m)` : `Outside (~${calculatedDistance}m)`)
-                    : (isInsideGeofence ? 'In Office' : 'Outside')}
+                    : 'Tap to Check GPS'}
                 </span>
               </button>
 
               <button
-                onClick={fetchLiveGps}
+                onClick={() => fetchLiveGps(false)}
                 disabled={isLocating}
-                title="Check live GPS"
+                title="Refresh live GPS location"
                 className="p-1.5 rounded-full bg-slate-50 hover:bg-slate-100 text-slate-500 border border-slate-200 cursor-pointer transition-colors"
               >
                 <LocateFixed className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin text-teal-600' : ''}`} />
@@ -497,7 +502,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
                       )}
                       <Play className={`w-9 h-9 mb-1.5 ${isInsideGeofence ? 'fill-white' : 'fill-slate-400'}`} />
-                      <span className="tracking-wide">{isInsideGeofence ? 'PUNCH IN' : 'OUTSIDE'}</span>
+                      <span className="tracking-wide">
+                        {isInsideGeofence
+                          ? 'PUNCH IN'
+                          : effectivePolicy?.allowWfh
+                          ? 'PUNCH IN (WFH)'
+                          : 'OUTSIDE OFFICE'}
+                      </span>
                     </button>
                   )}
 
@@ -506,10 +517,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       🎬 Direct Shoot / Field Attendance • 100% active work hours
                     </p>
                   ) : (
-                    <p className={`text-xs font-semibold ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-600'}`}>
-                      {isInsideGeofence
-                        ? `● In office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`
-                        : `● Outside office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`}
+                    <p className={`text-xs font-semibold ${isLocating ? 'text-amber-600' : isInsideGeofence ? 'text-emerald-700' : 'text-rose-600'}`}>
+                      {isLocating
+                        ? '● Verifying real-time GPS distance...'
+                        : calculatedDistance !== null
+                        ? isInsideGeofence
+                          ? `● In office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`
+                          : `● Outside office (~${calculatedDistance}m away, allowed within ${officeConfig.radiusMeters}m)`
+                        : `● Real GPS check required (allowed within ${officeConfig.radiusMeters}m)`}
                     </p>
                   )}
                 </div>
@@ -720,7 +735,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Attendance Status</p>
                 <button
                   type="button"
-                  onClick={fetchLiveGps}
+                  onClick={() => fetchLiveGps(false)}
                   disabled={isLocating}
                   title="Refresh GPS Distance"
                   className="text-[11px] text-teal-600 font-semibold hover:text-teal-700 flex items-center gap-1 cursor-pointer"

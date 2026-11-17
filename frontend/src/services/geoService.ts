@@ -1,6 +1,8 @@
 /**
  * Real-Time GPS Geofencing Service
  * Calculates distance to configured office coordinates and validates geofence boundaries.
+ * Features 2-tier location resolution (High Accuracy Satellite GPS -> Standard Wi-Fi/Cell positioning)
+ * to reliably work indoors on iOS Safari and Android Chrome without timing out.
  */
 
 export interface GeofenceStatus {
@@ -11,6 +13,13 @@ export interface GeofenceStatus {
   isInsideGeofence: boolean;
   officeName: string;
   allowedRadiusMeters: number;
+}
+
+export interface GpsPositionResult {
+  latitude: number;
+  longitude: number;
+  accuracy: number;
+  source?: 'high_accuracy' | 'standard_accuracy';
 }
 
 export const OFFICE_COORDINATES = {
@@ -25,6 +34,7 @@ export const OFFICE_COORDINATES = {
  * Haversine distance in meters
  */
 export function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  if (!lat1 || !lon1 || !lat2 || !lon2) return 0;
   const R = 6371e3; // Earth radius in meters
   const phi1 = (lat1 * Math.PI) / 180;
   const phi2 = (lat2 * Math.PI) / 180;
@@ -40,33 +50,95 @@ export function calculateDistance(lat1: number, lon1: number, lat2: number, lon2
 }
 
 /**
- * Get device GPS location
+ * Helper to produce human-friendly, actionable diagnostic messages for Geolocation errors.
  */
-export function getCurrentGpsPosition(): Promise<{ latitude: number; longitude: number; accuracy: number }> {
+export function formatGpsError(error: any): string {
+  if (!error) return 'Unable to retrieve location. Please check device settings.';
+  
+  if (typeof error === 'string') return error;
+
+  if (error.code === 1 || error.name === 'NotAllowedError') {
+    return 'Location permission denied. Please allow Location access in your browser or phone settings to verify office geofence.';
+  }
+  if (error.code === 2 || error.name === 'PositionUnavailableError') {
+    return 'Location signal unavailable. Please ensure device Location / GPS is turned ON in phone settings.';
+  }
+  if (error.code === 3 || error.name === 'TimeoutExpiredError') {
+    return 'GPS request timed out. Please turn on Wi-Fi or mobile data on your phone to assist indoor positioning.';
+  }
+
+  return error.message || 'Unable to retrieve location. Please ensure location services are enabled.';
+}
+
+/**
+ * Robust device GPS location retriever with 2-tier fallback.
+ * Tier 1: Attempts High Accuracy (Satellite GPS) with 6s timeout.
+ * Tier 2: If indoors or timing out, falls back to Standard Accuracy (Wi-Fi/Cellular positioning with 2m cache).
+ */
+export function getCurrentGpsPosition(): Promise<GpsPositionResult> {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Geolocation is not supported by your browser/device.'));
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      reject(new Error('Geolocation is not supported by your browser or device.'));
       return;
     }
 
+    // Modern mobile browsers require HTTPS (or localhost) for Geolocation
+    if (
+      window.location.protocol === 'http:' &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+    ) {
+      reject(new Error('Geolocation requires a secure connection (HTTPS). Please open this site using https://'));
+      return;
+    }
+
+    // Helper: standard accuracy attempt (uses Wi-Fi / Cell tower triangulation, instant indoors)
+    const fallbackToStandardAccuracy = (primaryError?: any) => {
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: position.coords.accuracy || 25,
+            source: 'standard_accuracy',
+          });
+        },
+        (finalError) => {
+          // If standard accuracy also fails, reject with the most relevant error
+          reject(finalError || primaryError);
+        },
+        {
+          enableHighAccuracy: false,
+          timeout: 10000,
+          maximumAge: 120000, // Accepts recent cached position up to 2 minutes old
+        }
+      );
+    };
+
+    // Tier 1: Try High Accuracy GPS first
     navigator.geolocation.getCurrentPosition(
       (position) => {
         resolve({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
           accuracy: position.coords.accuracy || 10,
+          source: 'high_accuracy',
         });
       },
-      (error) => {
-        // If user denied or desktop without GPS, return error
-        reject(error);
+      (primaryError) => {
+        // If user explicitly denied permission, do not retry
+        if (primaryError && primaryError.code === 1) {
+          reject(primaryError);
+          return;
+        }
+        // If timed out or unavailable indoors, immediately fall back to Tier 2 Standard Accuracy
+        fallbackToStandardAccuracy(primaryError);
       },
       {
         enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 5000,
+        timeout: 6000, // 6 seconds before falling back to Wi-Fi/network
+        maximumAge: 30000, // Accept 30-second recent lock
       }
     );
   });
 }
-
