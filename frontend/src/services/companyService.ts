@@ -549,14 +549,21 @@ export const companyService = {
   /**
    * Get Comprehensive Admin Dashboard Overview (KPIs, live attendance, shift timings, leave ledger)
    */
-  async getCompanyDashboardOverview(companyId: string = 'default'): Promise<{
+  async getCompanyDashboardOverview(companyId: string = 'default', date?: string): Promise<{
     success: boolean;
+    selectedDate?: string;
+    isToday?: boolean;
+    availableDates?: string[];
     kpi?: DashboardKPI;
     roster?: EmployeeRosterItem[];
     message?: string;
   }> {
     try {
-      const response = await fetch(`${API_BASE}/company/dashboard/overview/${encodeURIComponent(companyId)}`);
+      const url = new URL(`${API_BASE}/company/dashboard/overview/${encodeURIComponent(companyId)}`);
+      if (date) {
+        url.searchParams.set('date', date);
+      }
+      const response = await fetch(url.toString());
       const res = await response.json();
       return res;
     } catch {

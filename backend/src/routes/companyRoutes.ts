@@ -1730,8 +1730,38 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         }
       });
 
-      // 3. Fetch today's attendance records in IST
+      // 3. Fetch attendance records for target date (defaults to today in IST)
       const { dateStr, timeStr24, year, month } = getISTDate();
+      const reqDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date)
+        ? req.query.date
+        : null;
+      const targetDate = reqDate || dateStr;
+      const isViewingToday = targetDate === dateStr;
+
+      // Fetch distinct available dates across attendance records, punches, and leaves
+      let availableDates: string[] = [dateStr];
+      try {
+        const [dateRows]: any = await pool.query(
+          `SELECT DISTINCT d_str FROM (
+             SELECT DATE_FORMAT(work_date, '%Y-%m-%d') as d_str FROM attendance_records WHERE work_date IS NOT NULL
+             UNION
+             SELECT DATE_FORMAT(punch_timestamp, '%Y-%m-%d') as d_str FROM attendance_punches WHERE punch_timestamp IS NOT NULL
+             UNION
+             SELECT DATE_FORMAT(start_date, '%Y-%m-%d') as d_str FROM employee_leaves WHERE (company_id = ? OR ? = 'default')
+           ) dates_all
+           WHERE d_str IS NOT NULL
+           ORDER BY d_str DESC
+           LIMIT 90`,
+          [resolvedCompanyId, resolvedCompanyId]
+        );
+        if (dateRows && dateRows.length > 0) {
+          const fetchedDates = dateRows.map((r: any) => r.d_str).filter(Boolean);
+          availableDates = Array.from(new Set([dateStr, targetDate, ...fetchedDates])).sort().reverse();
+        }
+      } catch (err) {
+        console.warn('Could not fetch distinct available dates:', err);
+      }
+
       const [todayRecords]: any = await pool.query(
         `SELECT ar.employee_id, ar.status, 
                 DATE_FORMAT(ar.first_check_in, '%h:%i %p') as check_in_formatted,
@@ -1746,14 +1776,14 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 ar.last_mode_switch_time
          FROM attendance_records ar
          WHERE ar.work_date = ?`,
-        [dateStr]
+        [targetDate]
       );
       const todayRecordMap: Record<string, any> = {};
       todayRecords.forEach((r: any) => {
         todayRecordMap[r.employee_id] = r;
       });
 
-      // 4. Fetch today's punches in IST (both latest for state and earliest for check-in)
+      // 4. Fetch punches for target date in IST
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.work_mode, ap.device_name, ap.distance_from_office_meters,
                 ap.is_remote_exception, 
@@ -1762,7 +1792,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
          FROM attendance_punches ap
          WHERE DATE(ap.punch_timestamp) = ?
          ORDER BY ap.punch_timestamp DESC`,
-        [dateStr]
+        [targetDate]
       );
       const latestPunchMap: Record<string, any> = {};
       const firstPunchInMap: Record<string, any> = {};
@@ -1851,15 +1881,14 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let isHalfDay = false;
         let isWfh = Boolean(latestPunch?.is_remote_exception && latestPunch?.punch_type !== 'SHOOT_START' && latestPunch?.work_mode !== 'SHOOT');
 
-        // Check if employee is on leave today (using IST today date)
-        const todayStr = dateStr;
+        // Check if employee is on leave on targetDate
         const isOnLeave = leaves.some(
-          (l: any) => l.employee_id === emp.id && !l.is_half_day && l.leave_type !== 'HALF_DAY' && todayStr >= l.start_date && todayStr <= l.end_date && l.status === 'APPROVED'
+          (l: any) => l.employee_id === emp.id && !l.is_half_day && l.leave_type !== 'HALF_DAY' && targetDate >= l.start_date && targetDate <= l.end_date && l.status === 'APPROVED'
         );
 
-        // Check if employee has half-day leave for today
+        // Check if employee has half-day leave for targetDate
         const hasHalfDayLeave = leaves.some(
-          (l: any) => l.employee_id === emp.id && (l.is_half_day || l.leave_type === 'HALF_DAY') && todayStr >= l.start_date && todayStr <= l.end_date
+          (l: any) => l.employee_id === emp.id && (l.is_half_day || l.leave_type === 'HALF_DAY') && targetDate >= l.start_date && targetDate <= l.end_date
         );
 
         // Determine clean formatted FIRST check-in of the day in IST
@@ -1879,8 +1908,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let outOfOfficeMins = Number(todayRec?.out_of_office_minutes) || 0;
         const currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
 
-        // If employee is actively clocked in right now, add the live segment to the active mode
-        if ((todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+        // If employee is actively clocked in right now (only for today), add the live segment to the active mode
+        if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
           const refTime = todayRec?.last_mode_switch_time || todayRec?.first_check_in;
           if (refTime) {
             const [rH, rM] = String(refTime).split(':').map(Number);
@@ -2080,6 +2109,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
       res.json({
         success: true,
+        selectedDate: targetDate,
+        isToday: isViewingToday,
+        availableDates,
         kpi: {
           totalEmployees,
           presentToday: presentTodayCount,
@@ -2097,7 +2129,38 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       return;
     }
 
-    res.json({ success: true, kpi: {}, roster: [] });
+    const { dateStr: fallbackToday } = getISTDate();
+    const reqDate = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : null;
+    const targetDate = reqDate || fallbackToday;
+    const isViewingToday = targetDate === fallbackToday;
+    const fallbackDates: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      fallbackDates.push(d.toISOString().slice(0, 10));
+    }
+    if (!fallbackDates.includes(targetDate)) {
+      fallbackDates.unshift(targetDate);
+    }
+    res.json({
+      success: true,
+      selectedDate: targetDate,
+      isToday: isViewingToday,
+      availableDates: fallbackDates,
+      kpi: {
+        totalEmployees: 0,
+        presentToday: 0,
+        onShootToday: 0,
+        onBreakToday: 0,
+        lateToday: 0,
+        halfDaysToday: 0,
+        onLeaveToday: 0,
+        wfhToday: 0,
+        absentToday: 0,
+        onTimeRate: '100%',
+      },
+      roster: [],
+    });
   } catch (err: any) {
     console.error('Company dashboard overview error:', err);
     res.status(500).json({ success: false, message: 'Server error loading admin dashboard.' });
