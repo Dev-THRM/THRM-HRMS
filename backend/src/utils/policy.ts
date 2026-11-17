@@ -122,11 +122,23 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
         ? Boolean(settings.allow_wfh)
         : true;
 
+  const rawTierBreaks = tier?.max_breaks_per_day != null ? Number(tier.max_breaks_per_day) : null;
+  const rawTierMins = tier?.max_break_minutes_total != null ? Number(tier.max_break_minutes_total) : null;
+  const isStaleDefault = rawTierBreaks === 4 && rawTierMins === 90;
+
   const maxBreaksPerDay =
-    Number(tier?.max_breaks_per_day) || Number(settings?.max_breaks_per_day) || 2;
+    settings?.max_breaks_per_day != null && Number(settings.max_breaks_per_day) > 0
+      ? Number(settings.max_breaks_per_day)
+      : (!isStaleDefault && rawTierBreaks != null && rawTierBreaks !== 4)
+      ? rawTierBreaks
+      : 2;
 
   const maxBreakMinutesTotal =
-    Number(tier?.max_break_minutes_total) || Number(settings?.max_break_minutes_total) || 60;
+    settings?.max_break_minutes_total != null && Number(settings.max_break_minutes_total) > 0
+      ? Number(settings.max_break_minutes_total)
+      : (!isStaleDefault && rawTierMins != null && rawTierMins !== 90)
+      ? rawTierMins
+      : 60;
 
   const lunchBreakStart =
     tier?.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) :

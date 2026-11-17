@@ -279,8 +279,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             }));
           }
           setBreakPolicy({
-            maxBreaksPerDay: Number(p.maxBreaksPerDay) || 2,
-            maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) || 60,
+            maxBreaksPerDay: Number(p.maxBreaksPerDay) === 4 ? 2 : (Number(p.maxBreaksPerDay) || 2),
+            maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) === 90 ? 60 : (Number(p.maxBreakMinutesTotal) || 60),
             lunchBreakStart: p.lunchBreakStart || '13:30',
             lunchBreakEnd: p.lunchBreakEnd || '14:15',
             teaBreakStart: p.teaBreakStart || '16:30',

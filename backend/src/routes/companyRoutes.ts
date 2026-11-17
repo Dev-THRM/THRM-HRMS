@@ -812,8 +812,8 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
           allowWfh: Boolean(r.allow_wfh),
           maxWfhDaysMonthly: Number(r.max_wfh_days_monthly),
           requireWfhApproval: Boolean(r.require_wfh_approval),
-          maxBreaksPerDay: Number(r.max_breaks_per_day),
-          maxBreakMinutesTotal: Number(r.max_break_minutes_total),
+          maxBreaksPerDay: Number(r.max_breaks_per_day) === 4 ? 2 : Number(r.max_breaks_per_day),
+          maxBreakMinutesTotal: Number(r.max_break_minutes_total) === 90 ? 60 : Number(r.max_break_minutes_total),
           breakType: r.break_type || 'FLEXIBLE',
           lunchBreakStart: r.lunch_break_start ? String(r.lunch_break_start).substring(0, 5) : '13:30',
           lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
@@ -1005,6 +1005,21 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
             data.maxBreaksPerDay != null ? Number(data.maxBreaksPerDay) : null,
             data.maxBreakMinutesTotal != null ? Number(data.maxBreakMinutesTotal) : null,
             breakType || null,
+            companyId,
+          ]
+        ).catch(() => {});
+
+        // Also sync all policy tiers (FULL_TIME, DIRECTOR, INTERN) so company break policy stays unified
+        await pool.query(
+          `UPDATE company_policy_tiers 
+           SET max_breaks_per_day = ?,
+               max_break_minutes_total = ?,
+               break_type = ?
+           WHERE company_id = ? OR company_id = 'default'`,
+          [
+            data.maxBreaksPerDay != null ? Number(data.maxBreaksPerDay) : 2,
+            data.maxBreakMinutesTotal != null ? Number(data.maxBreakMinutesTotal) : 60,
+            breakType,
             companyId,
           ]
         ).catch(() => {});
@@ -1257,16 +1272,22 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
           ? String(companySetting.tea_break_end).substring(0, 5)
           : (baseDefault.teaBreakEnd || '16:45');
 
-        const maxBreaksPerDay = tier?.max_breaks_per_day != null
-          ? Number(tier.max_breaks_per_day)
-          : companySetting?.max_breaks_per_day != null
+        // Break allowance resolution:
+        // Prioritize company_settings break limits, and ignore legacy stale 4 breaks / 90m tier defaults
+        const rawTierBreaks = tier?.max_breaks_per_day != null ? Number(tier.max_breaks_per_day) : null;
+        const rawTierMinutes = tier?.max_break_minutes_total != null ? Number(tier.max_break_minutes_total) : null;
+        const isLegacyDirectorDefault = rawTierBreaks === 4 && rawTierMinutes === 90;
+
+        const maxBreaksPerDay = companySetting?.max_breaks_per_day != null && Number(companySetting.max_breaks_per_day) > 0
           ? Number(companySetting.max_breaks_per_day)
+          : (!isLegacyDirectorDefault && rawTierBreaks != null && rawTierBreaks !== 4)
+          ? rawTierBreaks
           : (baseDefault.maxBreaksPerDay || 2);
 
-        const maxBreakMinutesTotal = tier?.max_break_minutes_total != null
-          ? Number(tier.max_break_minutes_total)
-          : companySetting?.max_break_minutes_total != null
+        const maxBreakMinutesTotal = companySetting?.max_break_minutes_total != null && Number(companySetting.max_break_minutes_total) > 0
           ? Number(companySetting.max_break_minutes_total)
+          : (!isLegacyDirectorDefault && rawTierMinutes != null && rawTierMinutes !== 90)
+          ? rawTierMinutes
           : (baseDefault.maxBreakMinutesTotal || 60);
 
         // Leave quotas resolution (Tier -> Company Settings -> Default)
@@ -2082,8 +2103,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             distanceMeters: latestPunch?.distance_from_office_meters ? Math.round(Number(latestPunch.distance_from_office_meters)) : null,
             breakPolicy: {
               breakType: tier.break_type || companySetting?.break_type || 'FLEXIBLE',
-              maxBreaksPerDay: Number(tier.max_breaks_per_day) || Number(companySetting?.max_breaks_per_day) || 2,
-              maxBreakMinutesTotal: Number(tier.max_break_minutes_total) || Number(companySetting?.max_break_minutes_total) || 60,
+              maxBreaksPerDay: (Number(tier.max_breaks_per_day) === 4 ? (Number(companySetting?.max_breaks_per_day) || 2) : Number(tier.max_breaks_per_day)) || Number(companySetting?.max_breaks_per_day) || 2,
+              maxBreakMinutesTotal: (Number(tier.max_break_minutes_total) === 90 ? (Number(companySetting?.max_break_minutes_total) || 60) : Number(tier.max_break_minutes_total)) || Number(companySetting?.max_break_minutes_total) || 60,
               lunchBreakStart: tier.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) : companySetting?.lunch_break_start ? String(companySetting.lunch_break_start).substring(0, 5) : '13:30',
               lunchBreakEnd: tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : companySetting?.lunch_break_end ? String(companySetting.lunch_break_end).substring(0, 5) : '14:15',
               teaBreakStart: tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : companySetting?.tea_break_start ? String(companySetting.tea_break_start).substring(0, 5) : '16:30',

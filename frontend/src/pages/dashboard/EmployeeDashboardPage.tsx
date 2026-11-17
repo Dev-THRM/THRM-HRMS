@@ -15,7 +15,6 @@ import {
   X, 
   Calendar,
   Hourglass,
-  Sliders,
   Edit3,
   User,
   Clapperboard
@@ -26,6 +25,7 @@ import { getDeviceName } from '../../services/deviceService';
 import { companyService } from '../../services/companyService';
 import { API_BASE } from '../../config/api';
 import { format12Hour } from '../../utils/timeUtils';
+import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -277,45 +277,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
             </div>
           </div>
 
-          {/* Center Navigation Tabs: Punch Clock vs Dashboard vs Config */}
-          <div className="hidden sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'dashboard'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
-              <span>Dashboard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('punch')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'punch'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 text-teal-600" />
-              <span>Punch Clock</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('config')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'config'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5 text-teal-600" />
-              <span>Company Config</span>
-            </button>
-          </div>
+          {/* Center Navigation Tabs: Dashboard vs Punch Clock vs Config */}
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} />
 
           {/* Right Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -943,38 +906,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       )}
 
       {/* Mobile Bottom Navigation Bar */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 z-40 px-6 py-2.5 flex items-center justify-around shadow-lg">
-        <button
-          type="button"
-          onClick={() => onNavigate('dashboard')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-            currentView === 'dashboard' ? 'text-teal-600' : 'text-slate-400'
-          }`}
-        >
-          <CalendarDays className="w-4 h-4" />
-          <span>Dashboard</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('punch')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-            currentView === 'punch' ? 'text-teal-600' : 'text-slate-400'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>Punch</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('config')}
-          className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-            currentView === 'config' ? 'text-teal-600' : 'text-slate-400'
-          }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Config</span>
-        </button>
-      </nav>
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} />
 
       {/* Subtle Footer */}
       <footer className="text-center text-[11px] text-slate-400 py-3 border-t border-slate-200/60 bg-white hidden sm:block">

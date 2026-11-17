@@ -110,6 +110,13 @@ export async function testDbConnection(): Promise<boolean> {
         AND TIME_TO_SEC(ar.first_check_in) >= 46800
     `).catch(() => {});
 
+    // Auto-repair stale policy tiers break allowances (reset deprecated 4 breaks / 90m to 2 breaks / 60m)
+    await connection.query(`
+      UPDATE company_policy_tiers
+      SET max_breaks_per_day = 2, max_break_minutes_total = 60
+      WHERE max_breaks_per_day = 4 OR max_break_minutes_total = 90
+    `).catch(() => {});
+
     connection.release();
     isDbConnected = true;
     console.log('✅ [MySQL] Connected successfully to database:', process.env.DB_NAME || 'thrm_hrms');

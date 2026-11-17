@@ -7,9 +7,7 @@ import {
   Save, 
   AlertCircle, 
   Crosshair, 
-  CalendarDays, 
   LogOut, 
-  Sliders,
   ShieldCheck,
   CheckCircle2,
   GraduationCap,
@@ -37,6 +35,7 @@ import {
 import { getCurrentGpsPosition } from '../../services/geoService';
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { format12Hour } from '../../utils/timeUtils';
+import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 
 interface CompanyConfigPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -202,8 +201,35 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     try {
       const res = await companyService.updatePolicyTier(companyId, activeTierCode, tierToSave);
       if (res.success && res.tier) {
-        setPolicyTiers((prev) => prev.map((t) => (t.tierCode === activeTierCode ? res.tier! : t)));
+        setPolicyTiers((prev) =>
+          prev.map((t) =>
+            t.tierCode === activeTierCode
+              ? res.tier!
+              : {
+                  ...t,
+                  maxBreaksPerDay: tierToSave.maxBreaksPerDay,
+                  maxBreakMinutesTotal: tierToSave.maxBreakMinutesTotal,
+                  breakType: tierToSave.breakType,
+                  lunchBreakStart: tierToSave.lunchBreakStart,
+                  lunchBreakEnd: tierToSave.lunchBreakEnd,
+                  teaBreakStart: tierToSave.teaBreakStart,
+                  teaBreakEnd: tierToSave.teaBreakEnd,
+                }
+          )
+        );
         setActiveTierData(res.tier);
+        companyService
+          .updateCompanyConfig(companyId, {
+            ...config,
+            maxBreaksPerDay: tierToSave.maxBreaksPerDay,
+            maxBreakMinutesTotal: tierToSave.maxBreakMinutesTotal,
+            breakType: tierToSave.breakType,
+            lunchBreakStart: tierToSave.lunchBreakStart,
+            lunchBreakEnd: tierToSave.lunchBreakEnd,
+            teaBreakStart: tierToSave.teaBreakStart,
+            teaBreakEnd: tierToSave.teaBreakEnd,
+          })
+          .catch(() => {});
         showToast(`Policy for "${res.tier.tierName}" saved successfully!`);
       } else {
         showToast(res.message || 'Failed to save policy tier.', 'error');
@@ -462,44 +488,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           </div>
 
           {/* Navigation Tabs */}
-          <div className="hidden sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => onNavigate('dashboard')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'dashboard'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
-              <span>Dashboard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('punch')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'punch'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5 text-teal-600" />
-              <span>Punch Clock</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('config')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                currentView === 'config'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5 text-teal-600" />
-              <span>Company Config</span>
-            </button>
-          </div>
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} />
 
           {/* Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -1199,6 +1188,15 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     <span className="text-[11px] font-semibold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
                       Allowance: {activeTierData.maxBreaksPerDay ?? 2} Breaks / {activeTierData.maxBreakMinutesTotal ?? 60}m Total
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveActiveTier()}
+                      disabled={isSaving}
+                      className="inline-flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white px-3 py-1 rounded-xl text-[11px] font-semibold shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Save className="w-3 h-3" />
+                      <span>{isSaving ? 'Saving...' : 'Save Breaks'}</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2100,38 +2098,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
-      <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 py-2 px-6 flex items-center justify-around z-40 shadow-lg">
-        <button
-          type="button"
-          onClick={() => onNavigate('dashboard')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
-            currentView === 'dashboard' ? 'text-teal-700' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <CalendarDays className="w-4 h-4" />
-          <span>Dashboard</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('punch')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
-            currentView === 'punch' ? 'text-teal-700' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Clock className="w-4 h-4" />
-          <span>Punch</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('config')}
-          className={`flex flex-col items-center gap-0.5 text-[10px] font-semibold cursor-pointer ${
-            currentView === 'config' ? 'text-teal-700' : 'text-slate-400 hover:text-slate-600'
-          }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Config</span>
-        </button>
-      </nav>
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} />
 
     </div>
   );

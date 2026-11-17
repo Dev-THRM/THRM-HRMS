@@ -11,8 +11,6 @@ import {
   Building2,
   Clock,
   ShieldCheck,
-  Sliders,
-  CalendarDays,
   Crown,
   GraduationCap,
   Sparkles,
@@ -24,6 +22,7 @@ import { getDeviceName } from '../../services/deviceService';
 import { calculateDistance, getCurrentGpsPosition } from '../../services/geoService';
 import { companyService } from '../../services/companyService';
 import { format12Hour } from '../../utils/timeUtils';
+import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 
 interface EmployeePunchPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -121,6 +120,18 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           radiusMeters: res.config!.geofenceRadiusMeters || prev.radiusMeters,
           shiftTiming: `${res.config!.shiftStartTime || '10:30'} – ${res.config!.shiftEndTime || '19:00'}`,
         }));
+        if (res.config!.maxBreaksPerDay) {
+          setEffectivePolicy((prev) => prev ? ({
+            ...prev,
+            maxBreaksPerDay: Number(res.config!.maxBreaksPerDay) || 2,
+            maxBreakMinutesTotal: Number(res.config!.maxBreakMinutesTotal) || 60,
+            breakType: res.config!.breakType || prev.breakType || 'FLEXIBLE',
+            lunchBreakStart: res.config!.lunchBreakStart || prev.lunchBreakStart,
+            lunchBreakEnd: res.config!.lunchBreakEnd || prev.lunchBreakEnd,
+            teaBreakStart: res.config!.teaBreakStart || prev.teaBreakStart,
+            teaBreakEnd: res.config!.teaBreakEnd || prev.teaBreakEnd,
+          }) : null);
+        }
       }
     }).catch(() => {});
 
@@ -128,6 +139,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id, authenticatedEmployee.companyId).then((res) => {
         if (res.success && res.effectivePolicy) {
           const ep = res.effectivePolicy;
+          if (ep.maxBreaksPerDay === 4 && ep.maxBreakMinutesTotal === 90) {
+            ep.maxBreaksPerDay = 2;
+            ep.maxBreakMinutesTotal = 60;
+          }
           setEffectivePolicy(ep);
           setOfficeConfig((prev) => ({
             ...prev,
@@ -294,46 +309,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             </div>
           </div>
 
-          {/* Center Navigation Tabs: Punch Clock vs Dashboard vs Config */}
+          {/* Center Navigation Tabs: Dashboard vs Punch Clock vs Config */}
           {onNavigate && (
-            <div className="hidden sm:inline-flex items-center gap-1 bg-slate-100 p-1 rounded-full text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => onNavigate('dashboard')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                  currentView === 'dashboard'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <CalendarDays className="w-3.5 h-3.5 text-teal-600" />
-                <span>Dashboard</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('punch')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                  currentView === 'punch'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5 text-teal-600" />
-                <span>Punch Clock</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('config')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all cursor-pointer ${
-                  currentView === 'config'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                <Sliders className="w-3.5 h-3.5 text-teal-600" />
-                <span>Company Config</span>
-              </button>
-            </div>
+            <DesktopNavTabs currentView={currentView || 'punch'} onNavigate={onNavigate} />
           )}
 
           {/* Center/Right Controls */}
@@ -810,12 +788,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {effectivePolicy?.breakType === 'FIXED' ? (
                     <>
                       <Clock className="w-3 h-3 text-amber-600" />
-                      <span>{effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
+                      <span>{(effectivePolicy?.maxBreaksPerDay === 4 ? 2 : (effectivePolicy?.maxBreaksPerDay ?? 2))} Breaks / {(effectivePolicy?.maxBreakMinutesTotal === 90 ? 60 : (effectivePolicy?.maxBreakMinutesTotal ?? 60))}m</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-3 h-3 text-amber-600" />
-                      <span>Flexible • {effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
+                      <span>Flexible • {(effectivePolicy?.maxBreaksPerDay === 4 ? 2 : (effectivePolicy?.maxBreaksPerDay ?? 2))} Breaks / {(effectivePolicy?.maxBreakMinutesTotal === 90 ? 60 : (effectivePolicy?.maxBreakMinutesTotal ?? 60))}m</span>
                     </>
                   )}
                 </span>
@@ -920,40 +898,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       {onNavigate && (
-        <nav className="sm:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200/80 z-40 px-6 py-2.5 flex items-center justify-around shadow-lg">
-          <button
-            type="button"
-            onClick={() => onNavigate('dashboard')}
-            className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-              currentView === 'dashboard' ? 'text-teal-600' : 'text-slate-400'
-            }`}
-          >
-            <CalendarDays className="w-4 h-4" />
-            <span>Dashboard</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('punch')}
-            className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-              currentView === 'punch' ? 'text-teal-600' : 'text-slate-400'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Punch Clock</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onNavigate('config')}
-            className={`flex flex-col items-center gap-1 text-[11px] font-bold cursor-pointer ${
-              currentView === 'config' ? 'text-teal-600' : 'text-slate-400'
-            }`}
-          >
-            <Sliders className="w-4 h-4" />
-            <span>Config</span>
-          </button>
-        </nav>
+        <MobileBottomNav currentView={currentView || 'punch'} onNavigate={onNavigate} />
       )}
 
       {/* Floating Toast */}
