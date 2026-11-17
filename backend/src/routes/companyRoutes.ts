@@ -1752,20 +1752,25 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         todayRecordMap[r.employee_id] = r;
       });
 
-      // 4. Fetch today's latest punches for device and distance (in IST)
+      // 4. Fetch today's punches in IST (both latest for state and earliest for check-in)
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.work_mode, ap.device_name, ap.distance_from_office_meters,
                 ap.is_remote_exception, 
-                DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time
+                DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time,
+                ap.punch_timestamp
          FROM attendance_punches ap
          WHERE DATE(ap.punch_timestamp) = ?
          ORDER BY ap.punch_timestamp DESC`,
         [dateStr]
       );
       const latestPunchMap: Record<string, any> = {};
+      const firstPunchInMap: Record<string, any> = {};
       todayPunches.forEach((p: any) => {
         if (!latestPunchMap[p.employee_id]) {
           latestPunchMap[p.employee_id] = p;
+        }
+        if (p.punch_type === 'IN' || p.punch_type === 'SHOOT_START') {
+          firstPunchInMap[p.employee_id] = p; // Since ordered DESC, ending value is the earliest IN punch
         }
       });
 
@@ -1785,14 +1790,14 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         monthlyAttMap[m.employee_id] = m;
       });
 
-      // 6. Fetch approved leaves for this month and year
+      // 6. Fetch approved & pending leaves for this month and year
       const [leaves]: any = await pool.query(
-        `SELECT employee_id, leave_type, is_half_day, days_count, 
+        `SELECT employee_id, leave_type, is_half_day, half_day_session, days_count, status,
                 DATE_FORMAT(start_date, '%Y-%m-%d') as start_date, 
                 DATE_FORMAT(end_date, '%Y-%m-%d') as end_date
          FROM employee_leaves
          WHERE (company_id = ? OR ? = 'default')
-           AND status = 'APPROVED'
+           AND status IN ('APPROVED', 'PENDING')
            AND YEAR(start_date) = ?`,
         [companyId, companyId, year]
       );
@@ -1848,14 +1853,23 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         // Check if employee is on leave today (using IST today date)
         const todayStr = dateStr;
         const isOnLeave = leaves.some(
-          (l: any) => l.employee_id === emp.id && !l.is_half_day && todayStr >= l.start_date && todayStr <= l.end_date
+          (l: any) => l.employee_id === emp.id && !l.is_half_day && l.leave_type !== 'HALF_DAY' && todayStr >= l.start_date && todayStr <= l.end_date && l.status === 'APPROVED'
         );
 
-        // Determine clean formatted check-in & check-out time in IST
-        let checkInDisplay: string | null = latestPunchMap[emp.id]?.punch_time
-          ? formatTo12Hour(latestPunchMap[emp.id].punch_time)
-          : todayRec?.check_in_formatted
+        // Check if employee has half-day leave for today
+        const hasHalfDayLeave = leaves.some(
+          (l: any) => l.employee_id === emp.id && (l.is_half_day || l.leave_type === 'HALF_DAY') && todayStr >= l.start_date && todayStr <= l.end_date
+        );
+
+        // Determine clean formatted FIRST check-in of the day in IST
+        // Prioritize first_check_in from attendance_records or the first IN punch of the day.
+        // NEVER use a break resume punch (latest punch) as the check-in time!
+        let checkInDisplay: string | null = todayRec?.check_in_formatted
           ? formatTo12Hour(todayRec.check_in_formatted)
+          : firstPunchInMap[emp.id]?.punch_time
+          ? formatTo12Hour(firstPunchInMap[emp.id].punch_time)
+          : todayRec?.first_check_in
+          ? formatTo12Hour(todayRec.first_check_in)
           : null;
         let checkOutDisplay: string | null = todayRec?.check_out_formatted ? formatTo12Hour(todayRec.check_out_formatted) : null;
 
@@ -1903,7 +1917,6 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           presentTodayCount++;
           if (isWfh) wfhTodayCount++;
 
-          // Check if late (first_check_in > shift_start + grace_period)
           const grace = Number(tier.grace_period_minutes) || 15;
           const [shH, shM] = shiftStart.split(':').map(Number);
           const shiftStartMin = shH * 60 + shM;
@@ -1924,16 +1937,28 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             checkInMin = cinH * 60 + cinM;
           }
 
-          if (checkInMin > shiftStartMin + grace) {
+          // Afternoon / 2nd-Half Arrival threshold: 1:00 PM (13:00 / 780 mins)
+          const afternoonHalfDayCutoff = 13 * 60; // 1:00 PM
+          const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
+
+          // Determine Half Day vs Late:
+          // A. If employee has an active half-day leave for today -> HALF_DAY
+          // B. If employee checked in during the afternoon session (>= 1:00 PM) for second half -> HALF_DAY
+          // C. If employee already has status 'HALF_DAY' -> HALF_DAY
+          // D. If employee completed work and total_work_minutes < min_full_day_hours -> HALF_DAY
+          if (
+            hasHalfDayLeave ||
+            todayRec?.status === 'HALF_DAY' ||
+            (checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
+            (todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin)
+          ) {
+            isHalfDay = true;
+            isLate = false; // Half Day is NOT late arrival
+            halfDaysTodayCount++;
+          } else if (checkInMin > 0 && checkInMin > shiftStartMin + grace) {
+            // Full-day morning arrival: late arrival applies only if arrived past morning shift_start + grace
             isLate = true;
             lateTodayCount++;
-          }
-
-          // Check if half day (work minutes < min_full_day_hours * 60)
-          const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
-          if (todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin) {
-            isHalfDay = true;
-            halfDaysTodayCount++;
           }
 
           if (latestPunch?.punch_type === 'BREAK_START') {

@@ -101,6 +101,15 @@ export async function testDbConnection(): Promise<boolean> {
         AND TIME_TO_SEC(ar.first_check_in) <= (TIME_TO_SEC(IFNULL(e.shift_start, IFNULL(t.shift_start_time, '10:30:00'))) + (IFNULL(t.grace_period_minutes, 15) * 60))
     `).catch(() => {});
 
+    // Auto-correct status if marked LATE for employees who took Half Day (punch in >= 13:00 / 1:00 PM)
+    await connection.query(`
+      UPDATE attendance_records ar
+      SET ar.status = 'HALF_DAY'
+      WHERE ar.status = 'LATE'
+        AND ar.first_check_in IS NOT NULL
+        AND TIME_TO_SEC(ar.first_check_in) >= 46800
+    `).catch(() => {});
+
     connection.release();
     isDbConnected = true;
     console.log('✅ [MySQL] Connected successfully to database:', process.env.DB_NAME || 'thrm_hrms');

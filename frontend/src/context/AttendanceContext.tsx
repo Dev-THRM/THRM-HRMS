@@ -341,9 +341,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           }));
           setTodayPunches(formatted);
 
-          // The first IN punch of the day (chronologically) is the clock-in anchor.
+          // The first IN / SHOOT_START punch of the day (chronologically) is the clock-in anchor.
           const chronological = [...data.punches].reverse();
-          const firstIn = chronological.find((x: any) => x.type === 'IN');
+          const firstIn = chronological.find((x: any) => x.type === 'IN' || x.type === 'SHOOT_START');
+          const anchorTime = data.firstCheckIn || firstIn?.time;
 
           // Determine state from the most-recent punch
           const latest = data.punches[0];
@@ -354,28 +355,28 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             } else if (latest.type === 'SHOOT_END') {
               setCurrentWorkMode('OFFICE');
             }
-            if (firstIn) {
-              setClockInTime(firstIn.time);
-              if (firstIn.rawTimestamp) {
-                const dbTs = new Date(firstIn.rawTimestamp).getTime();
-                setClockInTimestamp(dbTs);
-                setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
-              }
+            if (anchorTime) {
+              setClockInTime(anchorTime);
+            }
+            if (firstIn?.rawTimestamp) {
+              const dbTs = new Date(firstIn.rawTimestamp).getTime();
+              setClockInTimestamp(dbTs);
+              setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
             }
           } else if (latest.type === 'BREAK_START') {
             setPunchState('ON_BREAK');
-            if (firstIn) {
-              setClockInTime(firstIn.time);
-              if (firstIn.rawTimestamp) {
-                const dbTs = new Date(firstIn.rawTimestamp).getTime();
-                setClockInTimestamp(dbTs);
-                setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
-              }
+            if (anchorTime) {
+              setClockInTime(anchorTime);
+            }
+            if (firstIn?.rawTimestamp) {
+              const dbTs = new Date(firstIn.rawTimestamp).getTime();
+              setClockInTimestamp(dbTs);
+              setElapsedSeconds(Math.max(0, Math.floor((Date.now() - dbTs) / 1000)));
             }
           } else if (latest.type === 'OUT') {
             setPunchState('CLOCKED_OUT');
             setClockOutTime(latest.time);
-            if (firstIn) setClockInTime(firstIn.time);
+            if (anchorTime) setClockInTime(anchorTime);
             if (firstIn?.rawTimestamp && latest.rawTimestamp) {
               const worked = Math.max(0, Math.floor(
                 (new Date(latest.rawTimestamp).getTime() - new Date(firstIn.rawTimestamp).getTime()) / 1000

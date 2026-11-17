@@ -298,7 +298,25 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
       // Maintain daily attendance_records in IST
       const recordId = `rec-${employeeId}-${dateStr}`;
-      const recordStatus = isWfh ? 'WFH' : 'PRESENT';
+      let recordStatus = isWfh ? 'WFH' : 'PRESENT';
+
+      if (getDbStatus()) {
+        const [leaveRows]: any = await pool.query(
+          `SELECT id, is_half_day, leave_type FROM employee_leaves 
+           WHERE employee_id = ? AND ? BETWEEN start_date AND end_date AND (is_half_day = 1 OR leave_type = 'HALF_DAY')
+           LIMIT 1`,
+          [employeeId, dateStr]
+        );
+        if (leaveRows && leaveRows.length > 0) {
+          recordStatus = 'HALF_DAY';
+        } else {
+          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM), it's a second-half half day
+          const [cinH] = timeStr24.split(':').map(Number);
+          if (cinH >= 13) {
+            recordStatus = 'HALF_DAY';
+          }
+        }
+      }
 
       if (punchType === 'IN') {
         const initWorkMode = effectiveWorkMode;
@@ -309,7 +327,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE 
             first_check_in = IFNULL(first_check_in, VALUES(first_check_in)), 
-            status = VALUES(status), 
+            status = IF(status = 'HALF_DAY' OR status = 'ON_LEAVE', status, VALUES(status)), 
             current_work_mode = VALUES(current_work_mode),
             last_mode_switch_time = IFNULL(last_mode_switch_time, VALUES(last_mode_switch_time)),
             approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
@@ -512,7 +530,8 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
 
       const [recRows]: any = await pool.query(
         `SELECT first_check_in, last_check_out, in_office_minutes, out_of_office_minutes, current_work_mode, last_mode_switch_time, total_break_minutes, total_work_minutes,
-                approval_status, approval_type, approved_by, approved_at
+                approval_status, approval_type, approved_by, approved_at,
+                DATE_FORMAT(first_check_in, '%h:%i %p') as check_in_formatted
          FROM attendance_records
          WHERE employee_id = ? AND work_date = ? LIMIT 1`,
         [employeeId, dateStr]
@@ -567,6 +586,7 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
       res.json({
         success: true,
         punches: rows || [],
+        firstCheckIn: recRows && recRows.length > 0 ? (recRows[0].check_in_formatted || recRows[0].first_check_in) : null,
         inOfficeMinutes: inOfficeMins,
         outOfOfficeMinutes: outOfOfficeMins,
         totalWorkMinutes: inOfficeMins + outOfOfficeMins,
