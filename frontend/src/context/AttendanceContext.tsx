@@ -443,7 +443,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     deviceId: string,
     deviceName: string,
     isWfh: boolean,
-    workMode: WorkMode = 'OFFICE'
+    workMode: WorkMode = 'OFFICE',
+    reason?: string,
+    customApprovalType?: string
   ) => {
     let latitude: number | undefined;
     let longitude: number | undefined;
@@ -471,6 +473,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           deviceId,
           deviceName,
           isWfh,
+          reason,
+          approvalType: customApprovalType,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -488,7 +492,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // 1. Punch In
-  const punchIn = (isRemote = false, _note?: string, workMode: WorkMode = 'OFFICE') => {
+  const punchIn = (isRemote = false, note?: string, workMode: WorkMode = 'OFFICE', customApprovalType?: string) => {
     const timeStr = formatCurrentTime();
     const nowTs = Date.now();
     const emp = authService.getStoredEmployee();
@@ -542,9 +546,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       todayPunches: updatedPunches,
     });
 
-    if ((effectiveRemote || isShoot) && !isDirector) {
+    if ((effectiveRemote || isShoot || note) && !isDirector) {
       setApprovalStatus('PENDING');
-      setApprovalType(isShoot ? 'SHOOT' : 'WFH');
+      setApprovalType(customApprovalType || (isShoot ? 'SHOOT' : (effectiveRemote ? 'WFH' : 'OUT_OF_OFFICE')));
     } else {
       setApprovalStatus('APPROVED');
       setApprovalType(isShoot ? 'SHOOT' : (effectiveRemote ? 'WFH' : 'NONE'));
@@ -552,7 +556,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
     // Record to Backend API / MySQL
     if (emp) {
-      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, effectiveRemote, workMode);
+      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, effectiveRemote, workMode, note, customApprovalType);
     }
 
     return {
@@ -617,7 +621,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   // 3. Switch to Shoot / Field Work
-  const startShootWork = () => {
+  const startShootWork = (reason?: string) => {
     const timeStr = formatCurrentTime();
     const nowTs = Date.now();
     const emp = authService.getStoredEmployee();
@@ -630,7 +634,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       id: `p-${nowTs}`,
       type: 'SHOOT_START',
       workMode: 'SHOOT',
-      label: 'Switched to Shoot / Field',
+      label: reason ? `Switched to Shoot (${reason})` : 'Switched to Shoot / Field',
       time: timeStr,
       location: 'Heading to On-Location Shoot',
       verified: true,
@@ -660,7 +664,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
 
     if (emp) {
-      void sendPunchToServer(emp.id, 'SHOOT_START', deviceId, deviceName, false, 'SHOOT');
+      void sendPunchToServer(emp.id, 'SHOOT_START', deviceId, deviceName, false, 'SHOOT', reason, 'SHOOT');
     }
   };
 

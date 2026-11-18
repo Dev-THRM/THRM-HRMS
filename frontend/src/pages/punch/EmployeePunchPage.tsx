@@ -14,7 +14,9 @@ import {
   Crown,
   GraduationCap,
   Sparkles,
-  Clapperboard
+  Clapperboard,
+  X,
+  AlertCircle
 } from 'lucide-react';
 import { useAttendance } from '../../context/useAttendance';
 import type { AuthenticatedEmployee } from '../../services/authService';
@@ -23,6 +25,7 @@ import { calculateDistance, getCurrentGpsPosition, formatGpsError } from '../../
 import { companyService } from '../../services/companyService';
 import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
+import { API_BASE } from '../../config/api';
 
 interface EmployeePunchPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -70,6 +73,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const [liveTime, setLiveTime] = useState<string>('');
   const [liveDate, setLiveDate] = useState<string>('');
   const [toast, setToast] = useState<string | null>(null);
+
+  // Reason Modal State (for outside geofence / shoot / GPS offline punches)
+  const [isReasonModalOpen, setIsReasonModalOpen] = useState<boolean>(false);
+  const [reasonCategory, setReasonCategory] = useState<'SHOOT' | 'MEETING' | 'WFH' | 'GPS_ISSUE' | 'FIELD_WORK'>('SHOOT');
+  const [reasonText, setReasonText] = useState<string>('');
+  const [reasonError, setReasonError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<'PUNCH_IN' | 'SWITCH_SHOOT' | null>(null);
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
 
   // Geofence state (real-time device GPS)
   const [isInsideGeofence, setIsInsideGeofence] = useState<boolean>(true);
@@ -170,7 +181,17 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
         }
       }).catch(() => {});
     }
-  }, [authenticatedEmployee.id, authenticatedEmployee.companyId]);
+    if (isDirectorAdmin) {
+      fetch(`${API_BASE}/attendance/pending-approvals`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data && data.success) {
+            setPendingApprovalsCount(data.totalPending || 0);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [authenticatedEmployee.id, authenticatedEmployee.companyId, isDirectorAdmin]);
 
   // Auto-fetch real-time GPS position on component mount or coordinate resolution
   useEffect(() => {
@@ -249,41 +270,94 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     setTimeout(() => setToast(null), 3000);
   };
 
+  const isDirectorUser = Boolean(
+    isDirectorAdmin ||
+    authenticatedEmployee?.role === 'ADMIN' ||
+    (authenticatedEmployee as any)?.policyTierCode === 'DIRECTOR' ||
+    authenticatedEmployee?.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
+    (authenticatedEmployee as any)?.designation?.toLowerCase().includes('director') ||
+    (effectivePolicy && !effectivePolicy.geofenceEnforced)
+  );
+
   const handlePunchIn = async () => {
-    // If user explicitly chose Shoot mode, bypass geofence check (authorized on-location work)
-    if (selectedWorkMode === 'SHOOT') {
-      const res = punchIn(false, undefined, 'SHOOT');
-      showToast(res.message);
-      return;
-    }
-
-    const isDirectorUser =
-      isDirectorAdmin ||
-      (authenticatedEmployee?.role === 'ADMIN') ||
-      ((authenticatedEmployee as any)?.policyTierCode === 'DIRECTOR') ||
-      authenticatedEmployee?.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-      ((authenticatedEmployee as any)?.designation && (authenticatedEmployee as any).designation.toLowerCase().includes('director')) ||
-      (effectivePolicy && !effectivePolicy.geofenceEnforced);
-
-    // If employee tier has geofence exemption (e.g. Director)
+    // If director, punch in immediately with no prompts
     if (isDirectorUser) {
-      const res = punchIn(false, undefined, 'OFFICE');
+      const mode = selectedWorkMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+      const res = punchIn(false, undefined, mode);
       showToast(`${res.message} (Leadership Geofence Exempt)`);
       return;
     }
 
-    // If distance hasn't been checked yet, trigger real GPS check
-    if (calculatedDistance === null) {
-      await fetchLiveGps(false);
-    }
-
-    if (!isInsideGeofence) {
-      const res = punchIn(true, undefined, 'OFFICE');
-      showToast(`${res.message} (Recorded Outside Geofence)`);
+    // If regular employee selected SHOOT mode: prompt for shoot details
+    if (selectedWorkMode === 'SHOOT') {
+      setPendingAction('PUNCH_IN');
+      setReasonCategory('SHOOT');
+      setReasonText('');
+      setReasonError(null);
+      setIsReasonModalOpen(true);
       return;
     }
+
+    // For regular office punch: verify live GPS
+    if (calculatedDistance === null) {
+      await fetchLiveGps(true);
+    }
+
+    // If outside geofence or GPS offline/denied: prompt for reason
+    if (!isInsideGeofence || calculatedDistance === null) {
+      setPendingAction('PUNCH_IN');
+      setReasonCategory(calculatedDistance === null ? 'GPS_ISSUE' : 'FIELD_WORK');
+      setReasonText('');
+      setReasonError(null);
+      setIsReasonModalOpen(true);
+      return;
+    }
+
+    // Inside office geofence: standard verified punch in
     const res = punchIn(false, undefined, 'OFFICE');
     showToast(res.message);
+  };
+
+  const handleSwitchToShoot = () => {
+    if (isDirectorUser) {
+      startShootWork();
+      showToast('Switched to On Shoot / Field Work. Out-of-office hours are active! 🎬');
+      return;
+    }
+    setPendingAction('SWITCH_SHOOT');
+    setReasonCategory('SHOOT');
+    setReasonText('');
+    setReasonError(null);
+    setIsReasonModalOpen(true);
+  };
+
+  const handleReasonSubmit = () => {
+    if (!reasonText.trim()) {
+      setReasonError('Please write the reason or project details before submitting.');
+      return;
+    }
+
+    const categoryNames: Record<string, string> = {
+      SHOOT: '🎬 Shoot / Production',
+      MEETING: '💼 Client Meeting',
+      WFH: '🏠 Work From Home',
+      GPS_ISSUE: '📍 GPS Issue / Offline',
+      FIELD_WORK: '🚗 Other Field Work',
+    };
+
+    const catLabel = categoryNames[reasonCategory] || 'Field Work';
+    const fullReason = `${catLabel} - ${reasonText.trim()}`;
+
+    if (pendingAction === 'SWITCH_SHOOT') {
+      startShootWork(fullReason);
+      showToast(`Switched to Shoot! 🎬 Request dispatched to Director for approval.`);
+    } else {
+      const mode = (reasonCategory === 'SHOOT' || selectedWorkMode === 'SHOOT') ? 'SHOOT' : 'OFFICE';
+      punchIn(true, fullReason, mode, reasonCategory);
+      showToast(`Punch In submitted! 📝 Request dispatched to Director for approval.`);
+    }
+
+    setIsReasonModalOpen(false);
   };
 
   const handlePunchOut = () => {
@@ -342,7 +416,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
           {/* Center Navigation Tabs: Dashboard vs Punch Clock vs Config */}
           {onNavigate && (
-            <DesktopNavTabs currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} />
+            <DesktopNavTabs currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} pendingApprovalsCount={pendingApprovalsCount} />
           )}
 
           {/* Center/Right Controls */}
@@ -514,24 +588,27 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   ) : (
                     <button
                       onClick={handlePunchIn}
-                      disabled={!isInsideGeofence}
-                      className={`relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-lg flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer ${
+                      className={`relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer hover:scale-105 active:scale-95 text-white ${
                         isInsideGeofence
-                          ? 'bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 hover:scale-105 active:scale-95 text-white shadow-teal-600/30'
-                          : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none'
+                          ? 'bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 shadow-teal-600/30'
+                          : 'bg-gradient-to-tr from-amber-600 via-amber-500 to-orange-500 shadow-amber-600/30'
                       }`}
                     >
-                      {isInsideGeofence && (
-                        <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
+                      {isInsideGeofence ? (
+                        <>
+                          <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
+                          <Play className="w-9 h-9 mb-1.5 fill-white" />
+                          <span className="tracking-wide text-lg">PUNCH IN</span>
+                          <span className="text-[10px] font-bold text-teal-100 uppercase tracking-widest mt-0.5">🏢 IN OFFICE</span>
+                        </>
+                      ) : (
+                        <>
+                          <span className="absolute inset-0 rounded-full border-2 border-amber-400/50 animate-ping pointer-events-none" />
+                          <MapPin className="w-8 h-8 mb-1" />
+                          <span className="tracking-wide text-base">PUNCH IN</span>
+                          <span className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">📍 REASON REQUIRED</span>
+                        </>
                       )}
-                      <Play className={`w-9 h-9 mb-1.5 ${isInsideGeofence ? 'fill-white' : 'fill-slate-400'}`} />
-                      <span className="tracking-wide">
-                        {isInsideGeofence
-                          ? 'PUNCH IN'
-                          : effectivePolicy?.allowWfh
-                          ? 'PUNCH IN (WFH)'
-                          : 'OUTSIDE OFFICE'}
-                      </span>
                     </button>
                   )}
 
@@ -621,10 +698,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {currentWorkMode === 'OFFICE' ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        startShootWork();
-                        showToast('Switched to On Shoot / Field Work. Out-of-office hours are active! 🎬');
-                      }}
+                      onClick={handleSwitchToShoot}
                       className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Clapperboard className="w-4 h-4 text-indigo-600" />
@@ -942,9 +1016,140 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
       </main>
 
+      {/* OUTSIDE OFFICE / SHOOT REASON PROMPT MODAL */}
+      {isReasonModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-lg w-full p-5 sm:p-6 shadow-2xl border border-slate-200/90 space-y-4 max-h-[90vh] overflow-y-auto">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white flex items-center justify-center text-lg font-black shadow-xs">
+                  {reasonCategory === 'SHOOT' ? '🎬' : reasonCategory === 'MEETING' ? '💼' : reasonCategory === 'WFH' ? '🏠' : '📍'}
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 leading-snug">
+                    {reasonCategory === 'SHOOT'
+                      ? 'Shoot / Production Details'
+                      : !isInsideGeofence
+                      ? 'Outside Office Attendance'
+                      : 'Punch Reason Required'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Reason required for Director Sneha Dewani & Admin approval
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsReasonModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Category Selector */}
+            <div>
+              <label className="text-xs font-bold text-slate-700 block mb-2">
+                Select Activity Type <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {[
+                  { id: 'SHOOT', label: '🎬 Shoot / Prod', desc: 'On Shoot' },
+                  { id: 'MEETING', label: '💼 Client Meeting', desc: 'Meeting' },
+                  { id: 'WFH', label: '🏠 Work From Home', desc: 'WFH' },
+                  { id: 'GPS_ISSUE', label: '📍 GPS Issue', desc: 'Device Offline' },
+                  { id: 'FIELD_WORK', label: '🚗 Field Work', desc: 'Errands / Scouting' },
+                ].map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => {
+                      setReasonCategory(cat.id as any);
+                      setReasonError(null);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      reasonCategory === cat.id
+                        ? 'border-amber-500 bg-amber-50/80 text-amber-950 font-bold ring-2 ring-amber-400/20'
+                        : 'border-slate-200 hover:border-slate-300 bg-slate-50 text-slate-700 font-medium'
+                    }`}
+                  >
+                    <span className="text-xs block leading-tight">{cat.label}</span>
+                    <span className="text-[10px] text-slate-400 font-normal block mt-0.5">{cat.desc}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Reason Textarea */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-bold text-slate-700">
+                  Specific Reason / Project Details <span className="text-rose-500">*</span>
+                </label>
+                <span className="text-[10px] text-slate-400 font-medium">e.g., Shoot name or client</span>
+              </div>
+              <textarea
+                rows={3}
+                value={reasonText}
+                onChange={(e) => {
+                  setReasonText(e.target.value);
+                  if (reasonError) setReasonError(null);
+                }}
+                placeholder={
+                  reasonCategory === 'SHOOT'
+                    ? 'e.g., Shoot for XYZ Brand at Film City Studio 4'
+                    : reasonCategory === 'MEETING'
+                    ? 'e.g., Client pitch meeting with ABC Brand at Bandra'
+                    : reasonCategory === 'WFH'
+                    ? 'e.g., Authorized WFH for video editing'
+                    : 'e.g., Phone GPS offline, reporting from client office'
+                }
+                className={`w-full p-3 rounded-2xl border text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/20 transition-all ${
+                  reasonError ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200 bg-slate-50 focus:border-amber-500'
+                }`}
+              />
+              {reasonError && (
+                <p className="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3.5 h-3.5" />
+                  <span>{reasonError}</span>
+                </p>
+              )}
+            </div>
+
+            {/* In-App Notification Info Notice */}
+            <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-2xl flex items-start gap-2.5">
+              <span className="text-base shrink-0 mt-0.5">🔔</span>
+              <p className="text-[11px] text-amber-900 leading-relaxed">
+                An <strong>in-app authorization notification</strong> will be sent directly to all <strong>Directors & Admins</strong> with your reason. Once approved, all work hours are counted normally.
+              </p>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setIsReasonModalOpen(false)}
+                className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleReasonSubmit}
+                className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 flex items-center gap-1.5"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Submit Reason & Punch In</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MOBILE BOTTOM NAVIGATION BAR */}
       {onNavigate && (
-        <MobileBottomNav currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} />
+        <MobileBottomNav currentView={currentView || 'punch'} onNavigate={onNavigate} showConfig={isDirectorAdmin} pendingApprovalsCount={pendingApprovalsCount} />
       )}
 
       {/* Floating Toast */}

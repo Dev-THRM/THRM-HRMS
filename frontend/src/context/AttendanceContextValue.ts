@@ -73,9 +73,9 @@ export interface AttendanceContextType {
   toggleSimulatedLocation: () => void;
 
   // Actions
-  punchIn: (isRemote?: boolean, note?: string, workMode?: WorkMode) => { success: boolean; message: string };
+  punchIn: (isRemote?: boolean, note?: string, workMode?: WorkMode, customApprovalType?: string) => { success: boolean; message: string };
   punchOut: () => { success: boolean; message: string };
-  startShootWork: () => void;
+  startShootWork: (reason?: string) => void;
   returnToOffice: () => void;
   startBreak: (breakType?: string) => void;
   resumeFromBreak: () => void;

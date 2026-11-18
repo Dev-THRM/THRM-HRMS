@@ -110,7 +110,8 @@ punchRouter.get('/office', async (req: Request, res: Response) => {
  */
 punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh, workMode } = req.body;
+    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh, workMode, reason, note, approvalType: reqApprovalType } = req.body;
+    const punchReason = (reason || note || '').trim();
 
     if (!employeeId || !punchType) {
       res.status(400).json({ success: false, message: 'Employee ID and Punch Type are required.' });
@@ -252,16 +253,19 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     const { dateStr, timeStr24, timeStr12 } = getISTDate();
 
     let approvalStatus = 'APPROVED';
-    let approvalType = 'NONE';
+    let approvalType = reqApprovalType || 'NONE';
     let approvalToken: string | null = null;
     let approvedBy: string | null = isDirector ? 'Director (Auto-Approved)' : null;
     let approvedAt: Date | null = isDirector ? new Date() : null;
 
-    const isOutOfOfficeAction = isWfh || isShootPunch || punchType === 'SHOOT_START';
+    const isOutOfOfficeAction = isWfh || isShootPunch || punchType === 'SHOOT_START' || isGpsMissing || !isWithinRadius || Boolean(punchReason);
+    let approvalNotes: string | null = punchReason || exceptionReason || null;
+
     if (isOutOfOfficeAction && !isDirector) {
       approvalStatus = 'PENDING';
-      approvalType = isWfh ? 'WFH' : 'SHOOT';
+      approvalType = reqApprovalType || (isShootPunch ? 'SHOOT' : isWfh ? 'WFH' : !isWithinRadius ? 'OUTSIDE_GEOFENCE' : 'GPS_UNAVAILABLE');
       approvalToken = crypto.randomBytes(24).toString('hex');
+      approvalNotes = punchReason || exceptionReason || 'Out of office attendance';
 
       const locInfo = !isGpsMissing
         ? `Lat ${Number(effectiveLat).toFixed(4)}, Lng ${Number(effectiveLng).toFixed(4)} (~${Math.round(distanceMeters)}m from ${policy.officeName})`
@@ -269,7 +273,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
 
       // Dispatch approval email to Director Sneha Dewani
       sendDirectorApprovalEmail({
-        approvalType: approvalType as 'WFH' | 'SHOOT',
+        approvalType: (approvalType === 'WFH' ? 'WFH' : 'SHOOT') as 'WFH' | 'SHOOT',
         employeeName: emp?.name || 'Employee',
         employeeCode: emp?.employee_code || employeeId,
         department: emp?.department || 'Production',
@@ -277,18 +281,20 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         requestDate: dateStr,
         requestTime: timeStr12,
         locationInfo: locInfo,
-        reason: isWfh ? 'Remote Work From Home Punch' : 'Direct On-Location Shoot / Field Work Punch',
+        reason: approvalNotes || undefined,
         approvalToken,
       }).catch((emailErr) => {
         console.error('Failed to send director approval email:', emailErr);
       });
     } else if (isOutOfOfficeAction && isDirector) {
       approvalStatus = 'APPROVED';
-      approvalType = isWfh ? 'WFH' : 'SHOOT';
+      approvalType = reqApprovalType || (isShootPunch ? 'SHOOT' : isWfh ? 'WFH' : 'DIRECTOR_EXEMPT');
+      approvalNotes = punchReason || 'Director Auto-Approved';
     }
 
     // 6. Record Punch to MySQL
     const punchId = `punch-${Date.now()}`;
+    const effectiveExceptionReason = approvalNotes || exceptionReason;
 
     if (getDbStatus()) {
       await pool.query(
@@ -306,7 +312,7 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           distanceMeters,
           isGeofenceVerified,
           isRemoteException ? 1 : 0,
-          exceptionReason,
+          effectiveExceptionReason,
           deviceId || 'unknown',
           deviceName || 'Mobile',
         ]
@@ -339,8 +345,8 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         await pool.query(
           `INSERT INTO attendance_records (
             id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes,
-            approval_status, approval_type, approval_token, approved_by, approved_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)
+            approval_status, approval_type, approval_token, approval_notes, approved_by, approved_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE 
             first_check_in = IFNULL(first_check_in, VALUES(first_check_in)), 
             status = IF(status = 'HALF_DAY' OR status = 'ON_LEAVE', status, VALUES(status)), 
@@ -349,9 +355,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
             approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
             approval_type = VALUES(approval_type),
             approval_token = IFNULL(VALUES(approval_token), approval_token),
+            approval_notes = IFNULL(VALUES(approval_notes), approval_notes),
             approved_by = VALUES(approved_by),
             approved_at = VALUES(approved_at)`,
-          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24, approvalStatus, approvalType, approvalToken, approvedBy, approvedAt]
+          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24, approvalStatus, approvalType, approvalToken, approvalNotes, approvedBy, approvedAt]
         );
       } else if (punchType === 'SHOOT_START') {
         // Switching from Office to Shoot: add previous office segment
@@ -369,16 +376,17 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         await pool.query(
           `INSERT INTO attendance_records (
             id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time,
-            approval_status, approval_type, approval_token, approved_by, approved_at
-          ) VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?, ?, ?, ?, ?, ?)
+            approval_status, approval_type, approval_token, approval_notes, approved_by, approved_at
+          ) VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE 
             in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
             current_work_mode = 'SHOOT',
             last_mode_switch_time = ?,
             approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
             approval_type = 'SHOOT',
-            approval_token = IFNULL(VALUES(approval_token), approval_token)`,
-          [recordId, employeeId, dateStr, timeStr24, timeStr24, approvalStatus, approvalType, approvalToken, approvedBy, approvedAt, segmentMinutes, timeStr24]
+            approval_token = IFNULL(VALUES(approval_token), approval_token),
+            approval_notes = IFNULL(VALUES(approval_notes), approval_notes)`,
+          [recordId, employeeId, dateStr, timeStr24, timeStr24, approvalStatus, approvalType, approvalToken, approvalNotes, approvedBy, approvedAt, segmentMinutes, timeStr24]
         );
       } else if (punchType === 'SHOOT_END') {
         // Returning from Shoot to Office: add previous shoot segment
@@ -509,21 +517,23 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
     const message =
       punchType === 'IN' && effectiveWorkMode === 'SHOOT'
         ? approvalStatus === 'PENDING'
-          ? `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Request dispatched to Director Sneha Dewani for authorization.`
-          : `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on (~${Math.round(distanceMeters)}m from office). Have a great shoot!`
+          ? `Punch In (On Shoot) recorded at ${timeStr12}! 🎬 Request dispatched to Director for authorization.`
+          : `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on. Have a great shoot!`
         : punchType === 'IN' && isWfh
         ? approvalStatus === 'PENDING'
-          ? `Punch In (WFH) successful at ${timeStr12}! 🏠 Request dispatched to Director Sneha Dewani for authorization.`
+          ? `Punch In (WFH) recorded at ${timeStr12}! 🏠 Request dispatched to Director for authorization.`
           : `Punch In (WFH) successful at ${timeStr12}!`
         : punchType === 'IN'
-        ? (isGpsMissing
+        ? (approvalStatus === 'PENDING'
+            ? `Punch In recorded at ${timeStr12}! 📝 Request dispatched to Director for authorization.`
+            : isGpsMissing
             ? `Punch In successful at ${timeStr12}! (📍 Location Service Offline)`
             : !isWithinRadius && !isDirector
             ? `Punch In recorded at ${timeStr12}! (~${Math.round(distanceMeters)}m from office)`
             : `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`)
         : punchType === 'SHOOT_START'
         ? approvalStatus === 'PENDING'
-          ? `Switched to On Shoot / Field Work at ${timeStr12}. Request dispatched to Director Sneha Dewani for authorization! 🎬`
+          ? `Switched to On Shoot / Field Work at ${timeStr12}. Request dispatched to Director for authorization! 🎬`
           : `Switched to On Shoot / Field Work at ${timeStr12}. Out-of-office hours are actively tracked! 🎬`
         : punchType === 'SHOOT_END'
         ? `Returned to Office at ${timeStr12}. Welcome back to base! 🏢`
@@ -1291,6 +1301,7 @@ punchRouter.get('/pending-approvals', async (req: Request, res: Response): Promi
     const [attRows]: any = await pool.query(
       `SELECT ar.id, ar.employee_id, ar.work_date, ar.first_check_in, ar.current_work_mode,
               ar.approval_status, ar.approval_type, ar.approval_token,
+              IFNULL(ar.approval_notes, (SELECT exception_reason FROM attendance_punches ap WHERE ap.employee_id = ar.employee_id AND DATE(ap.punch_timestamp) = ar.work_date ORDER BY ap.punch_timestamp DESC LIMIT 1)) as approval_notes,
               e.name as employee_name, e.employee_code, e.department, e.designation
        FROM attendance_records ar
        JOIN employees e ON ar.employee_id = e.id

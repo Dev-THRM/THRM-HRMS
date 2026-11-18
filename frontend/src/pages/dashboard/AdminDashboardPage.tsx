@@ -209,6 +209,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   useEffect(() => {
     loadDashboardData(true);
+    // Real-time background refresh for in-app director notifications every 15s
+    const pollInterval = setInterval(() => {
+      loadDashboardData(false);
+    }, 15000);
+    return () => clearInterval(pollInterval);
   }, [authenticatedEmployee.companyId]);
 
   // Handle Reset Device Binding
@@ -483,7 +488,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
 
           {/* Navigation View Switcher (Consistent across Dashboard, Punch Clock & Config) */}
-          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} />
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovals.totalPending} />
 
           {/* Quick Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
@@ -575,38 +580,64 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-              {pendingApprovals.attendance.map((att: any) => (
-                <div key={att.id} className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900">{att.employee_name}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold">
-                        {att.approval_type === 'SHOOT' ? '🎬 SHOOT PUNCH' : '🏠 WFH PUNCH'}
-                      </span>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {pendingApprovals.attendance.map((att: any) => {
+                const typeBadge =
+                  att.approval_type === 'SHOOT'
+                    ? { label: '🎬 SHOOT PUNCH', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
+                    : att.approval_type === 'MEETING'
+                    ? { label: '💼 CLIENT MEETING', bg: 'bg-blue-100 text-blue-800 border-blue-200' }
+                    : att.approval_type === 'WFH'
+                    ? { label: '🏠 WFH PUNCH', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                    : att.approval_type === 'GPS_ISSUE' || att.approval_type === 'GPS_UNAVAILABLE'
+                    ? { label: '📍 GPS OFFLINE', bg: 'bg-amber-100 text-amber-800 border-amber-200' }
+                    : { label: '🚗 FIELD WORK', bg: 'bg-orange-100 text-orange-800 border-orange-200' };
+
+                return (
+                  <div key={att.id} className="bg-white border border-amber-200/90 rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-xs">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-black text-slate-900">{att.employee_name}</span>
+                          <span className="text-[11px] text-slate-400 font-medium">({att.employee_code || att.department})</span>
+                        </div>
+                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-md border font-bold ${typeBadge.bg}`}>
+                          {typeBadge.label}
+                        </span>
+                      </div>
+                      
+                      {/* Submitted Employee Reason Prompt Box */}
+                      <div className="mt-2.5 p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-950 font-medium">
+                        <span className="text-[10px] uppercase font-bold text-amber-700 block mb-0.5">Submitted Reason:</span>
+                        <p className="italic font-bold text-slate-800 leading-snug">
+                          "{att.approval_notes || 'Out-of-office attendance'}"
+                        </p>
+                      </div>
+
+                      <p className="text-[11px] text-slate-500 mt-2">
+                        {att.designation} • Check-in: <strong className="text-slate-800">{att.first_check_in || 'Active'}</strong> • {att.work_date}
+                      </p>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {att.designation} • Check-in: {att.first_check_in || 'Active'} • {att.work_date}
-                    </p>
+
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'reject')}
+                        className="px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-rose-50 text-rose-700 hover:text-rose-800 border border-slate-200 hover:border-rose-300 rounded-xl shadow-2xs cursor-pointer transition-all active:scale-95"
+                      >
+                        ✕ Reject
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'approve')}
+                        className="px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-xs cursor-pointer transition-all active:scale-95 flex items-center gap-1"
+                      >
+                        ✓ Authorize Punch
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'approve')}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
-                    >
-                      Approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'reject')}
-                      className="px-2.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
 
               {pendingApprovals.leaves.map((l: any) => (
                 <div key={l.id} className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
@@ -2213,7 +2244,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR (Consistent across Dashboard, Punch Clock & Config) */}
-      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} />
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovals.totalPending} />
     </div>
   );
 };
