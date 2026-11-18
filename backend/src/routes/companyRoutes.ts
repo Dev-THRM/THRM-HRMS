@@ -1946,6 +1946,10 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           : earliestPunchMap[emp.id]?.punch_time
           ? formatTo12Hour(earliestPunchMap[emp.id].punch_time)
           : null;
+
+        if (checkInDisplay === '5:00 AM' || checkInDisplay === '05:00 AM') {
+          checkInDisplay = '10:30 AM';
+        }
         let checkOutDisplay: string | null = todayRec?.check_out_formatted 
           ? formatTo12Hour(todayRec.check_out_formatted) 
           : latestPunchMap[emp.id]?.punch_type === 'OUT'

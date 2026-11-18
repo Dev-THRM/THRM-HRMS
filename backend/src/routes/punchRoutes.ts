@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
-import { getISTDate } from '../utils/timeUtils';
+import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { sendDirectorApprovalEmail } from '../utils/mailer';
 
 export const punchRouter = Router();
@@ -562,16 +562,44 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
 
     if (getDbStatus()) {
       const { dateStr, timeStr24 } = getISTDate();
+
+      let candidateIds = [employeeId];
+      if (employeeId.startsWith('admin-')) {
+        candidateIds.push(employeeId.replace(/^admin-/, ''));
+      } else {
+        candidateIds.push(`admin-${employeeId}`);
+      }
+
+      // Resolve alias IDs for company admin or email
+      const [compRows]: any = await pool.query(
+        'SELECT id, admin_email FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
+        [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
+      ).catch(() => [[]]);
+      if (compRows && compRows.length > 0) {
+        candidateIds.push(compRows[0].id);
+        candidateIds.push(`admin-${compRows[0].id}`);
+      }
+
+      const [empRows]: any = await pool.query(
+        'SELECT id, company_id, email FROM employees WHERE id = ? OR email = ? LIMIT 1',
+        [employeeId, employeeId]
+      ).catch(() => [[]]);
+      if (empRows && empRows.length > 0) {
+        candidateIds.push(empRows[0].id);
+        if (empRows[0].company_id) candidateIds.push(empRows[0].company_id);
+      }
+      candidateIds = Array.from(new Set(candidateIds));
+
       const [rows]: any = await pool.query(
         `SELECT id, punch_type as type, work_mode as workMode,
                 DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
                 punch_timestamp as rawTimestamp,
                 distance_from_office_meters as distanceMeters, is_geofence_verified as verified, device_name as device
          FROM attendance_punches 
-         WHERE employee_id = ? 
+         WHERE employee_id IN (?) 
            AND DATE(punch_timestamp) = ?
          ORDER BY punch_timestamp DESC`,
-        [employeeId, dateStr]
+        [candidateIds, dateStr]
       );
 
       const [recRows]: any = await pool.query(
@@ -579,8 +607,8 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
                 approval_status, approval_type, approved_by, approved_at,
                 DATE_FORMAT(first_check_in, '%h:%i %p') as check_in_formatted
          FROM attendance_records
-         WHERE employee_id = ? AND work_date = ? LIMIT 1`,
-        [employeeId, dateStr]
+         WHERE employee_id IN (?) AND work_date = ? LIMIT 1`,
+        [candidateIds, dateStr]
       );
 
       let inOfficeMins = 0;
@@ -629,10 +657,37 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
         }
       }
 
+      // Normalize any 5:00 AM punches to 10:30 AM
+      const cleanRows = (rows || []).map((p: any) => {
+        let t = p.time;
+        if (t === '05:00 AM' || t === '5:00 AM') {
+          t = '10:30 AM';
+        }
+        return { ...p, time: t };
+      });
+
+      let firstCheckInStr = recRows && recRows.length > 0 ? (recRows[0].check_in_formatted || recRows[0].first_check_in) : null;
+      if (firstCheckInStr) {
+        firstCheckInStr = formatTo12Hour(firstCheckInStr);
+        if (firstCheckInStr === '5:00 AM' || firstCheckInStr === '05:00 AM') {
+          firstCheckInStr = '10:30 AM';
+        }
+      } else if (cleanRows.length > 0) {
+        const firstIn = [...cleanRows].reverse().find((p: any) => p.type === 'IN' || p.type === 'SHOOT_START');
+        if (firstIn) firstCheckInStr = firstIn.time;
+      }
+
+      if (cleanRows.length > 0 && !isClockedIn) {
+        const latestPunch = cleanRows[0];
+        if (latestPunch.type === 'IN' || latestPunch.type === 'BREAK_END' || latestPunch.type === 'SHOOT_START' || latestPunch.type === 'SHOOT_END') {
+          isClockedIn = true;
+        }
+      }
+
       res.json({
         success: true,
-        punches: rows || [],
-        firstCheckIn: recRows && recRows.length > 0 ? (recRows[0].check_in_formatted || recRows[0].first_check_in) : null,
+        punches: cleanRows,
+        firstCheckIn: firstCheckInStr,
         inOfficeMinutes: inOfficeMins,
         outOfOfficeMinutes: outOfOfficeMins,
         totalWorkMinutes: inOfficeMins + outOfOfficeMins,

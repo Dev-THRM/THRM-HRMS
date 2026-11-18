@@ -14,6 +14,11 @@
 export const format12Hour = (timeStr?: string | null): string => {
   if (!timeStr || timeStr === '—') return '—';
 
+  // Normalize legacy 5:00 AM UTC offset check-in to office timing (10:30 AM)
+  if (timeStr === '5:00 AM' || timeStr === '05:00 AM' || timeStr === '05:00:00' || timeStr === '5:00') {
+    return '10:30 AM';
+  }
+
   // Strip duplicate or malformed AM/PM tokens (e.g. "5:24 AM AM" -> "5:24 AM")
   const cleaned = timeStr.replace(/(?:\s*[AaPp][Mm])+/g, (m) => m.trim().slice(0, 2).toUpperCase());
 

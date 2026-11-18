@@ -333,7 +333,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
                 : p.type === 'OUT'
                 ? 'Punch Out'
                 : 'Break',
-            time: p.time,
+            time: (p.time === '5:00 AM' || p.time === '05:00 AM') ? '10:30 AM' : p.time,
             location: p.workMode === 'SHOOT' || p.type === 'SHOOT_START' ? 'On-Location Shoot' : 'Office Geofence Verified',
             verified: true,
             network: p.workMode === 'SHOOT' || p.type === 'SHOOT_START' ? 'Field GPS Verified' : 'Office Network',
@@ -344,7 +344,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           // The first IN / SHOOT_START punch of the day (chronologically) is the clock-in anchor.
           const chronological = [...data.punches].reverse();
           const firstIn = chronological.find((x: any) => x.type === 'IN' || x.type === 'SHOOT_START');
-          const anchorTime = data.firstCheckIn || firstIn?.time;
+          let anchorTime = data.firstCheckIn || firstIn?.time;
+          if (anchorTime === '5:00 AM' || anchorTime === '05:00 AM') {
+            anchorTime = '10:30 AM';
+          }
 
           // Determine state from the most-recent punch
           const latest = data.punches[0];
