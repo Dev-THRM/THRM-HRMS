@@ -168,6 +168,75 @@ export interface AdminDashboardOverview {
   roster: EmployeeRosterItem[];
 }
 
+export interface MonthDayPunch {
+  id: string;
+  time: string;
+  type: string;
+  workMode: string;
+  distanceMeters: number | null;
+  verified: boolean;
+  device: string | null;
+  reason: string | null;
+}
+
+export interface MonthDayAttendance {
+  dayNumber: number;
+  date: string;
+  dayOfWeek: number;
+  dayOfWeekShort: string;
+  status: 'PRESENT' | 'ABSENT' | 'ON_LEAVE' | 'HALF_DAY' | 'WEEK_OFF' | 'SHOOT' | 'UPCOMING';
+  statusBadgeLabel: string;
+  isToday: boolean;
+  isPast: boolean;
+  isFuture: boolean;
+  isSunday: boolean;
+  isLate: boolean;
+  isShoot: boolean;
+  hasPunchError: boolean;
+  firstCheckIn: string | null;
+  lastCheckOut: string | null;
+  totalWorkMinutes: number;
+  inOfficeMinutes: number;
+  outOfOfficeMinutes: number;
+  approvalStatus: string | null;
+  approvalType: string | null;
+  approvalNotes: string | null;
+  punches: MonthDayPunch[];
+}
+
+export interface MonthlyAttendanceSummary {
+  daysPresent: number;
+  daysAbsent: number;
+  shootDays: number;
+  leaveDays: number;
+  halfDays: number;
+  weekOffs: number;
+  totalWorkHours: number;
+  inOfficeHours: number;
+  shootHours: number;
+  avgDailyHours: number;
+  onTimeRate: string;
+  pendingRegularizationCount: number;
+}
+
+export interface MonthlyAttendanceResponse {
+  success: boolean;
+  year: number;
+  month: number;
+  monthName: string;
+  employee: {
+    id: string;
+    name: string;
+    employeeCode: string;
+    department: string;
+    designation: string;
+    email?: string;
+  };
+  days: MonthDayAttendance[];
+  summary: MonthlyAttendanceSummary;
+  message?: string;
+}
+
 export interface PolicyTier {
   id?: string;
   companyId?: string;
@@ -628,6 +697,44 @@ export const companyService = {
       return res;
     } catch {
       return { success: false, message: 'Could not delete leave record.' };
+    }
+  },
+
+  /**
+   * Fetch complete monthly attendance calendar & day ledger for employee or director
+   */
+  async getMonthlyAttendance(employeeId: string, year?: number, month?: number): Promise<MonthlyAttendanceResponse> {
+    try {
+      const url = new URL(`${API_BASE}/attendance/month/${encodeURIComponent(employeeId)}`);
+      if (year) url.searchParams.set('year', String(year));
+      if (month) url.searchParams.set('month', String(month));
+      const response = await fetch(url.toString());
+      const res = await response.json();
+      return res;
+    } catch {
+      return {
+        success: false,
+        year: year || new Date().getFullYear(),
+        month: month || (new Date().getMonth() + 1),
+        monthName: '',
+        employee: { id: employeeId, name: '', employeeCode: '', department: '', designation: '' },
+        days: [],
+        summary: {
+          daysPresent: 0,
+          daysAbsent: 0,
+          shootDays: 0,
+          leaveDays: 0,
+          halfDays: 0,
+          weekOffs: 0,
+          totalWorkHours: 0,
+          inOfficeHours: 0,
+          shootHours: 0,
+          avgDailyHours: 0,
+          onTimeRate: '100%',
+          pendingRegularizationCount: 0,
+        },
+        message: 'Could not connect to attendance service.'
+      };
     }
   },
 };

@@ -34,6 +34,7 @@ import {
 } from '../../services/companyService';
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
+import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
@@ -72,7 +73,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'personal'>('roster');
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -87,6 +88,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Detail Modal State
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRosterItem | null>(null);
+  const [modalTab, setModalTab] = useState<'snapshot' | 'calendar'>('snapshot');
 
   // Record Leave Modal State
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
@@ -244,6 +246,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     } catch {
       showToast('Could not reset device binding.', 'error');
     }
+  };
+
+  const handleOpenEmployeeDetails = (emp: EmployeeRosterItem) => {
+    setSelectedEmployee(emp);
+    setModalTab('snapshot');
   };
 
   // Handle Record Leave / Half-Day
@@ -1066,6 +1073,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   {leaves.length}
                 </span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('personal')}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'personal'
+                    ? 'border-[#0D9488] text-teal-700 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Calendar className="w-4 h-4 text-cyan-600" />
+                <span className="hidden sm:inline">My Personal Calendar</span>
+                <span className="sm:hidden">My Calendar</span>
+                <span className="ml-0.5 sm:ml-1 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-cyan-50 text-cyan-700 border border-cyan-200">
+                  Personal
+                </span>
+              </button>
             </div>
           </div>
 
@@ -1330,7 +1354,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <tr
                               key={emp.id}
                               className="hover:bg-slate-50/60 transition-colors cursor-pointer group"
-                              onClick={() => setSelectedEmployee(emp)}
+                              onClick={() => handleOpenEmployeeDetails(emp)}
                             >
                               {/* 1. Employee Info */}
                               <td className="py-3.5 px-4">
@@ -1428,7 +1452,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => setSelectedEmployee(emp)}
+                                    onClick={() => handleOpenEmployeeDetails(emp)}
                                     className="px-2.5 py-1 text-xs font-medium rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
                                   >
                                     Details
@@ -1451,7 +1475,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       return (
                         <div
                           key={emp.id}
-                          onClick={() => setSelectedEmployee(emp)}
+                          onClick={() => handleOpenEmployeeDetails(emp)}
                           className="bg-white rounded-xl border border-slate-200/90 p-3.5 shadow-2xs hover:border-teal-300 transition-all cursor-pointer active:scale-[0.99]"
                         >
                           {/* Card Top: Employee Info + Status Badge */}
@@ -1863,6 +1887,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               )}
             </div>
           )}
+
+          {/* 6.5 TAB 4: MY PERSONAL ATTENDANCE CALENDAR (DIRECTOR PERSONAL VIEW) */}
+          {activeTab === 'personal' && (
+            <div className="p-3 sm:p-6 bg-slate-950/5">
+              <MonthlyAttendanceCalendar
+                employeeId={authenticatedEmployee.id}
+                employeeName={authenticatedEmployee.name}
+                isDirectorView={true}
+                onRefreshParent={() => loadDashboardData(false)}
+              />
+            </div>
+          )}
         </div>
       </main>
 
@@ -2008,10 +2044,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {/* 8. MODAL: EMPLOYEE COMPLETE DETAILS DRAWER */}
       {selectedEmployee && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-slate-200/80 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
+          <div className={`bg-white rounded-2xl ${modalTab === 'calendar' ? 'max-w-4xl' : 'max-w-xl'} w-full p-6 shadow-xl border border-slate-200/80 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto transition-all`}>
             
             {/* Header */}
-            <div className="flex items-start justify-between pb-4 border-b border-slate-200">
+            <div className="flex items-start justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-teal-100 text-teal-800 font-bold text-base flex items-center justify-center">
                   {selectedEmployee.name
@@ -2040,178 +2076,215 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               </button>
             </div>
 
-            {/* Profile Grid */}
-            <div className="mt-5 space-y-4 text-xs">
-              
-              {/* Shift & Policy */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                  <Clock className="w-4 h-4 text-teal-600" />
-                  <span>Workplace Policy & Shift Timings</span>
-                </h4>
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Configured Shift</span>
-                    <span className="font-mono font-bold text-slate-800">
-                      {format12Hour(selectedEmployee.shiftStart)} - {format12Hour(selectedEmployee.shiftEnd)}
+            {/* Modal Subtabs */}
+            <div className="flex items-center gap-2 mt-4 pb-2 border-b border-slate-200">
+              <button
+                type="button"
+                onClick={() => setModalTab('snapshot')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                  modalTab === 'snapshot'
+                    ? 'bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                📊 Today & Shift Snapshot
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab('calendar')}
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
+                  modalTab === 'calendar'
+                    ? 'bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs'
+                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                }`}
+              >
+                📅 Monthly Attendance Calendar
+              </button>
+            </div>
+
+            {modalTab === 'calendar' ? (
+              <div className="mt-4">
+                <MonthlyAttendanceCalendar
+                  employeeId={selectedEmployee.id}
+                  employeeName={selectedEmployee.name}
+                  isDirectorView={true}
+                  onRefreshParent={() => loadDashboardData(false)}
+                />
+              </div>
+            ) : (
+              /* Profile Grid */
+              <div className="mt-5 space-y-4 text-xs">
+                
+                {/* Shift & Policy */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-teal-600" />
+                    <span>Workplace Policy & Shift Timings</span>
+                  </h4>
+                  <div className="grid grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Configured Shift</span>
+                      <span className="font-mono font-bold text-slate-800">
+                        {format12Hour(selectedEmployee.shiftStart)} - {format12Hour(selectedEmployee.shiftEnd)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Assigned Tier</span>
+                      <span className="font-semibold text-slate-800">{selectedEmployee.tierName}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Monthly WFH Allowed</span>
+                      <span className="font-semibold text-slate-800">
+                        {selectedEmployee.monthlyMetrics.maxWfhAllowed} days / month
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Contact</span>
+                      <span className="font-semibold text-slate-800 block truncate">{selectedEmployee.email}</span>
+                      {selectedEmployee.phone ? (
+                        <span className="font-mono text-[11px] text-teal-700 block">{selectedEmployee.phone}</span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400 italic block">No phone added</span>
+                      )}
+                    </div>
+                    <div className="col-span-2 pt-1.5 border-t border-slate-200/60">
+                      <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
+                          🍱 Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
+                          ☕ Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
+                        </span>
+                        <span className="text-[10px] text-slate-500 font-medium">
+                          ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Today's Punch Information */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      <Calendar className="w-4 h-4 text-teal-600" />
+                      <span>Attendance Snapshot • {isToday ? 'Today' : formatDateOption(selectedDate)}</span>
+                    </h4>
+                    {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate)}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-2 pt-1">
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">First Check-In</span>
+                      <span className="font-mono font-bold text-teal-700">
+                        {format12Hour(selectedEmployee.todayAttendance.checkIn)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Last Check-Out</span>
+                      <span className="font-mono font-bold text-slate-700">
+                        {format12Hour(selectedEmployee.todayAttendance.checkOut)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Hours Logged</span>
+                      <span className="font-bold text-slate-900">
+                        {selectedEmployee.todayAttendance.hoursWorked}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">Break Time</span>
+                      <span className="font-mono font-bold text-amber-700">
+                        {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
+                    <div className="bg-white p-2 rounded-lg border border-slate-200/70">
+                      <span className="text-slate-400 text-[10px] block font-medium">🏢 In-Office Working Time</span>
+                      <span className="font-mono font-bold text-teal-800 text-xs">
+                        {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
+                      </span>
+                    </div>
+                    <div className="bg-white p-2 rounded-lg border border-slate-200/70">
+                      <span className="text-indigo-600 text-[10px] block font-semibold">🎬 Out-of-Office (Shoot / Field)</span>
+                      <span className="font-mono font-bold text-indigo-700 text-xs">
+                        {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Leave Ledger & Balances Breakdown */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                  <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                    <CalendarDays className="w-4 h-4 text-teal-600" />
+                    <span>Leave Ledger & Quotas (100% Paid Entitlements)</span>
+                  </h4>
+
+                  <div className="grid grid-cols-3 gap-3">
+                    <div className="bg-white p-3 rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-bold text-emerald-700 uppercase block">Casual (CL)</span>
+                      <div className="text-lg font-black text-slate-800 mt-1">
+                        {selectedEmployee.monthlyMetrics.leaveBalance.casual} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.casual} Left</span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.casual}d</span>
+                    </div>
+
+                    <div className="bg-white p-3 rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-bold text-indigo-700 uppercase block">Sick (SL)</span>
+                      <div className="text-lg font-black text-slate-800 mt-1">
+                        {selectedEmployee.monthlyMetrics.leaveBalance.sick} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.sick} Left</span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.sick}d</span>
+                    </div>
+
+                    <div className="bg-white p-3 rounded-lg border border-slate-200">
+                      <span className="text-[10px] font-bold text-blue-700 uppercase block">Paid (PL)</span>
+                      <div className="text-lg font-black text-slate-800 mt-1">
+                        {selectedEmployee.monthlyMetrics.leaveBalance.paid} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.paid} Left</span>
+                      </div>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.paid}d</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between text-xs pt-1">
+                    <span className="text-slate-600">
+                      Half-days this month: <strong>{selectedEmployee.monthlyMetrics.halfDaysCount}</strong>
                     </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Assigned Tier</span>
-                    <span className="font-semibold text-slate-800">{selectedEmployee.tierName}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Monthly WFH Allowed</span>
-                    <span className="font-semibold text-slate-800">
-                      {selectedEmployee.monthlyMetrics.maxWfhAllowed} days / month
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Contact</span>
-                    <span className="font-semibold text-slate-800 block truncate">{selectedEmployee.email}</span>
-                    {selectedEmployee.phone ? (
-                      <span className="font-mono text-[11px] text-teal-700 block">{selectedEmployee.phone}</span>
-                    ) : (
-                      <span className="text-[10px] text-slate-400 italic block">No phone added</span>
+                    {selectedEmployee.monthlyMetrics.leavesTaken.unpaid > 0 && (
+                      <span className="text-rose-600 font-bold">
+                        Loss of Pay (LOP): {selectedEmployee.monthlyMetrics.leavesTaken.unpaid} days
+                      </span>
                     )}
                   </div>
-                  <div className="col-span-2 pt-1.5 border-t border-slate-200/60">
-                    <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                        🍱 Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
-                        ☕ Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-medium">
-                        ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Today's Punch Information */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-teal-600" />
-                    <span>Attendance Snapshot • {isToday ? 'Today' : formatDateOption(selectedDate)}</span>
-                  </h4>
-                  {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate)}
                 </div>
 
-                <div className="grid grid-cols-4 gap-2 pt-1">
+                {/* Device Security */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
                   <div>
-                    <span className="text-slate-400 text-[10px] block">First Check-In</span>
-                    <span className="font-mono font-bold text-teal-700">
-                      {format12Hour(selectedEmployee.todayAttendance.checkIn)}
-                    </span>
+                    <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      <Smartphone className="w-4 h-4 text-teal-600" />
+                      <span>Registered Device</span>
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {selectedEmployee.registeredDeviceName || 'No permanent device bound yet.'}
+                    </p>
                   </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Last Check-Out</span>
-                    <span className="font-mono font-bold text-slate-700">
-                      {format12Hour(selectedEmployee.todayAttendance.checkOut)}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Hours Logged</span>
-                    <span className="font-bold text-slate-900">
-                      {selectedEmployee.todayAttendance.hoursWorked}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 text-[10px] block">Break Time</span>
-                    <span className="font-mono font-bold text-amber-700">
-                      {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
-                    </span>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
-                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                    <span className="text-slate-400 text-[10px] block font-medium">🏢 In-Office Working Time</span>
-                    <span className="font-mono font-bold text-teal-800 text-xs">
-                      {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
-                    </span>
-                  </div>
-                  <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                    <span className="text-indigo-600 text-[10px] block font-semibold">🎬 Out-of-Office (Shoot / Field)</span>
-                    <span className="font-mono font-bold text-indigo-700 text-xs">
-                      {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Leave Ledger & Balances Breakdown */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                  <CalendarDays className="w-4 h-4 text-teal-600" />
-                  <span>Leave Ledger & Quotas (100% Paid Entitlements)</span>
-                </h4>
-
-                <div className="grid grid-cols-3 gap-3">
-                  <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="text-[10px] font-bold text-emerald-700 uppercase block">Casual (CL)</span>
-                    <div className="text-lg font-black text-slate-800 mt-1">
-                      {selectedEmployee.monthlyMetrics.leaveBalance.casual} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.casual} Left</span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.casual}d</span>
-                  </div>
-
-                  <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="text-[10px] font-bold text-indigo-700 uppercase block">Sick (SL)</span>
-                    <div className="text-lg font-black text-slate-800 mt-1">
-                      {selectedEmployee.monthlyMetrics.leaveBalance.sick} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.sick} Left</span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.sick}d</span>
-                  </div>
-
-                  <div className="bg-white p-3 rounded-lg border border-slate-200">
-                    <span className="text-[10px] font-bold text-blue-700 uppercase block">Paid (PL)</span>
-                    <div className="text-lg font-black text-slate-800 mt-1">
-                      {selectedEmployee.monthlyMetrics.leaveBalance.paid} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.paid} Left</span>
-                    </div>
-                    <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.paid}d</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <span className="text-slate-600">
-                    Half-days this month: <strong>{selectedEmployee.monthlyMetrics.halfDaysCount}</strong>
-                  </span>
-                  {selectedEmployee.monthlyMetrics.leavesTaken.unpaid > 0 && (
-                    <span className="text-rose-600 font-bold">
-                      Loss of Pay (LOP): {selectedEmployee.monthlyMetrics.leavesTaken.unpaid} days
-                    </span>
+                  {selectedEmployee.registeredDeviceName && (
+                    <button
+                      type="button"
+                      onClick={() => handleResetDevice(selectedEmployee.id, selectedEmployee.name)}
+                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
+                    >
+                      Reset Device
+                    </button>
                   )}
                 </div>
               </div>
-
-              {/* Device Security */}
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                    <Smartphone className="w-4 h-4 text-teal-600" />
-                    <span>Registered Device</span>
-                  </h4>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    {selectedEmployee.registeredDeviceName || 'No permanent device bound yet.'}
-                  </p>
-                </div>
-                {selectedEmployee.registeredDeviceName && (
-                  <button
-                    type="button"
-                    onClick={() => handleResetDevice(selectedEmployee.id, selectedEmployee.name)}
-                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
-                  >
-                    Reset Device
-                  </button>
-                )}
-              </div>
-            </div>
+            )}
 
             {/* Modal Footer */}
             <div className="mt-6 pt-3 flex items-center justify-between border-t border-slate-200">

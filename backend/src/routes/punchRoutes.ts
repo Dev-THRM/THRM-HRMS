@@ -880,6 +880,369 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
 });
 
 /**
+ * Monthly Attendance Calendar & Detailed Day Ledger
+ * GET /api/attendance/month/:employeeId?year=2026&month=11
+ */
+punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
+  try {
+    const { employeeId } = req.params;
+    const ist = getISTDate();
+    const targetYear = req.query.year ? Number(req.query.year) : ist.year;
+    const targetMonth = req.query.month ? Number(req.query.month) : ist.month; // 1-12
+
+    let candidateIds = [employeeId];
+    if (employeeId.startsWith('admin-')) {
+      candidateIds.push(employeeId.replace(/^admin-/, ''));
+    } else {
+      candidateIds.push(`admin-${employeeId}`);
+    }
+
+    if (getDbStatus()) {
+      // Resolve alias IDs for company admin or email
+      const [compRows]: any = await pool.query(
+        'SELECT id, admin_email FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
+        [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
+      ).catch(() => [[]]);
+      if (compRows && compRows.length > 0) {
+        candidateIds.push(compRows[0].id);
+        candidateIds.push(`admin-${compRows[0].id}`);
+      }
+
+      const [empRows]: any = await pool.query(
+        'SELECT id, name, employee_code, department, designation, company_id, email FROM employees WHERE id = ? OR email = ? LIMIT 1',
+        [employeeId, employeeId]
+      ).catch(() => [[]]);
+
+      let employeeProfile: any = null;
+      if (empRows && empRows.length > 0) {
+        candidateIds.push(empRows[0].id);
+        if (empRows[0].company_id) candidateIds.push(empRows[0].company_id);
+        employeeProfile = {
+          id: empRows[0].id,
+          name: empRows[0].name,
+          employeeCode: empRows[0].employee_code,
+          department: empRows[0].department,
+          designation: empRows[0].designation,
+          email: empRows[0].email,
+        };
+      } else if (compRows && compRows.length > 0) {
+        employeeProfile = {
+          id: compRows[0].id,
+          name: 'Sneha Dewani',
+          employeeCode: 'DIR-001',
+          department: 'Executive Leadership',
+          designation: 'Director of IT',
+          email: compRows[0].admin_email,
+        };
+      }
+      candidateIds = Array.from(new Set(candidateIds));
+
+      // Month boundaries
+      const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+      const startDateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-01`;
+      const endDateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
+      const todayStr = ist.dateStr;
+
+      // 1. Fetch attendance records for this month
+      const [records]: any = await pool.query(
+        `SELECT id, DATE_FORMAT(work_date, '%Y-%m-%d') as workDate,
+                DATE_FORMAT(first_check_in, '%h:%i %p') as firstCheckInFormatted,
+                DATE_FORMAT(last_check_out, '%h:%i %p') as lastCheckOutFormatted,
+                first_check_in, last_check_out,
+                total_work_minutes, in_office_minutes, out_of_office_minutes,
+                current_work_mode, status, approval_status, approval_type, approval_notes
+         FROM attendance_records
+         WHERE employee_id IN (?) AND work_date BETWEEN ? AND ?
+         ORDER BY work_date ASC`,
+        [candidateIds, startDateStr, endDateStr]
+      );
+      const recordsByDate = new Map<string, any>();
+      for (const r of (records || [])) {
+        recordsByDate.set(r.workDate, r);
+      }
+
+      // 2. Fetch all punches for this month
+      const [punches]: any = await pool.query(
+        `SELECT id, DATE_FORMAT(punch_timestamp, '%Y-%m-%d') as punchDate,
+                DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
+                punch_timestamp, punch_type as type, work_mode as workMode,
+                distance_from_office_meters as distanceMeters,
+                is_geofence_verified as verified,
+                device_name as device,
+                exception_reason as reason
+         FROM attendance_punches
+         WHERE employee_id IN (?) AND DATE(punch_timestamp) BETWEEN ? AND ?
+         ORDER BY punch_timestamp ASC`,
+        [candidateIds, startDateStr, endDateStr]
+      );
+      const punchesByDate = new Map<string, any[]>();
+      for (const p of (punches || [])) {
+        if (!punchesByDate.has(p.punchDate)) {
+          punchesByDate.set(p.punchDate, []);
+        }
+        punchesByDate.get(p.punchDate)!.push(p);
+      }
+
+      // 3. Fetch leaves for this month
+      const [leaves]: any = await pool.query(
+        `SELECT id, leave_type, DATE_FORMAT(start_date, '%Y-%m-%d') as startDate,
+                DATE_FORMAT(end_date, '%Y-%m-%d') as endDate, days_count, reason, status
+         FROM employee_leaves
+         WHERE employee_id IN (?) AND status != 'REJECTED'
+           AND (start_date <= ? AND end_date >= ?)`,
+        [candidateIds, endDateStr, startDateStr]
+      );
+
+      const monthNames = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December'
+      ];
+      const monthName = monthNames[targetMonth - 1] || 'Month';
+
+      const days = [];
+      let daysPresent = 0;
+      let daysAbsent = 0;
+      let shootDays = 0;
+      let leaveDays = 0;
+      let halfDays = 0;
+      let weekOffs = 0;
+      let totalWorkMinutesMonth = 0;
+      let inOfficeMinutesMonth = 0;
+      let outOfOfficeMinutesMonth = 0;
+      let onTimeCount = 0;
+      let totalMarkedDays = 0;
+      let pendingRegularizationCount = 0;
+
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        const dateObj = new Date(Date.UTC(targetYear, targetMonth - 1, d));
+        const dayOfWeek = dateObj.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
+        const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+        const dayOfWeekShort = dayNamesShort[dayOfWeek];
+        const isSunday = dayOfWeek === 0;
+
+        const isToday = dateStr === todayStr;
+        const isPast = dateStr < todayStr;
+        const isFuture = dateStr > todayStr;
+
+        const rec = recordsByDate.get(dateStr);
+        const dayPunches = punchesByDate.get(dateStr) || [];
+
+        // Check if on leave
+        const matchingLeave = (leaves || []).find((l: any) => dateStr >= l.startDate && dateStr <= l.endDate);
+
+        let status: 'PRESENT' | 'ABSENT' | 'ON_LEAVE' | 'HALF_DAY' | 'WEEK_OFF' | 'SHOOT' | 'UPCOMING' = 'UPCOMING';
+        let statusBadgeLabel = 'Upcoming';
+        let isLate = false;
+        let isShoot = false;
+        let hasPunchError = false;
+        let firstCheckIn = rec?.firstCheckInFormatted || null;
+        let lastCheckOut = rec?.lastCheckOutFormatted || null;
+        let totalWorkMinutes = rec ? Number(rec.total_work_minutes) || 0 : 0;
+        let inOfficeMinutes = rec ? Number(rec.in_office_minutes) || 0 : 0;
+        let outOfOfficeMinutes = rec ? Number(rec.out_of_office_minutes) || 0 : 0;
+        let approvalStatus = rec?.approval_status || null;
+        let approvalType = rec?.approval_type || null;
+        let approvalNotes = rec?.approval_notes || null;
+
+        // If punches exist but no attendance record or check-in
+        if (dayPunches.length > 0 && !firstCheckIn) {
+          firstCheckIn = dayPunches[0].time;
+        }
+
+        // Check if shoot punches exist
+        if (outOfOfficeMinutes > 0 || rec?.current_work_mode === 'SHOOT' || dayPunches.some((p: any) => p.workMode === 'SHOOT')) {
+          isShoot = true;
+        }
+
+        // Check if unverified / outside geofence punch
+        if (dayPunches.some((p: any) => !p.verified && p.workMode !== 'SHOOT' && (p.distanceMeters > 150 || p.distanceMeters === null))) {
+          hasPunchError = true;
+        }
+
+        // Check if late (first check-in after 10:45 AM)
+        if (firstCheckIn) {
+          const p0 = dayPunches[0]?.punch_timestamp || rec?.first_check_in;
+          if (p0) {
+            const timeStr = String(p0).includes('T') ? String(p0).split('T')[1] : String(p0).split(' ')[1] || String(p0);
+            if (timeStr > '10:45:00') {
+              isLate = true;
+            }
+          }
+        }
+
+        if (rec) {
+          if (rec.approval_status === 'REJECTED') {
+            status = 'ABSENT';
+            statusBadgeLabel = 'Absent (Rejected)';
+            daysAbsent++;
+          } else if (rec.approval_status === 'PENDING') {
+            pendingRegularizationCount++;
+            if (isShoot) {
+              status = 'SHOOT';
+              statusBadgeLabel = 'On Shoot (Pending)';
+              shootDays++;
+            } else {
+              status = 'PRESENT';
+              statusBadgeLabel = 'Present (Pending)';
+              daysPresent++;
+            }
+          } else if (rec.status === 'HALF_DAY' || (totalWorkMinutes > 0 && totalWorkMinutes < 240 && !isShoot)) {
+            status = 'HALF_DAY';
+            statusBadgeLabel = 'Half Day';
+            halfDays++;
+            daysPresent += 0.5;
+            daysAbsent += 0.5;
+          } else if (isShoot) {
+            status = 'SHOOT';
+            statusBadgeLabel = 'On Shoot';
+            shootDays++;
+            daysPresent++;
+          } else {
+            status = 'PRESENT';
+            statusBadgeLabel = 'Present';
+            daysPresent++;
+          }
+
+          totalWorkMinutesMonth += totalWorkMinutes;
+          inOfficeMinutesMonth += inOfficeMinutes;
+          outOfOfficeMinutesMonth += outOfOfficeMinutes;
+          totalMarkedDays++;
+          if (!isLate) onTimeCount++;
+        } else if (matchingLeave) {
+          if (matchingLeave.leave_type === 'HALF_DAY') {
+            status = 'HALF_DAY';
+            statusBadgeLabel = 'Half Day Leave';
+            halfDays++;
+            leaveDays += 0.5;
+          } else {
+            status = 'ON_LEAVE';
+            statusBadgeLabel = 'On Leave';
+            leaveDays++;
+          }
+        } else if (isSunday) {
+          status = 'WEEK_OFF';
+          statusBadgeLabel = 'Week Off';
+          weekOffs++;
+        } else if (isPast) {
+          status = 'ABSENT';
+          statusBadgeLabel = 'Absent';
+          daysAbsent++;
+        } else if (isToday) {
+          if (dayPunches.length > 0) {
+            status = isShoot ? 'SHOOT' : 'PRESENT';
+            statusBadgeLabel = isShoot ? 'On Shoot' : 'Present Today';
+            daysPresent++;
+          } else {
+            status = 'UPCOMING';
+            statusBadgeLabel = 'Today';
+          }
+        } else {
+          status = 'UPCOMING';
+          statusBadgeLabel = 'Upcoming';
+        }
+
+        days.push({
+          dayNumber: d,
+          date: dateStr,
+          dayOfWeek,
+          dayOfWeekShort,
+          status,
+          statusBadgeLabel,
+          isToday,
+          isPast,
+          isFuture,
+          isSunday,
+          isLate,
+          isShoot,
+          hasPunchError,
+          firstCheckIn,
+          lastCheckOut,
+          totalWorkMinutes,
+          inOfficeMinutes,
+          outOfOfficeMinutes,
+          approvalStatus,
+          approvalType,
+          approvalNotes,
+          punches: dayPunches.map((p: any) => ({
+            id: p.id,
+            time: p.time,
+            type: p.type,
+            workMode: p.workMode,
+            distanceMeters: p.distanceMeters,
+            verified: Boolean(p.verified),
+            device: p.device,
+            reason: p.reason,
+          })),
+        });
+      }
+
+      const totalWorkHours = Number((totalWorkMinutesMonth / 60).toFixed(1));
+      const inOfficeHours = Number((inOfficeMinutesMonth / 60).toFixed(1));
+      const shootHours = Number((outOfOfficeMinutesMonth / 60).toFixed(1));
+      const avgDailyHours = daysPresent > 0 ? Number((totalWorkHours / daysPresent).toFixed(1)) : 0;
+      const onTimeRate = totalMarkedDays > 0 ? `${Math.round((onTimeCount / totalMarkedDays) * 100)}%` : '100%';
+
+      res.json({
+        success: true,
+        year: targetYear,
+        month: targetMonth,
+        monthName,
+        employee: employeeProfile || {
+          id: employeeId,
+          name: 'Employee',
+          employeeCode: 'THRM-EMP',
+          department: 'Staff',
+          designation: 'Team Member',
+        },
+        days,
+        summary: {
+          daysPresent,
+          daysAbsent,
+          shootDays,
+          leaveDays,
+          halfDays,
+          weekOffs,
+          totalWorkHours,
+          inOfficeHours,
+          shootHours,
+          avgDailyHours,
+          onTimeRate,
+          pendingRegularizationCount,
+        },
+      });
+      return;
+    }
+
+    res.json({
+      success: true,
+      year: targetYear,
+      month: targetMonth,
+      monthName: 'November',
+      employee: { id: employeeId, name: 'Employee', designation: 'Staff' },
+      days: [],
+      summary: {
+        daysPresent: 0,
+        daysAbsent: 0,
+        shootDays: 0,
+        leaveDays: 0,
+        halfDays: 0,
+        weekOffs: 0,
+        totalWorkHours: 0,
+        inOfficeHours: 0,
+        shootHours: 0,
+        avgDailyHours: 0,
+        onTimeRate: '100%',
+        pendingRegularizationCount: 0,
+      },
+    });
+  } catch (err: any) {
+    console.error('Get monthly attendance error:', err);
+    res.status(500).json({ success: false, message: 'Server error fetching monthly attendance.' });
+  }
+});
+
+/**
  * One-Click Approval Endpoint for Director Sneha Dewani (from Email Clicks)
  * GET /api/attendance/approval/:token?action=approve|reject
  */

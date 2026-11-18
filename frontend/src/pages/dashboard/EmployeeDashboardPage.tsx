@@ -4,13 +4,11 @@ import {
   CalendarDays, 
   CheckCircle2, 
   MapPin, 
-  Smartphone, 
   Phone,
   Building2, 
   LogOut, 
   Play, 
   Coffee, 
-  ShieldCheck, 
   Send, 
   X, 
   Calendar,
@@ -26,6 +24,7 @@ import { companyService } from '../../services/companyService';
 import { API_BASE } from '../../config/api';
 import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
+import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -42,14 +41,6 @@ interface AttendanceHistoryItem {
   checkOut: string | null;
   totalMinutes: number;
   status: string;
-}
-
-interface AttendanceSummary {
-  daysPresent: number;
-  totalHours: number;
-  avgDailyHours: number;
-  onTimeRate: string;
-  shift: string;
 }
 
 export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
@@ -76,15 +67,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     resumeFromBreak,
   } = useAttendance();
 
-  // History & Summary State
+  // History State
   const [history, setHistory] = useState<AttendanceHistoryItem[]>([]);
-  const [summary, setSummary] = useState<AttendanceSummary>({
-    daysPresent: 0,
-    totalHours: 0,
-    avgDailyHours: 0,
-    onTimeRate: '100%',
-    shift: '09:30 AM – 06:30 PM',
-  });
   const [toast, setToast] = useState<string | null>(null);
 
   // Leave Modal State
@@ -162,22 +146,13 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch History and Summary from Backend API
+  // Fetch History from Backend API
   useEffect(() => {
     fetch(`${API_BASE}/attendance/history/${authenticatedEmployee.id}`)
       .then((res) => res.json())
       .then((data) => {
         if (data.success && Array.isArray(data.history)) {
           setHistory(data.history);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`${API_BASE}/attendance/summary/${authenticatedEmployee.id}`)
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.summary) {
-          setSummary(data.summary);
         }
       })
       .catch(() => {});
@@ -534,209 +509,155 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* Row 3: Monthly KPI Stat Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Days Worked</p>
-            <p className="text-2xl font-black text-slate-900 mt-1">
-              {summary.daysPresent} <span className="text-xs font-normal text-slate-400">days</span>
-            </p>
-            <p className="text-[11px] text-teal-600 font-medium mt-1">This Month</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Logged Hours</p>
-            <p className="text-2xl font-black text-slate-900 mt-1">
-              {summary.totalHours} <span className="text-xs font-normal text-slate-400">hrs</span>
-            </p>
-            <p className="text-[11px] text-slate-400 font-medium mt-1">Approved records</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Daily Average</p>
-            <p className="text-2xl font-black text-slate-900 mt-1">
-              {summary.avgDailyHours} <span className="text-xs font-normal text-slate-400">hrs/day</span>
-            </p>
-            <p className="text-[11px] text-slate-400 font-medium mt-1">Standard 8h target</p>
-          </div>
-
-          <div className="bg-white rounded-3xl border border-slate-200/80 p-5 shadow-xs">
-            <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Punctuality</p>
-            <p className="text-2xl font-black text-emerald-600 mt-1">
-              {summary.onTimeRate}
-            </p>
-            <p className="text-[11px] text-emerald-600 font-medium mt-1">On-Time Arrival</p>
-          </div>
+        {/* Row 3: Interactive Monthly Attendance Calendar & Day Ledger */}
+        <div className="w-full">
+          <MonthlyAttendanceCalendar
+            employeeId={authenticatedEmployee.id}
+            employeeName={authenticatedEmployee.name}
+          />
         </div>
 
-        {/* Row 4: Two-Column Section: Attendance History + Leaves & Office */}
+        {/* Row 4: Two-Column Section: Leaves & Workplace Profile */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           
-          {/* Left Column (8 cols): Recent Attendance History */}
-          <div className="lg:col-span-8 bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 space-y-4">
+          {/* Left Column (6 cols): Leave Balances Card */}
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-base font-bold text-slate-900">Attendance History</h2>
-                <p className="text-xs text-slate-400">Recent check-in and check-out logs</p>
+                <h3 className="text-sm font-bold text-slate-900">Leave Balance & Annual Quota</h3>
+                <p className="text-[11px] text-slate-400">Available paid leave entitlements</p>
               </div>
-              <Calendar className="w-4 h-4 text-slate-400" />
+              <button
+                type="button"
+                onClick={() => setShowLeaveModal(true)}
+                className="px-3.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-bold border border-teal-200 transition-colors cursor-pointer"
+              >
+                + Apply Leave
+              </button>
             </div>
 
-            {history.length === 0 ? (
-              <div className="py-12 text-center space-y-2">
-                <Clock className="w-8 h-8 text-slate-300 mx-auto" />
-                <p className="text-xs font-semibold text-slate-600">No past attendance records yet</p>
-                <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                  Your daily attendance history will be listed here after you record your first punches.
-                </p>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-center">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Casual (CL)</span>
+                <span className="text-xl font-black text-slate-900 mt-1 block">
+                  {effectivePolicy?.leaveBalances?.casual ?? effectivePolicy?.casualLeaveQuota ?? 8}
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium">Days Left</span>
               </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
-                      <th className="pb-3">Date</th>
-                      <th className="pb-3">Check In</th>
-                      <th className="pb-3">Check Out</th>
-                      <th className="pb-3">Hours</th>
-                      <th className="pb-3 text-right">Status</th>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-center">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Sick (SL)</span>
+                <span className="text-xl font-black text-slate-900 mt-1 block">
+                  {effectivePolicy?.leaveBalances?.sick ?? effectivePolicy?.sickLeaveQuota ?? 6}
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium">Days Left</span>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-center">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Paid (PL)</span>
+                <span className="text-xl font-black text-slate-900 mt-1 block">
+                  {effectivePolicy?.leaveBalances?.paid ?? effectivePolicy?.paidLeaveQuota ?? 12}
+                </span>
+                <span className="text-[10px] text-slate-400 font-medium">Days Left</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column (6 cols): Workplace Profile Card */}
+          <div className="lg:col-span-6 bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm font-bold text-slate-900">Workplace Info & Profile</p>
+                <p className="text-[11px] text-slate-400">Policy tier, shifts & phone</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoneDraft(employeePhone || '');
+                  setShowEditProfileModal(true);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-800 bg-teal-50 hover:bg-teal-100 px-2.5 py-1 rounded-xl border border-teal-200 transition-colors cursor-pointer"
+              >
+                <Edit3 className="w-3 h-3" />
+                <span>{employeePhone ? 'Edit Phone' : '+ Add Phone'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-400 text-[10px] block font-bold uppercase">Phone</span>
+                <span className="font-semibold text-slate-800 mt-0.5 block truncate">
+                  {employeePhone || <span className="text-amber-600 font-medium italic text-[11px]">Not provided</span>}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <span className="text-slate-400 text-[10px] block font-bold uppercase">Shift</span>
+                <span className="font-mono font-bold text-slate-800 mt-0.5 block">
+                  {format12Hour(effectivePolicy?.shiftStartTime || '10:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '19:00')}
+                </span>
+              </div>
+              <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 col-span-2 sm:col-span-1">
+                <span className="text-slate-400 text-[10px] block font-bold uppercase">Active Device</span>
+                <span className="font-mono font-bold text-slate-800 mt-0.5 block truncate">
+                  {deviceName}
+                </span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        {/* Row 5: Collapsible / Recent Attendance Logs */}
+        <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-6 space-y-4">
+          <div className="flex items-center justify-between">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">Recent Attendance Logs (Past 30 Days)</h2>
+              <p className="text-xs text-slate-400">Tabular punch history</p>
+            </div>
+            <Calendar className="w-4 h-4 text-slate-400" />
+          </div>
+
+          {history.length === 0 ? (
+            <div className="py-8 text-center space-y-1">
+              <Clock className="w-7 h-7 text-slate-300 mx-auto" />
+              <p className="text-xs font-semibold text-slate-600">No past attendance logs</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase text-[10px] tracking-wider">
+                    <th className="pb-3">Date</th>
+                    <th className="pb-3">Check In</th>
+                    <th className="pb-3">Check Out</th>
+                    <th className="pb-3">Hours</th>
+                    <th className="pb-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {history.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 font-semibold text-slate-800">{item.formattedDate}</td>
+                      <td className="py-3 font-mono text-slate-600">{item.checkIn || '—'}</td>
+                      <td className="py-3 font-mono text-slate-600">{item.checkOut || '—'}</td>
+                      <td className="py-3 font-mono text-slate-800 font-bold">
+                        {item.totalMinutes > 0
+                          ? `${Math.floor(item.totalMinutes / 60)}h ${item.totalMinutes % 60}m`
+                          : '—'}
+                      </td>
+                      <td className="py-3 text-right">
+                        <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                          item.status === 'PRESENT'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}>
+                          {item.status}
+                        </span>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {history.map((item) => (
-                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                        <td className="py-3 font-semibold text-slate-800">{item.formattedDate}</td>
-                        <td className="py-3 font-mono text-slate-600">{item.checkIn || '—'}</td>
-                        <td className="py-3 font-mono text-slate-600">{item.checkOut || '—'}</td>
-                        <td className="py-3 font-mono text-slate-800 font-bold">
-                          {item.totalMinutes > 0
-                            ? `${Math.floor(item.totalMinutes / 60)}h ${item.totalMinutes % 60}m`
-                            : '—'}
-                        </td>
-                        <td className="py-3 text-right">
-                          <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
-                            item.status === 'PRESENT'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : 'bg-amber-50 text-amber-700 border border-amber-200'
-                          }`}>
-                            {item.status}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Right Column (4 cols): Leave Balances & Workplace Details */}
-          <div className="lg:col-span-4 space-y-5">
-            
-            {/* Leave Balances Card */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Leave Balance</h3>
-                  <p className="text-[11px] text-slate-400">Available annual quota</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowLeaveModal(true)}
-                  className="px-3 py-1 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-semibold border border-teal-200 transition-colors cursor-pointer"
-                >
-                  Apply Leave
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-slate-600 font-medium">Casual Leave (CL)</span>
-                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.casual ?? effectivePolicy?.casualLeaveQuota ?? 8} Days</span>
-                </div>
-                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-slate-600 font-medium">Sick Leave (SL)</span>
-                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.sick ?? effectivePolicy?.sickLeaveQuota ?? 6} Days</span>
-                </div>
-                <div className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-slate-600 font-medium">Paid Leave (PL)</span>
-                  <span className="font-bold text-slate-900">{effectivePolicy?.leaveBalances?.paid ?? effectivePolicy?.paidLeaveQuota ?? 12} Days</span>
-                </div>
-              </div>
+                  ))}
+                </tbody>
+              </table>
             </div>
-
-            {/* Workplace Details Card */}
-            <div className="bg-white rounded-3xl border border-slate-200/80 shadow-md p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Workplace Info & Profile</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhoneDraft(employeePhone || '');
-                    setShowEditProfileModal(true);
-                  }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-800 bg-teal-50 hover:bg-teal-100 px-2 py-0.5 rounded-lg border border-teal-200 transition-colors cursor-pointer"
-                >
-                  <Edit3 className="w-3 h-3" />
-                  <span>{employeePhone ? 'Edit Phone' : '+ Add Phone'}</span>
-                </button>
-              </div>
-
-              <div className="space-y-2.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-teal-600" />
-                    Phone
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {employeePhone || <span className="text-amber-600 font-medium italic text-[11px]">Not provided</span>}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                    Office
-                  </span>
-                  <span className="font-semibold text-slate-800 text-right truncate max-w-[180px]">
-                    {effectivePolicy?.office?.name || (effectivePolicy as any)?.officeName || 'THRM Main Office'}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5 text-teal-600" />
-                    Shift
-                  </span>
-                  <span className="font-semibold text-slate-800">
-                    {format12Hour(effectivePolicy?.shiftStartTime || '10:30')} – {format12Hour(effectivePolicy?.shiftEndTime || '19:00')}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    Geofence
-                  </span>
-                  <span className={`font-semibold ${effectivePolicy && !effectivePolicy.geofenceEnforced ? 'text-amber-700' : 'text-emerald-700'}`}>
-                    {effectivePolicy && !effectivePolicy.geofenceEnforced
-                      ? 'Exempt (Flexible Leadership)'
-                      : `${effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters ?? 50}m GPS Geofence`}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Smartphone className="w-3.5 h-3.5 text-teal-600" />
-                    Device
-                  </span>
-                  <span className="font-mono text-slate-600 truncate max-w-[130px]">{deviceName}</span>
-                </div>
-              </div>
-            </div>
-
-          </div>
-
+          )}
         </div>
 
       </main>
