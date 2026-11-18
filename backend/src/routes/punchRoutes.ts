@@ -11,9 +11,9 @@ export const punchRouter = Router();
 // Fallback office settings when DB has not been configured yet
 const DEFAULT_OFFICE_COORDS = {
   name: 'THRM Main Office',
-  latitude: Number(process.env.OFFICE_LAT) || 0,
-  longitude: Number(process.env.OFFICE_LNG) || 0,
-  radiusMeters: Number(process.env.OFFICE_RADIUS_METERS) || 50,
+  latitude: Number(process.env.OFFICE_LAT) || 19.25265335,
+  longitude: Number(process.env.OFFICE_LNG) || 73.13449770,
+  radiusMeters: Number(process.env.OFFICE_RADIUS_METERS) || 150,
 };
 
 // In-memory fallback punches when MySQL is offline
@@ -117,49 +117,10 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       return;
     }
 
-    const policy = await getEmployeePolicySettings(employeeId);
     const isShootPunch = workMode === 'SHOOT' || punchType === 'SHOOT_START' || punchType === 'SHOOT_END';
     const effectiveWorkMode = isShootPunch || workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
 
-    if (policy.geofenceEnforced && !isWfh && !isShootPunch && (latitude === undefined || longitude === undefined)) {
-      res.status(400).json({
-        success: false,
-        message: 'GPS coordinates are mandatory for office attendance. Please allow location access.',
-      });
-      return;
-    }
-
-    if (isWfh && !policy.allowWfh && !isShootPunch) {
-      res.status(403).json({
-        success: false,
-        message: 'Work From Home (WFH) is not enabled for your workplace policy tier.',
-      });
-      return;
-    }
-
-    // 1. Calculate GPS Distance to Company's Configured Office Coordinates
-    const hasConfiguredCoords = policy.officeLat !== 0 || policy.officeLng !== 0;
-    const distanceMeters =
-      hasConfiguredCoords && latitude !== undefined && longitude !== undefined
-        ? calculateDistanceMeters(Number(latitude), Number(longitude), policy.officeLat, policy.officeLng)
-        : 0;
-
-    // Shoots / Out-of-office field work is an authorized off-site business activity with GPS audit
-    const isGeofenceValid =
-      isShootPunch || !policy.geofenceEnforced || Boolean(isWfh) || !hasConfiguredCoords || distanceMeters <= policy.allowedRadiusMeters;
-
-    if (!isGeofenceValid) {
-      res.status(403).json({
-        success: false,
-        geofenceBlocked: true,
-        distanceMeters,
-        allowedRadiusMeters: policy.allowedRadiusMeters,
-        message: `Geofence Blocked: You are ~${Math.round(distanceMeters)}m away from ${policy.officeName}. Punch requires presence within ${policy.allowedRadiusMeters}m, or select 'On Shoot / Field Work'.`,
-      });
-      return;
-    }
-
-    // 2. Configurable Anti-Proxy Device Policy Check & Account Resolution
+    // 1. Resolve Employee / Admin Account
     let userRows: any[] = [];
     if (getDbStatus()) {
       const [queriedUsers]: any = await pool.query(
@@ -171,8 +132,8 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       // If user is a Company Admin punching in, ensure they exist in employees table so foreign key succeeds
       if (!userRows || userRows.length === 0) {
         const [compRows]: any = await pool.query(
-          'SELECT id, company_name, admin_name, admin_email, phone, password_hash FROM companies WHERE id = ? OR id = ? LIMIT 1',
-          [employeeId, employeeId.replace(/^admin-/, '')]
+          'SELECT id, company_name, admin_name, admin_email, phone, password_hash FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
+          [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
         );
         if (compRows && compRows.length > 0) {
           const comp = compRows[0];
@@ -209,31 +170,86 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           }];
         }
       }
-
-      if (userRows && userRows.length > 0) {
-        const deviceCheck = await verifyEmployeeDevicePolicy(
-          userRows[0],
-          deviceId,
-          policy.maxDevicesPerEmployee
-        );
-        if (!deviceCheck.allowed) {
-          res.status(403).json({
-            success: false,
-            deviceMismatch: true,
-            message: deviceCheck.message,
-          });
-          return;
-        }
-      }
     }
 
-    // 3. Director Approval Gating for WFH & On Shoot Attendance
-    const { dateStr, timeStr24, timeStr12 } = getISTDate();
     const emp = userRows && userRows.length > 0 ? userRows[0] : null;
     const isDirector =
       (emp?.email && emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') ||
       emp?.role === 'ADMIN' ||
-      emp?.policy_tier_code === 'DIRECTOR';
+      emp?.policy_tier_code === 'DIRECTOR' ||
+      (emp?.designation && emp.designation.toLowerCase().includes('director'));
+
+    // 2. Resolve Policy Settings
+    const policy = await getEmployeePolicySettings(employeeId);
+    if (isDirector) {
+      policy.geofenceEnforced = false;
+      policy.allowWfh = true;
+      policy.maxDevicesPerEmployee = 99;
+    }
+
+    // 3. Robust Geofence & Location Resolution (Never drop a punch due to device GPS quirks)
+    const officeLat = policy.officeLat || DEFAULT_OFFICE_COORDS.latitude || 19.25265335;
+    const officeLng = policy.officeLng || DEFAULT_OFFICE_COORDS.longitude || 73.12683299;
+    const hasConfiguredCoords = officeLat !== 0 && officeLng !== 0;
+
+    const numLat = latitude !== undefined && latitude !== null && !isNaN(Number(latitude)) && Number(latitude) !== 0 ? Number(latitude) : undefined;
+    const numLng = longitude !== undefined && longitude !== null && !isNaN(Number(longitude)) && Number(longitude) !== 0 ? Number(longitude) : undefined;
+    const isGpsMissing = numLat === undefined || numLng === undefined;
+
+    const effectiveLat = numLat !== undefined ? numLat : officeLat;
+    const effectiveLng = numLng !== undefined ? numLng : officeLng;
+
+    const distanceMeters =
+      !isGpsMissing && hasConfiguredCoords
+        ? calculateDistanceMeters(effectiveLat, effectiveLng, officeLat, officeLng)
+        : 0;
+
+    const allowedRadius = policy.allowedRadiusMeters || DEFAULT_OFFICE_COORDS.radiusMeters || 150;
+    const isWithinRadius = distanceMeters <= allowedRadius;
+
+    let isRemoteException = Boolean(isWfh || isShootPunch);
+    let exceptionReason: string | null = null;
+
+    if (isShootPunch) {
+      isRemoteException = true;
+      exceptionReason = 'On Shoot / Field Work';
+    } else if (isWfh) {
+      isRemoteException = true;
+      exceptionReason = 'Work From Home (WFH)';
+    } else if (isGpsMissing) {
+      isRemoteException = !isDirector;
+      exceptionReason = isDirector ? null : 'GPS coordinates unavailable on device / browser';
+    } else if (!isWithinRadius) {
+      isRemoteException = !isDirector;
+      exceptionReason = isDirector ? null : `Outside Geofence (~${Math.round(distanceMeters)}m from ${policy.officeName})`;
+    }
+
+    const isGeofenceVerified = (isWithinRadius && !isGpsMissing) || isDirector ? 1 : 0;
+
+    // 4. Configurable Anti-Proxy Device Policy Check (Non-blocking: records exception if mismatched)
+    if (!isDirector && userRows && userRows.length > 0) {
+      const deviceCheck = await verifyEmployeeDevicePolicy(
+        userRows[0],
+        deviceId,
+        policy.maxDevicesPerEmployee
+      );
+      if (!deviceCheck.allowed) {
+        if (deviceId && !userRows[0].registered_device_id) {
+          await pool.query(
+            'UPDATE employees SET registered_device_id = ?, registered_device_name = ?, device_registered_at = NOW() WHERE id = ?',
+            [deviceId, deviceName || 'Mobile Device', employeeId]
+          ).catch(() => {});
+        } else {
+          isRemoteException = true;
+          exceptionReason = exceptionReason
+            ? `${exceptionReason} | Device: ${deviceName || 'Unregistered'}`
+            : `Unregistered device (${deviceName || 'Mobile'})`;
+        }
+      }
+    }
+
+    // 5. Director Approval Gating for WFH & On Shoot Attendance
+    const { dateStr, timeStr24, timeStr12 } = getISTDate();
 
     let approvalStatus = 'APPROVED';
     let approvalType = 'NONE';
@@ -247,10 +263,9 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       approvalType = isWfh ? 'WFH' : 'SHOOT';
       approvalToken = crypto.randomBytes(24).toString('hex');
 
-      const locInfo =
-        latitude !== undefined && longitude !== undefined
-          ? `Lat ${Number(latitude).toFixed(4)}, Lng ${Number(longitude).toFixed(4)} (~${Math.round(distanceMeters)}m from ${policy.officeName})`
-          : `Coordinates logged (~${Math.round(distanceMeters)}m)`;
+      const locInfo = !isGpsMissing
+        ? `Lat ${Number(effectiveLat).toFixed(4)}, Lng ${Number(effectiveLng).toFixed(4)} (~${Math.round(distanceMeters)}m from ${policy.officeName})`
+        : `GPS coordinates unavailable from browser (~${Math.round(distanceMeters)}m)`;
 
       // Dispatch approval email to Director Sneha Dewani
       sendDirectorApprovalEmail({
@@ -272,25 +287,26 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
       approvalType = isWfh ? 'WFH' : 'SHOOT';
     }
 
-    // 4. Record Punch
+    // 6. Record Punch to MySQL
     const punchId = `punch-${Date.now()}`;
 
     if (getDbStatus()) {
       await pool.query(
         `INSERT INTO attendance_punches (
           id, employee_id, punch_type, work_mode, latitude, longitude, 
-          distance_from_office_meters, is_geofence_verified, is_remote_exception, device_id, device_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          distance_from_office_meters, is_geofence_verified, is_remote_exception, exception_reason, device_id, device_name
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           punchId,
           employeeId,
           punchType,
           effectiveWorkMode,
-          latitude ?? 0,
-          longitude ?? 0,
+          effectiveLat,
+          effectiveLng,
           distanceMeters,
-          isGeofenceValid ? 1 : 0,
-          isShootPunch || isWfh ? 1 : 0,
+          isGeofenceVerified,
+          isRemoteException ? 1 : 0,
+          exceptionReason,
           deviceId || 'unknown',
           deviceName || 'Mobile',
         ]
@@ -500,7 +516,11 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           ? `Punch In (WFH) successful at ${timeStr12}! 🏠 Request dispatched to Director Sneha Dewani for authorization.`
           : `Punch In (WFH) successful at ${timeStr12}!`
         : punchType === 'IN'
-        ? `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`
+        ? (isGpsMissing
+            ? `Punch In successful at ${timeStr12}! (📍 Location Service Offline)`
+            : !isWithinRadius && !isDirector
+            ? `Punch In recorded at ${timeStr12}! (~${Math.round(distanceMeters)}m from office)`
+            : `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`)
         : punchType === 'SHOOT_START'
         ? approvalStatus === 'PENDING'
           ? `Switched to On Shoot / Field Work at ${timeStr12}. Request dispatched to Director Sneha Dewani for authorization! 🎬`

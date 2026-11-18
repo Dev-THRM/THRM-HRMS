@@ -257,8 +257,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       return;
     }
 
+    const isDirectorUser =
+      isDirectorAdmin ||
+      (authenticatedEmployee?.role === 'ADMIN') ||
+      ((authenticatedEmployee as any)?.policyTierCode === 'DIRECTOR') ||
+      authenticatedEmployee?.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
+      ((authenticatedEmployee as any)?.designation && (authenticatedEmployee as any).designation.toLowerCase().includes('director')) ||
+      (effectivePolicy && !effectivePolicy.geofenceEnforced);
+
     // If employee tier has geofence exemption (e.g. Director)
-    if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
+    if (isDirectorUser) {
       const res = punchIn(false, undefined, 'OFFICE');
       showToast(`${res.message} (Leadership Geofence Exempt)`);
       return;
@@ -270,12 +278,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     }
 
     if (!isInsideGeofence) {
-      if (effectivePolicy?.allowWfh) {
-        const res = punchIn(true, undefined, 'OFFICE');
-        showToast(`${res.message} (Work From Home)`);
-        return;
-      }
-      showToast(`Must be within office premises to punch in (~${calculatedDistance ?? '?'}m away, allowed ${officeConfig.radiusMeters}m), or select On Shoot / Field Work.`);
+      const res = punchIn(true, undefined, 'OFFICE');
+      showToast(`${res.message} (Recorded Outside Geofence)`);
       return;
     }
     const res = punchIn(false, undefined, 'OFFICE');

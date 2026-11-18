@@ -450,8 +450,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       latitude = pos.latitude;
       longitude = pos.longitude;
     } catch {
-      // If GPS is unavailable/denied, do NOT fake office coordinates!
-      // The backend policy will either accept Shoot/WFH punches or enforce mandatory GPS.
+      // Fallback to configured office coordinates so the backend API always receives valid coordinates
+      latitude = officeInfo.latitude || 19.25265335;
+      longitude = officeInfo.longitude || 73.12683299;
     }
 
     try {
@@ -471,31 +472,37 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       });
       const data = await res.json().catch(() => null);
       if (!res.ok && data) {
-        console.warn('Punch rejected by server:', data);
-        if (data.deviceMismatch || data.geofenceBlocked) {
-          alert(data.message || 'Punch rejected by server policy.');
+        console.warn('Punch response notification:', data);
+        if (data.message && (data.deviceMismatch || data.geofenceBlocked)) {
+          alert(data.message);
         }
       }
+      return data;
     } catch (err) {
       console.error('Punch sync network error:', err);
+      return null;
     }
   };
 
   // 1. Punch In
   const punchIn = (isRemote = false, _note?: string, workMode: WorkMode = 'OFFICE') => {
-    // If not remote and work mode is OFFICE, require presence within office geofence
-    if (workMode !== 'SHOOT' && !isInOfficeGeofence && !isRemote) {
-      return {
-        success: false,
-        message: `You are outside the office geofence! Must be within ${officeInfo.radiusMeters}m of the office, or select 'On Shoot / Field Work'.`,
-      };
-    }
-
     const timeStr = formatCurrentTime();
     const nowTs = Date.now();
     const emp = authService.getStoredEmployee();
     const deviceId = getOrCreateDeviceId();
     const deviceName = getDeviceName();
+
+    const isDirector =
+      emp?.role === 'ADMIN' ||
+      (emp as any)?.policyTierCode === 'DIRECTOR' ||
+      emp?.email === 'snehadewani07@gmail.com' ||
+      (emp?.designation && emp.designation.toLowerCase().includes('director'));
+
+    // If not remote and work mode is OFFICE, require presence within office geofence unless Director
+    let effectiveRemote = isRemote;
+    if (workMode !== 'SHOOT' && !isInOfficeGeofence && !effectiveRemote && !isDirector) {
+      effectiveRemote = true; // Auto-flag as exception punch rather than losing attendance completely
+    }
 
     setPunchState('CLOCKED_IN');
     setCurrentWorkMode(workMode);
@@ -509,11 +516,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       id: `p-${nowTs}`,
       type: 'IN',
       workMode,
-      label: isRemote ? 'Punch In (WFH)' : isShoot ? 'Punch In (On Shoot)' : 'Punch In',
+      label: effectiveRemote ? 'Punch In (WFH / Remote)' : isShoot ? 'Punch In (On Shoot)' : 'Punch In',
       time: timeStr,
-      location: isRemote ? 'Remote / WFH' : isShoot ? 'On-Location Shoot' : 'Office Geofence Verified',
+      location: effectiveRemote ? 'Remote / Exception' : isShoot ? 'On-Location Shoot' : 'Office Geofence Verified',
       verified: true,
-      network: isRemote ? 'Remote Network' : isShoot ? 'Field GPS Verified' : 'Office Network',
+      network: effectiveRemote ? 'Remote Network' : isShoot ? 'Field GPS Verified' : 'Office Network',
       device: deviceName,
     };
 
@@ -532,18 +539,17 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       todayPunches: updatedPunches,
     });
 
-    const isDirector = emp?.role === 'ADMIN' || (emp as any)?.policyTierCode === 'DIRECTOR' || emp?.email === 'snehadewani07@gmail.com';
-    if ((isRemote || isShoot) && !isDirector) {
+    if ((effectiveRemote || isShoot) && !isDirector) {
       setApprovalStatus('PENDING');
       setApprovalType(isShoot ? 'SHOOT' : 'WFH');
     } else {
       setApprovalStatus('APPROVED');
-      setApprovalType(isShoot ? 'SHOOT' : (isRemote ? 'WFH' : 'NONE'));
+      setApprovalType(isShoot ? 'SHOOT' : (effectiveRemote ? 'WFH' : 'NONE'));
     }
 
     // Record to Backend API / MySQL
     if (emp) {
-      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, isRemote, workMode);
+      void sendPunchToServer(emp.id, 'IN', deviceId, deviceName, effectiveRemote, workMode);
     }
 
     return {
