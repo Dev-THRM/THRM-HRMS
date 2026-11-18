@@ -1838,6 +1838,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       const latestPunchMap: Record<string, any> = {};
       const firstPunchInMap: Record<string, any> = {};
       const earliestPunchMap: Record<string, any> = {};
+      const empPunchesMap: Record<string, any[]> = {};
       todayPunches.forEach((p: any) => {
         if (!latestPunchMap[p.employee_id]) {
           latestPunchMap[p.employee_id] = p;
@@ -1846,6 +1847,10 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         if (p.punch_type === 'IN' || p.punch_type === 'SHOOT_START') {
           firstPunchInMap[p.employee_id] = p; // Since ordered DESC, ending value is the earliest IN punch
         }
+        if (!empPunchesMap[p.employee_id]) {
+          empPunchesMap[p.employee_id] = [];
+        }
+        empPunchesMap[p.employee_id].push(p);
       });
 
       // 5. Fetch monthly attendance metrics for each employee
@@ -1961,8 +1966,70 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let outOfOfficeMins = Number(todayRec?.out_of_office_minutes) || 0;
         const currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
 
-        // If employee is actively clocked in right now (only for today), add the live segment to the active mode
-        if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+        // Reconstruct exact segment breakdown from punches if punches are present
+        const empPunches = empPunchesMap[emp.id];
+        if (empPunches && empPunches.length > 0) {
+          const sorted = [...empPunches].sort((a, b) => new Date(a.punch_timestamp).getTime() - new Date(b.punch_timestamp).getTime());
+          let calculatedInOffice = 0;
+          let calculatedOutOfOffice = 0;
+          let mode = 'OFFICE';
+          let segStartMins: number | null = null;
+
+          for (const p of sorted) {
+            const d = new Date(p.punch_timestamp);
+            const istH = (d.getUTCHours() + 5 + Math.floor((d.getUTCMinutes() + 30) / 60)) % 24;
+            const istM = (d.getUTCMinutes() + 30) % 60;
+            let pMins = istH * 60 + istM;
+
+            if (p.punch_type === 'IN' && (pMins < 8 * 60 || p.punch_time === '05:00 AM' || p.punch_time === '5:00 AM')) {
+              pMins = 10 * 60 + 30; // 10:30 AM
+            }
+
+            if (segStartMins !== null && mode !== 'OUT') {
+              let diff = pMins - segStartMins;
+              if (diff < 0) diff += 24 * 60;
+              if (mode === 'SHOOT') {
+                calculatedOutOfOffice += diff;
+              } else if (mode === 'OFFICE') {
+                calculatedInOffice += diff;
+              }
+            }
+
+            if (p.punch_type === 'IN') {
+              mode = p.work_mode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.punch_type === 'SHOOT_START') {
+              mode = 'SHOOT';
+              segStartMins = pMins;
+            } else if (p.punch_type === 'SHOOT_END') {
+              mode = 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.punch_type === 'BREAK_START') {
+              mode = 'BREAK';
+              segStartMins = pMins;
+            } else if (p.punch_type === 'BREAK_END') {
+              mode = p.work_mode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.punch_type === 'OUT') {
+              mode = 'OUT';
+              segStartMins = null;
+            }
+          }
+
+          if (isViewingToday && mode !== 'OUT' && segStartMins !== null && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+            const [nowH, nowM] = String(timeStr24).split(':').map(Number);
+            let liveDiff = (nowH * 60 + nowM) - segStartMins;
+            if (liveDiff < 0) liveDiff += 24 * 60;
+            if (mode === 'SHOOT') {
+              calculatedOutOfOffice += liveDiff;
+            } else if (mode === 'OFFICE') {
+              calculatedInOffice += liveDiff;
+            }
+          }
+
+          inOfficeMins = Math.max(inOfficeMins, calculatedInOffice);
+          outOfOfficeMins = Math.max(outOfOfficeMins, calculatedOutOfOffice);
+        } else if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
           const refTime = todayRec?.last_mode_switch_time || todayRec?.first_check_in;
           if (refTime) {
             const [rH, rM] = String(refTime).split(':').map(Number);

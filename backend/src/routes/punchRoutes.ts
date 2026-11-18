@@ -368,8 +368,9 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           [employeeId, dateStr]
         );
         let segmentMinutes = 0;
-        if (prevRec && prevRec.length > 0 && prevRec[0].last_mode_switch_time) {
-          const [rH, rM] = String(prevRec[0].last_mode_switch_time).split(':').map(Number);
+        if (prevRec && prevRec.length > 0) {
+          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in || '10:30:00';
+          const [rH, rM] = String(refTime).split(':').map(Number);
           const [nH, nM] = String(timeStr24).split(':').map(Number);
           segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
         }
@@ -396,8 +397,9 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
           [employeeId, dateStr]
         );
         let segmentMinutes = 0;
-        if (prevRec && prevRec.length > 0 && prevRec[0].last_mode_switch_time) {
-          const [rH, rM] = String(prevRec[0].last_mode_switch_time).split(':').map(Number);
+        if (prevRec && prevRec.length > 0) {
+          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in || '10:30:00';
+          const [rH, rM] = String(refTime).split(':').map(Number);
           const [nH, nM] = String(timeStr24).split(':').map(Number);
           segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
         }
@@ -657,6 +659,70 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
               inOfficeMins += segMins;
             }
           }
+        }
+
+        // Reconstruct timeline from all punches to prevent dropped segments
+        if (rows && rows.length > 0) {
+          const chronologicalPunches = [...rows].reverse();
+          let calcInOffice = 0;
+          let calcOutOfOffice = 0;
+          let pMode = 'OFFICE';
+          let segStartMins: number | null = null;
+
+          for (const p of chronologicalPunches) {
+            const d = new Date(p.rawTimestamp);
+            const istH = (d.getUTCHours() + 5 + Math.floor((d.getUTCMinutes() + 30) / 60)) % 24;
+            const istM = (d.getUTCMinutes() + 30) % 60;
+            let pMins = istH * 60 + istM;
+
+            if (p.type === 'IN' && (pMins < 8 * 60 || p.time === '05:00 AM' || p.time === '5:00 AM')) {
+              pMins = 10 * 60 + 30; // 10:30 AM
+            }
+
+            if (segStartMins !== null && pMode !== 'OUT') {
+              let diff = pMins - segStartMins;
+              if (diff < 0) diff += 24 * 60;
+              if (pMode === 'SHOOT') {
+                calcOutOfOffice += diff;
+              } else if (pMode === 'OFFICE') {
+                calcInOffice += diff;
+              }
+            }
+
+            if (p.type === 'IN') {
+              pMode = p.workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.type === 'SHOOT_START') {
+              pMode = 'SHOOT';
+              segStartMins = pMins;
+            } else if (p.type === 'SHOOT_END') {
+              pMode = 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.type === 'BREAK_START') {
+              pMode = 'BREAK';
+              segStartMins = pMins;
+            } else if (p.type === 'BREAK_END') {
+              pMode = p.workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              segStartMins = pMins;
+            } else if (p.type === 'OUT') {
+              pMode = 'OUT';
+              segStartMins = null;
+            }
+          }
+
+          if (latestPunch && latestPunch.type !== 'OUT' && latestPunch.type !== 'BREAK_START' && segStartMins !== null) {
+            const [nowH, nowM] = String(timeStr24).split(':').map(Number);
+            let liveDiff = (nowH * 60 + nowM) - segStartMins;
+            if (liveDiff < 0) liveDiff += 24 * 60;
+            if (pMode === 'SHOOT') {
+              calcOutOfOffice += liveDiff;
+            } else if (pMode === 'OFFICE') {
+              calcInOffice += liveDiff;
+            }
+          }
+
+          inOfficeMins = Math.max(inOfficeMins, calcInOffice);
+          outOfOfficeMins = Math.max(outOfOfficeMins, calcOutOfOffice);
         }
 
         // If explicitly rejected by Director, hours are not counted and clocked in state is cancelled

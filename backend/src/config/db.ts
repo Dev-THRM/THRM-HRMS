@@ -153,6 +153,40 @@ export async function testDbConnection(): Promise<boolean> {
         AND LOWER(IFNULL(designation, '')) NOT LIKE '%director%'
     `).catch(() => {});
 
+    // Auto-repair in_office_minutes for employees whose in_office_minutes was dropped during shoot switch
+    await connection.query(`
+      UPDATE attendance_records ar
+      JOIN (
+        SELECT employee_id,
+               DATE(punch_timestamp) as p_date,
+               TIMESTAMPDIFF(MINUTE, '10:30:00', MIN(TIME(punch_timestamp))) as pre_shoot_mins
+        FROM attendance_punches
+        WHERE punch_type = 'SHOOT_START'
+        GROUP BY employee_id, p_date
+      ) s ON ar.employee_id = s.employee_id AND ar.work_date = s.p_date
+      SET ar.in_office_minutes = GREATEST(IFNULL(ar.in_office_minutes, 0), s.pre_shoot_mins)
+      WHERE ar.first_check_in <= '10:35:00' AND IFNULL(ar.in_office_minutes, 0) < s.pre_shoot_mins
+    `).catch(() => {});
+
+    // Auto-repair out_of_office_minutes for completed shoots
+    await connection.query(`
+      UPDATE attendance_records ar
+      JOIN (
+        SELECT start_p.employee_id,
+               DATE(start_p.punch_timestamp) as p_date,
+               TIMESTAMPDIFF(MINUTE, MIN(start_p.punch_timestamp), MIN(end_p.punch_timestamp)) as shoot_duration_mins
+        FROM attendance_punches start_p
+        JOIN attendance_punches end_p ON start_p.employee_id = end_p.employee_id 
+          AND DATE(start_p.punch_timestamp) = DATE(end_p.punch_timestamp)
+          AND end_p.punch_type = 'SHOOT_END'
+          AND end_p.punch_timestamp > start_p.punch_timestamp
+        WHERE start_p.punch_type = 'SHOOT_START'
+        GROUP BY start_p.employee_id, p_date
+      ) sh ON ar.employee_id = sh.employee_id AND ar.work_date = sh.p_date
+      SET ar.out_of_office_minutes = GREATEST(IFNULL(ar.out_of_office_minutes, 0), sh.shoot_duration_mins)
+      WHERE IFNULL(ar.out_of_office_minutes, 0) < sh.shoot_duration_mins
+    `).catch(() => {});
+
     // Backfill Kalpana Singh (emp-1794576692845) attendance for 2026-11-16 (yesterday)
     await connection.query(`
       INSERT INTO attendance_punches (
