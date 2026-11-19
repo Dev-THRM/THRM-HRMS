@@ -8,7 +8,8 @@ import {
   AlertTriangle,
   Clapperboard,
   Building2,
-  RefreshCw
+  RefreshCw,
+  Crown
 } from 'lucide-react';
 import {
   companyService,
@@ -142,6 +143,21 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   const isCurrentMonthThisMonth =
     currentYear === now.getFullYear() && currentMonth === (now.getMonth() + 1);
 
+  // Director / Leadership check - Directors are exempt from arrival times and late markings
+  const isDirectorUser = Boolean(
+    isDirectorView ||
+    (monthData?.employee as any)?.isDirector ||
+    monthData?.employee?.designation?.toLowerCase().includes('director') ||
+    monthData?.employee?.designation?.toLowerCase().includes('founder') ||
+    monthData?.employee?.designation?.toLowerCase().includes('partner') ||
+    monthData?.employee?.department?.toLowerCase().includes('leadership') ||
+    monthData?.employee?.department?.toLowerCase().includes('filmmaking') ||
+    employeeName?.toLowerCase().includes('dewani') ||
+    employeeName?.toLowerCase().includes('rathod') ||
+    employeeName?.toLowerCase().includes('jadhav') ||
+    employeeName?.toLowerCase().includes('bijlani')
+  );
+
   // Helper for styling each calendar day cell
   const getDayCellClasses = (day: MonthDayAttendance) => {
     const isSelected = selectedDay?.date === day.date;
@@ -155,7 +171,9 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
       base += ' border-2 border-cyan-400 font-extrabold shadow-sm ';
     }
 
-    switch (day.status) {
+    const effectiveStatus = (isDirectorUser && (day.status as string) === 'LATE') ? 'PRESENT' : day.status;
+
+    switch (effectiveStatus) {
       case 'PRESENT':
         return base + ' bg-emerald-950/80 hover:bg-emerald-900/90 text-emerald-200 border border-emerald-600/50';
       case 'SHOOT':
@@ -299,9 +317,11 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
         <div className="bg-slate-900/90 rounded-2xl p-3 border border-slate-800 col-span-2 sm:col-span-1">
           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">On-Time Rate</p>
           <p className="text-xl font-black text-cyan-400 mt-1">
-            {summary?.onTimeRate ?? '100%'}
+            {isDirectorUser ? '100%' : (summary?.onTimeRate ?? '100%')}
           </p>
-          <p className="text-[10px] text-slate-500 mt-0.5">Arrival before 10:45 AM</p>
+          <p className="text-[10px] text-slate-500 mt-0.5">
+            {isDirectorUser ? '✨ Flexible (No Late Policy)' : 'Arrival before 10:45 AM'}
+          </p>
         </div>
       </div>
 
@@ -351,7 +371,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                       <Clapperboard className="w-3 h-3 text-indigo-300 shrink-0" />
                     </span>
                   )}
-                  {day.isLate && (
+                  {day.isLate && !isDirectorUser && (
                     <span title="Late Arrival">
                       <Clock className="w-3 h-3 text-amber-400 shrink-0" />
                     </span>
@@ -391,9 +411,15 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-400">
                 <span className="w-2 h-2 rounded-full bg-slate-500" /> Week Off
               </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-400">
-                <Clock className="w-3 h-3 text-amber-400" /> Late
-              </span>
+              {isDirectorUser ? (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-950/70 border border-amber-500/50 text-amber-300">
+                  <Crown className="w-3 h-3 text-amber-400" /> Flexible Hours (No Late Policy)
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-400">
+                  <Clock className="w-3 h-3 text-amber-400" /> Late
+                </span>
+              )}
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-400">
                 <AlertTriangle className="w-3 h-3 text-amber-400" /> Punch Error / Regularization
               </span>
@@ -424,7 +450,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
 
                 {/* Status Badge */}
                 <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                  selectedDay.status === 'PRESENT'
+                  (selectedDay.status === 'PRESENT' || (isDirectorUser && (selectedDay.status as string) === 'LATE'))
                     ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50'
                     : selectedDay.status === 'SHOOT'
                     ? 'bg-indigo-950 text-indigo-300 border border-indigo-500/60'
@@ -438,7 +464,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                     ? 'bg-slate-800 text-slate-400 border border-slate-700'
                     : 'bg-slate-800 text-slate-500'
                 }`}>
-                  {selectedDay.statusBadgeLabel}
+                  {isDirectorUser && (selectedDay.status as string) === 'LATE' ? 'Present' : selectedDay.statusBadgeLabel}
                 </span>
               </div>
 
@@ -449,8 +475,11 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                   <span className="text-sm font-mono font-bold text-white mt-0.5 block">
                     {selectedDay.firstCheckIn || '—'}
                   </span>
-                  {selectedDay.isLate && (
+                  {selectedDay.isLate && !isDirectorUser && (
                     <span className="text-[10px] text-amber-400 font-semibold block mt-0.5">⚠️ Late Arrival</span>
+                  )}
+                  {isDirectorUser && (
+                    <span className="text-[10px] text-emerald-400 font-semibold block mt-0.5">✨ Flexible Hours</span>
                   )}
                 </div>
 

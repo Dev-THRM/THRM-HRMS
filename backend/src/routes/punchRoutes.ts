@@ -331,8 +331,8 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         );
         if (leaveRows && leaveRows.length > 0) {
           recordStatus = 'HALF_DAY';
-        } else {
-          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM), it's a second-half half day
+        } else if (!isDirector) {
+          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM), it's a second-half half day for regular staff
           const [cinH] = timeStr24.split(':').map(Number);
           if (cinH >= 13) {
             recordStatus = 'HALF_DAY';
@@ -909,7 +909,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
       }
 
       const [empRows]: any = await pool.query(
-        'SELECT id, name, employee_code, department, designation, company_id, email FROM employees WHERE id = ? OR email = ? LIMIT 1',
+        'SELECT id, name, employee_code, department, designation, company_id, email, policy_tier_code, role FROM employees WHERE id = ? OR email = ? LIMIT 1',
         [employeeId, employeeId]
       ).catch(() => [[]]);
 
@@ -924,6 +924,8 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           department: empRows[0].department,
           designation: empRows[0].designation,
           email: empRows[0].email,
+          policyTierCode: empRows[0].policy_tier_code,
+          role: empRows[0].role,
         };
       } else if (compRows && compRows.length > 0) {
         employeeProfile = {
@@ -933,9 +935,30 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           department: 'Executive Leadership',
           designation: 'Director of IT',
           email: compRows[0].admin_email,
+          policyTierCode: 'DIRECTOR',
+          role: 'ADMIN',
         };
       }
       candidateIds = Array.from(new Set(candidateIds));
+
+      // Check if employee is Director, Founder, or Admin (Completely exempt from arrival time limits)
+      const isDirectorUser = Boolean(
+        employeeId.startsWith('admin-') ||
+        (compRows && compRows.length > 0) ||
+        (empRows && empRows.length > 0 && (
+          empRows[0].policy_tier_code === 'DIRECTOR' ||
+          empRows[0].role === 'DIRECTOR' ||
+          empRows[0].role === 'ADMIN' ||
+          String(empRows[0].designation || '').toLowerCase().includes('director') ||
+          String(empRows[0].designation || '').toLowerCase().includes('founder') ||
+          String(empRows[0].designation || '').toLowerCase().includes('partner')
+        )) ||
+        (employeeProfile && (
+          String(employeeProfile.designation || '').toLowerCase().includes('director') ||
+          String(employeeProfile.designation || '').toLowerCase().includes('founder') ||
+          String(employeeProfile.department || '').toLowerCase().includes('leadership')
+        ))
+      );
 
       // Month boundaries
       const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
@@ -1060,8 +1083,8 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           hasPunchError = true;
         }
 
-        // Check if late (first check-in after 10:45 AM)
-        if (firstCheckIn) {
+        // Check if late (first check-in after 10:45 AM) - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
+        if (!isDirectorUser && firstCheckIn) {
           const p0 = dayPunches[0]?.punch_timestamp || rec?.first_check_in;
           if (p0) {
             const timeStr = String(p0).includes('T') ? String(p0).split('T')[1] : String(p0).split(' ')[1] || String(p0);
@@ -1087,7 +1110,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
               statusBadgeLabel = 'Present (Pending)';
               daysPresent++;
             }
-          } else if (rec.status === 'HALF_DAY' || (totalWorkMinutes > 0 && totalWorkMinutes < 240 && !isShoot)) {
+          } else if (!isDirectorUser && (rec.status === 'HALF_DAY' || (totalWorkMinutes > 0 && totalWorkMinutes < 240 && !isShoot))) {
             status = 'HALF_DAY';
             statusBadgeLabel = 'Half Day';
             halfDays++;
@@ -1108,7 +1131,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           inOfficeMinutesMonth += inOfficeMinutes;
           outOfOfficeMinutesMonth += outOfOfficeMinutes;
           totalMarkedDays++;
-          if (!isLate) onTimeCount++;
+          if (!isLate || isDirectorUser) onTimeCount++;
         } else if (matchingLeave) {
           if (matchingLeave.leave_type === 'HALF_DAY') {
             status = 'HALF_DAY';
@@ -1181,19 +1204,22 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
       const inOfficeHours = Number((inOfficeMinutesMonth / 60).toFixed(1));
       const shootHours = Number((outOfOfficeMinutesMonth / 60).toFixed(1));
       const avgDailyHours = daysPresent > 0 ? Number((totalWorkHours / daysPresent).toFixed(1)) : 0;
-      const onTimeRate = totalMarkedDays > 0 ? `${Math.round((onTimeCount / totalMarkedDays) * 100)}%` : '100%';
+      const onTimeRate = isDirectorUser ? '100%' : (totalMarkedDays > 0 ? `${Math.round((onTimeCount / totalMarkedDays) * 100)}%` : '100%');
 
       res.json({
         success: true,
         year: targetYear,
         month: targetMonth,
         monthName,
-        employee: employeeProfile || {
-          id: employeeId,
-          name: 'Employee',
-          employeeCode: 'THRM-EMP',
-          department: 'Staff',
-          designation: 'Team Member',
+        employee: {
+          ...(employeeProfile || {
+            id: employeeId,
+            name: 'Employee',
+            employeeCode: 'THRM-EMP',
+            department: 'Staff',
+            designation: 'Team Member',
+          }),
+          isDirector: isDirectorUser,
         },
         days,
         summary: {

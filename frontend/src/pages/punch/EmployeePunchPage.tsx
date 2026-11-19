@@ -263,12 +263,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     } finally {
       setIsLocating(false);
     }
-  };
+  };                                                                        
 
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3000);
-  };
+  };                                                                        
 
   const isDirectorUser = Boolean(
     isDirectorAdmin ||
@@ -498,18 +498,18 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <div className="pt-2 flex items-center justify-center">
                   <span
                     className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-3 py-1 rounded-full border ${
-                      effectivePolicy.tierCode === 'DIRECTOR'
+                      effectivePolicy.tierCode === 'DIRECTOR' || isDirectorUser
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
                         : effectivePolicy.tierCode === 'INTERN'
                         ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
                         : 'bg-teal-50 text-teal-800 border-teal-200'
                     }`}
                   >
-                    {effectivePolicy.tierCode === 'DIRECTOR' ? (
+                    {effectivePolicy.tierCode === 'DIRECTOR' || isDirectorUser ? (
                       <>
                         <Crown className="w-3.5 h-3.5 text-amber-600" />
                         <span>
-                          Director Tier • {effectivePolicy.geofenceEnforced ? `${effectivePolicy.allowedRadiusMeters}m Geofence` : 'Geofence Exempt'}
+                          Director Tier • Flexible Hours (No Late Policy) • Geofence Exempt
                         </span>
                       </>
                     ) : effectivePolicy.tierCode === 'INTERN' ? (

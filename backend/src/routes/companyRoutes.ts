@@ -1911,6 +1911,16 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       const roster = employees.map((emp: any) => {
         const tierCode = emp.policy_tier_code || 'FULL_TIME';
         const tier = tierMap[tierCode] || DEFAULT_TIERS.find((t) => t.tierCode === tierCode) || DEFAULT_TIERS[0];
+        const isDirector = Boolean(
+          tierCode === 'DIRECTOR' ||
+          emp.role === 'ADMIN' ||
+          emp.role === 'DIRECTOR' ||
+          String(emp.designation || '').toLowerCase().includes('director') ||
+          String(emp.designation || '').toLowerCase().includes('founder') ||
+          String(emp.designation || '').toLowerCase().includes('partner') ||
+          tier.shift_type === 'FLEXIBLE' ||
+          tier.shiftType === 'FLEXIBLE'
+        );
         const todayRec = todayRecordMap[emp.id];
         const latestPunch = latestPunchMap[emp.id];
         const monthly = monthlyAttMap[emp.id] || { days_present: 0, half_days: 0, total_hours: 0 };
@@ -2093,20 +2103,21 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
 
           // Determine Half Day vs Late:
           // A. If employee has an active half-day leave for today -> HALF_DAY
-          // B. If employee checked in during the afternoon session (>= 1:00 PM) for second half -> HALF_DAY
-          // C. If employee already has status 'HALF_DAY' -> HALF_DAY
-          // D. If employee completed work and total_work_minutes < min_full_day_hours -> HALF_DAY
+          // B. Regular employees: If checked in during afternoon session (>= 1:00 PM) -> HALF_DAY
+          // C. Regular employees: If completed work and total_work_minutes < min_full_day_hours -> HALF_DAY
+          // D. Directors, Founders & Admins: Completely exempt from late arrival! They only need to complete required working hours.
+          const isFinishedShift = Boolean(todayRec?.last_check_out && !isViewingToday);
           if (
             hasHalfDayLeave ||
-            todayRec?.status === 'HALF_DAY' ||
-            (checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
-            (todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin)
+            (!isDirector && todayRec?.status === 'HALF_DAY') ||
+            (!isDirector && checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
+            (!isDirector && isFinishedShift && todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin)
           ) {
             isHalfDay = true;
             isLate = false; // Half Day is NOT late arrival
             halfDaysTodayCount++;
-          } else if (checkInMin > 0 && checkInMin > shiftStartMin + grace) {
-            // Full-day morning arrival: late arrival applies only if arrived past morning shift_start + grace
+          } else if (!isDirector && checkInMin > 0 && checkInMin > shiftStartMin + grace) {
+            // Full-day morning arrival: late arrival applies ONLY to non-director staff
             isLate = true;
             lateTodayCount++;
           }
@@ -2121,7 +2132,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
             todayStatus = 'HALF_DAY';
           } else if (isWfh) {
             todayStatus = 'WFH';
-          } else if (isLate) {
+          } else if (isLate && !isDirector) {
             todayStatus = 'LATE';
           } else {
             todayStatus = 'PRESENT';

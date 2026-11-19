@@ -125,6 +125,29 @@ export async function testDbConnection(): Promise<boolean> {
         AND TIME_TO_SEC(ar.first_check_in) >= 46800
     `).catch(() => {});
 
+    // Ensure DIRECTOR policy tier has flexible shift type and is exempt from late arrival
+    await connection.query(`
+      UPDATE company_policy_tiers
+      SET shift_type = 'FLEXIBLE', grace_period_minutes = 9999
+      WHERE tier_code = 'DIRECTOR'
+    `).catch(() => {});
+
+    // Auto-correct status: Directors, Founders, and Admins are completely exempt from late arrival
+    await connection.query(`
+      UPDATE attendance_records ar
+      JOIN employees e ON ar.employee_id = e.id
+      SET ar.status = 'PRESENT'
+      WHERE ar.status = 'LATE'
+        AND (
+          e.policy_tier_code = 'DIRECTOR'
+          OR e.role = 'DIRECTOR'
+          OR e.role = 'ADMIN'
+          OR LOWER(e.designation) LIKE '%director%'
+          OR LOWER(e.designation) LIKE '%founder%'
+          OR LOWER(e.designation) LIKE '%partner%'
+        )
+    `).catch(() => {});
+
     // Auto-repair stale policy tiers break allowances (reset deprecated 4 breaks / 90m to 2 breaks / 60m)
     await connection.query(`
       UPDATE company_policy_tiers

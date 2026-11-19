@@ -361,9 +361,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     });
   }, [roster, searchQuery, selectedDepartment, selectedTier, selectedStatus]);
 
+  const isDirector = (emp: any) => Boolean(
+    emp?.policyTierCode === 'DIRECTOR' ||
+    emp?.policy_tier_code === 'DIRECTOR' ||
+    emp?.role === 'ADMIN' ||
+    emp?.role === 'DIRECTOR' ||
+    emp?.designation?.toLowerCase().includes('director') ||
+    emp?.designation?.toLowerCase().includes('founder') ||
+    emp?.designation?.toLowerCase().includes('partner')
+  );
+
   // Helper for status badge
-  const renderStatusBadge = (status: string, _isLate = false) => {
-    switch (status) {
+  const renderStatusBadge = (status: string, isLate = false, isDirectorEmp = false) => {
+    const effectiveStatus = (isDirectorEmp && (status === 'LATE' || isLate)) ? 'PRESENT' : status;
+    switch (effectiveStatus) {
       case 'PRESENT':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
@@ -1395,7 +1406,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 ) : (
                                   <div className="space-y-1">
                                     <div className="flex items-center gap-2">
-                                      {renderStatusBadge(today.status)}
+                                      {renderStatusBadge(today.status, today.isLate, isDirector(emp))}
                                       {today.checkIn && (
                                         <span className="text-xs font-mono text-slate-600">
                                           {format12Hour(today.checkIn)}
@@ -1500,7 +1511,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             </div>
 
                             <div className="shrink-0 text-right">
-                              {renderStatusBadge(today.status)}
+                              {renderStatusBadge(today.status, today.isLate, isDirector(emp))}
                             </div>
                           </div>
 
@@ -1628,7 +1639,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <p className="text-[11px] text-slate-500">{emp.designation}</p>
                           </div>
                         </div>
-                        <div>{renderStatusBadge(today.status, today.isLate)}</div>
+                        <div>{renderStatusBadge(today.status, today.isLate, isDirector(emp))}</div>
                       </div>
 
                       <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
@@ -2125,7 +2136,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div>
                       <span className="text-slate-400 text-[10px] block">Configured Shift</span>
                       <span className="font-mono font-bold text-slate-800">
-                        {format12Hour(selectedEmployee.shiftStart)} - {format12Hour(selectedEmployee.shiftEnd)}
+                        {isDirector(selectedEmployee)
+                          ? 'Flexible Leadership Hours (No Late Policy)'
+                          : `${format12Hour(selectedEmployee.shiftStart)} - ${format12Hour(selectedEmployee.shiftEnd)}`}
                       </span>
                     </div>
                     <div>
@@ -2171,7 +2184,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <Calendar className="w-4 h-4 text-teal-600" />
                       <span>Attendance Snapshot • {isToday ? 'Today' : formatDateOption(selectedDate)}</span>
                     </h4>
-                    {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate)}
+                    {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate, isDirector(selectedEmployee))}
                   </div>
 
                   <div className="grid grid-cols-4 gap-2 pt-1">
