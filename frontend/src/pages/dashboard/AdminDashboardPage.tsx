@@ -110,6 +110,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // Notification Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
+  // Delete & Offboarding Modal State (Fired or Resigned Employees)
+  const [employeeToDelete, setEmployeeToDelete] = useState<EmployeeRosterItem | null>(null);
+  const [deleteReason, setDeleteReason] = useState<'RESIGNED' | 'FIRED' | 'ACCIDENTAL' | 'OTHER'>('RESIGNED');
+  const [deleteNotes, setDeleteNotes] = useState<string>('');
+  const [isDeletingEmployee, setIsDeletingEmployee] = useState<boolean>(false);
+
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
@@ -251,6 +257,51 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const handleOpenEmployeeDetails = (emp: EmployeeRosterItem) => {
     setSelectedEmployee(emp);
     setModalTab('snapshot');
+  };
+
+  // Handle Prompt Delete Employee
+  const handlePromptDeleteEmployee = (emp: EmployeeRosterItem) => {
+    if (emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
+      showToast('Cannot delete Company Owner / Founder account.', 'error');
+      return;
+    }
+    setEmployeeToDelete(emp);
+    setDeleteReason('RESIGNED');
+    setDeleteNotes('');
+  };
+
+  // Handle Confirm Delete Employee
+  const handleConfirmDeleteEmployee = async () => {
+    if (!employeeToDelete) return;
+
+    if (employeeToDelete.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
+      showToast('Cannot delete Company Owner / Founder account.', 'error');
+      setEmployeeToDelete(null);
+      return;
+    }
+
+    setIsDeletingEmployee(true);
+    try {
+      const res = await companyService.deleteEmployee(employeeToDelete.id, deleteReason, deleteNotes);
+      if (res.success) {
+        showToast(res.message || `Employee ${employeeToDelete.name} has been deleted.`);
+        setRoster((prev) => prev.filter((e) => e.id !== employeeToDelete.id));
+        if (selectedEmployee?.id === employeeToDelete.id) {
+          setSelectedEmployee(null);
+        }
+        setKpi((prev) => (prev ? { ...prev, totalEmployees: Math.max(0, prev.totalEmployees - 1) } : prev));
+        setEmployeeToDelete(null);
+        setDeleteNotes('');
+        setDeleteReason('RESIGNED');
+        loadDashboardData(false);
+      } else {
+        showToast(res.message || 'Failed to delete employee.', 'error');
+      }
+    } catch {
+      showToast('Could not delete employee. Please try again.', 'error');
+    } finally {
+      setIsDeletingEmployee(false);
+    }
   };
 
   // Handle Record Leave / Half-Day
@@ -1468,6 +1519,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   >
                                     Details
                                   </button>
+                                  <button
+                                    type="button"
+                                    title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                    onClick={() => handlePromptDeleteEmployee(emp)}
+                                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
                                 </div>
                               </td>
                             </tr>
@@ -1566,6 +1625,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer"
                               >
                                 + Leave
+                              </button>
+                              <button
+                                type="button"
+                                title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                onClick={() => handlePromptDeleteEmployee(emp)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </div>
@@ -2296,28 +2363,191 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </button>
                   )}
                 </div>
+
+                {/* Offboarding / Danger Zone (Fired or Resigned) */}
+                <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-bold text-rose-900 text-xs flex items-center gap-1.5">
+                      <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Employee Offboarding & Removal</span>
+                    </h4>
+                    <p className="text-[11px] text-rose-700 mt-0.5">
+                      Permanently remove this employee account if they have resigned, left, or had their employment terminated.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handlePromptDeleteEmployee(selectedEmployee)}
+                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0 flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete / Offboard</span>
+                  </button>
+                </div>
               </div>
             )}
 
             {/* Modal Footer */}
             <div className="mt-6 pt-3 flex items-center justify-between border-t border-slate-200">
-              <button
-                type="button"
-                onClick={() => {
-                  setLeaveForm((prev) => ({ ...prev, employeeId: selectedEmployee.id }));
-                  setSelectedEmployee(null);
-                  setIsLeaveModalOpen(true);
-                }}
-                className="px-4 py-2 text-xs font-bold rounded-xl bg-[#0D9488] text-white hover:bg-teal-700 transition-colors cursor-pointer shadow-sm"
-              >
-                + Record Leave / Half-Day
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeaveForm((prev) => ({ ...prev, employeeId: selectedEmployee.id }));
+                    setSelectedEmployee(null);
+                    setIsLeaveModalOpen(true);
+                  }}
+                  className="px-4 py-2 text-xs font-bold rounded-xl bg-[#0D9488] text-white hover:bg-teal-700 transition-colors cursor-pointer shadow-sm"
+                >
+                  + Record Leave / Half-Day
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePromptDeleteEmployee(selectedEmployee)}
+                  className="px-3 py-2 text-xs font-bold rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer flex items-center gap-1.5"
+                  title="Delete employee account (resigned or terminated)"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setSelectedEmployee(null)}
                 className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 9. MODAL: DELETE & OFFBOARD EMPLOYEE (FIRED OR RESIGNED) */}
+      {employeeToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="flex items-start justify-between pb-4 border-b border-slate-200">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">Delete & Offboard Employee</h3>
+                  <p className="text-xs text-slate-500">Remove employee from organization roster & revoke access</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmployeeToDelete(null)}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Target Employee Info Card */}
+            <div className="mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 font-bold text-sm flex items-center justify-center shrink-0">
+                {employeeToDelete.name.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-slate-900 text-sm">{employeeToDelete.name}</span>
+                  <span className="text-[10px] font-mono text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded">
+                    {employeeToDelete.employeeCode}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 truncate">
+                  {employeeToDelete.designation} • {employeeToDelete.department}
+                </p>
+                <p className="text-[11px] font-mono text-slate-400 truncate">{employeeToDelete.email}</p>
+              </div>
+            </div>
+
+            {/* Warning Callout */}
+            <div className="mt-3.5 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-bold">Permanent Offboarding Action:</span>
+                <p className="text-[11px] text-amber-800 mt-0.5">
+                  This will immediately revoke login credentials, disconnect registered mobile devices, and remove this employee from daily rosters and reports.
+                </p>
+              </div>
+            </div>
+
+            {/* Offboarding Form */}
+            <div className="mt-4 space-y-3.5">
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                  Reason for Removal / Departure
+                </label>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  {[
+                    { key: 'RESIGNED', label: '🚪 Resigned / Left', desc: 'Voluntary resignation' },
+                    { key: 'FIRED', label: '⛔ Terminated / Fired', desc: 'Discharged by leadership' },
+                    { key: 'ACCIDENTAL', label: '🗑️ Duplicate Entry', desc: 'Created by mistake' },
+                    { key: 'OTHER', label: '📝 Other Reason', desc: 'Contract ended / Other' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      onClick={() => setDeleteReason(opt.key as any)}
+                      className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                        deleteReason === opt.key
+                          ? 'bg-rose-50 border-rose-400 text-rose-900 ring-1 ring-rose-400'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="font-bold text-xs">{opt.label}</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs font-bold text-slate-700 block mb-1">
+                  Notes / Clearance Remarks <span className="font-normal text-slate-400">(Optional)</span>
+                </label>
+                <textarea
+                  value={deleteNotes}
+                  onChange={(e) => setDeleteNotes(e.target.value)}
+                  placeholder="e.g. Completed notice period, assets handed over, clearance signed..."
+                  rows={2}
+                  className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 resize-none text-slate-800"
+                />
+              </div>
+            </div>
+
+            {/* Modal Actions */}
+            <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEmployeeToDelete(null)}
+                disabled={isDeletingEmployee}
+                className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteEmployee}
+                disabled={isDeletingEmployee}
+                className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+              >
+                {isDeletingEmployee ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Confirm & Delete Employee</span>
+                  </>
+                )}
               </button>
             </div>
           </div>

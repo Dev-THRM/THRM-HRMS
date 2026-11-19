@@ -24,7 +24,9 @@ import {
   Mail,
   User,
   Lock,
-  Coffee
+  Coffee,
+  Trash2,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   companyService, 
@@ -112,6 +114,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     emailSent?: boolean;
     changePasswordUrl?: string;
   } | null>(null);
+
+  // Delete / Offboarding Modal State (Fired or Resigned Employees)
+  const [employeeToDelete, setEmployeeToDelete] = useState<CompanyEmployee | null>(null);
+  const [deleteReason, setDeleteReason] = useState<'RESIGNED' | 'FIRED' | 'ACCIDENTAL' | 'OTHER'>('RESIGNED');
+  const [deleteNotes, setDeleteNotes] = useState<string>('');
+  const [isDeletingEmployee, setIsDeletingEmployee] = useState<boolean>(false);
 
   const [onboardForm, setOnboardForm] = useState({
     name: '',
@@ -424,6 +432,42 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       }
     } catch {
       showToast('Could not reset device', 'error');
+    }
+  };
+
+  const handlePromptDeleteEmployee = (emp: CompanyEmployee) => {
+    if (emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
+      showToast('Cannot delete Company Owner / Founder account.', 'error');
+      return;
+    }
+    setEmployeeToDelete(emp);
+    setDeleteReason('RESIGNED');
+    setDeleteNotes('');
+  };
+
+  const handleConfirmDeleteEmployee = async () => {
+    if (!employeeToDelete) return;
+    if (employeeToDelete.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
+      showToast('Cannot delete Company Owner / Founder account.', 'error');
+      setEmployeeToDelete(null);
+      return;
+    }
+    setIsDeletingEmployee(true);
+    try {
+      const res = await companyService.deleteEmployee(employeeToDelete.id, deleteReason, deleteNotes);
+      if (res.success) {
+        showToast(res.message || `Employee ${employeeToDelete.name} has been deleted.`);
+        setEmployees((prev) => prev.filter((e) => e.id !== employeeToDelete.id));
+        setEmployeeToDelete(null);
+        setDeleteNotes('');
+        setDeleteReason('RESIGNED');
+      } else {
+        showToast(res.message || 'Failed to delete employee.', 'error');
+      }
+    } catch {
+      showToast('Could not delete employee. Please try again.', 'error');
+    } finally {
+      setIsDeletingEmployee(false);
     }
   };
 
@@ -1566,20 +1610,30 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                 </button>
                               </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingEmployeeId(emp.id);
-                                  setEmpPolicyDraft({
-                                    policyTierCode: emp.policyTierCode || 'FULL_TIME',
-                                    shiftStart: emp.shiftStart || '09:30',
-                                    shiftEnd: emp.shiftEnd || '18:30',
-                                  });
-                                }}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-medium text-[11px] hover:bg-slate-50 cursor-pointer"
-                              >
-                                Edit Policy
-                              </button>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingEmployeeId(emp.id);
+                                    setEmpPolicyDraft({
+                                      policyTierCode: emp.policyTierCode || 'FULL_TIME',
+                                      shiftStart: emp.shiftStart || '09:30',
+                                      shiftEnd: emp.shiftEnd || '18:30',
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-medium text-[11px] hover:bg-slate-50 cursor-pointer"
+                                >
+                                  Edit Policy
+                                </button>
+                                <button
+                                  type="button"
+                                  title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                  onClick={() => handlePromptDeleteEmployee(emp)}
+                                  className="p-1 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -2076,6 +2130,139 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 </form>
               )}
 
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================ */}
+        {/* DELETE & OFFBOARD EMPLOYEE MODAL                             */}
+        {/* ============================================================ */}
+        {employeeToDelete && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-xs">
+            <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
+              {/* Modal Header */}
+              <div className="flex items-start justify-between pb-4 border-b border-slate-200">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center">
+                    <Trash2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Delete & Offboard Employee</h3>
+                    <p className="text-xs text-slate-500">Remove employee from organization roster & revoke access</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEmployeeToDelete(null)}
+                  className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Target Employee Info Card */}
+              <div className="mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 font-bold text-sm flex items-center justify-center shrink-0">
+                  {employeeToDelete.name.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900 text-sm">{employeeToDelete.name}</span>
+                    <span className="text-[10px] font-mono text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded">
+                      {employeeToDelete.employeeCode}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 truncate">
+                    {employeeToDelete.designation} • {employeeToDelete.department}
+                  </p>
+                  <p className="text-[11px] font-mono text-slate-400 truncate">{employeeToDelete.email}</p>
+                </div>
+              </div>
+
+              {/* Warning Callout */}
+              <div className="mt-3.5 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">Permanent Offboarding Action:</span>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    This will immediately revoke login credentials, disconnect registered mobile devices, and remove this employee from daily rosters and reports.
+                  </p>
+                </div>
+              </div>
+
+              {/* Offboarding Form */}
+              <div className="mt-4 space-y-3.5">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                    Reason for Removal / Departure
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    {[
+                      { key: 'RESIGNED', label: '🚪 Resigned / Left', desc: 'Voluntary resignation' },
+                      { key: 'FIRED', label: '⛔ Terminated / Fired', desc: 'Discharged by leadership' },
+                      { key: 'ACCIDENTAL', label: '🗑️ Duplicate Entry', desc: 'Created by mistake' },
+                      { key: 'OTHER', label: '📝 Other Reason', desc: 'Contract ended / Other' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => setDeleteReason(opt.key as any)}
+                        className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
+                          deleteReason === opt.key
+                            ? 'bg-rose-50 border-rose-400 text-rose-900 ring-1 ring-rose-400'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-bold text-xs">{opt.label}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    Notes / Clearance Remarks <span className="font-normal text-slate-400">(Optional)</span>
+                  </label>
+                  <textarea
+                    value={deleteNotes}
+                    onChange={(e) => setDeleteNotes(e.target.value)}
+                    placeholder="e.g. Completed notice period, assets handed over, clearance signed..."
+                    rows={2}
+                    className="w-full text-xs p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-500 resize-none text-slate-800"
+                  />
+                </div>
+              </div>
+
+              {/* Modal Actions */}
+              <div className="mt-6 pt-4 border-t border-slate-200 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setEmployeeToDelete(null)}
+                  disabled={isDeletingEmployee}
+                  className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeleteEmployee}
+                  disabled={isDeletingEmployee}
+                  className="px-4 py-2 text-xs font-bold rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  {isDeletingEmployee ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Deleting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Confirm & Delete Employee</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         )}

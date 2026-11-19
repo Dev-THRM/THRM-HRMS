@@ -1709,6 +1709,84 @@ companyRouter.post('/employees/reset-device/:employeeId', async (req: Request, r
 });
 
 /**
+ * 6.8 Delete & Offboard Employee (Admin & Directors only: Fired or Resigned)
+ * DELETE /api/company/employees/:employeeId
+ * POST /api/company/employees/delete/:employeeId
+ */
+const handleDeleteEmployee = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { employeeId } = req.params;
+    const { reason, notes } = req.body || {};
+
+    if (!employeeId) {
+      res.status(400).json({ success: false, message: 'Employee ID is required.' });
+      return;
+    }
+
+    if (getDbStatus()) {
+      // 1. Fetch employee to verify existence & check protection
+      const [empRows]: any = await pool.query(
+        'SELECT id, name, email, employee_code, role, designation FROM employees WHERE id = ? LIMIT 1',
+        [employeeId]
+      );
+
+      if (!empRows || empRows.length === 0) {
+        res.status(404).json({ success: false, message: 'Employee not found or already deleted.' });
+        return;
+      }
+
+      const emp = empRows[0];
+      const cleanEmail = String(emp.email || '').trim().toLowerCase();
+
+      // 2. Protect primary company owner / admin from deletion
+      const [compRows]: any = await pool.query(
+        'SELECT id, company_name FROM companies WHERE LOWER(admin_email) = ? LIMIT 1',
+        [cleanEmail]
+      );
+      if ((compRows && compRows.length > 0) || cleanEmail === 'snehadewani07@gmail.com') {
+        res.status(403).json({
+          success: false,
+          message: 'Protected Account: Cannot delete the Primary Company Founder / Owner account.',
+        });
+        return;
+      }
+
+      // 3. Clean up associated tables to preserve referential integrity
+      await pool.query('DELETE FROM employee_sessions WHERE employee_id = ?', [employeeId]).catch(() => {});
+      await pool.query('DELETE FROM password_reset_tokens WHERE employee_id = ?', [employeeId]).catch(() => {});
+      await pool.query('DELETE FROM attendance_punches WHERE employee_id = ?', [employeeId]).catch(() => {});
+      await pool.query('DELETE FROM attendance_records WHERE employee_id = ?', [employeeId]).catch(() => {});
+      await pool.query('DELETE FROM employee_leaves WHERE employee_id = ?', [employeeId]).catch(() => {});
+
+      // 4. Delete the employee
+      await pool.query('DELETE FROM employees WHERE id = ?', [employeeId]);
+
+      console.log(`[OFFBOARDING] Employee "${emp.name}" (${emp.employee_code}, ${cleanEmail}) deleted. Reason: ${reason || 'N/A'}. Notes: ${notes || 'N/A'}`);
+
+      res.json({
+        success: true,
+        message: `Employee "${emp.name}" (${emp.employee_code}) has been deleted and offboarded successfully.`,
+        deletedEmployee: {
+          id: emp.id,
+          name: emp.name,
+          employeeCode: emp.employee_code,
+          email: emp.email,
+        },
+      });
+      return;
+    }
+
+    res.json({ success: true, message: 'Employee deleted (simulated).' });
+  } catch (err: any) {
+    console.error('Delete employee error:', err);
+    res.status(500).json({ success: false, message: 'Server error deleting employee: ' + (err.message || 'Unknown error') });
+  }
+};
+
+companyRouter.delete('/employees/:employeeId', handleDeleteEmployee);
+companyRouter.post('/employees/delete/:employeeId', handleDeleteEmployee);
+
+/**
  * 7.1 Company Owner / Admin Dashboard Overview
  * GET /api/company/dashboard/overview/:companyId
  */

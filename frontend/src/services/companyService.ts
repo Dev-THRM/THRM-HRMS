@@ -620,6 +620,27 @@ export const companyService = {
   },
 
   /**
+   * Delete & Offboard Employee (Admin & Directors only: Fired or Resigned)
+   */
+  async deleteEmployee(employeeId: string, reason?: string, notes?: string): Promise<{
+    success: boolean;
+    message: string;
+    deletedEmployee?: { id: string; name: string; employeeCode: string; email: string };
+  }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/employees/${encodeURIComponent(employeeId)}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason, notes }),
+      });
+      const res = await response.json();
+      return res;
+    } catch {
+      return { success: false, message: 'Could not delete employee. Please check connection and try again.' };
+    }
+  },
+
+  /**
    * Get Comprehensive Admin Dashboard Overview (KPIs, live attendance, shift timings, leave ledger)
    */
   async getCompanyDashboardOverview(companyId: string = 'default', date?: string): Promise<{
