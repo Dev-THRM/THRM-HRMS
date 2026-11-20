@@ -1892,7 +1892,9 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 ar.in_office_minutes,
                 ar.out_of_office_minutes,
                 ar.current_work_mode,
-                ar.last_mode_switch_time
+                ar.last_mode_switch_time,
+                ar.approval_status,
+                ar.approval_type
          FROM attendance_records ar
          WHERE ar.work_date = ?`,
         [targetDate]
@@ -1906,10 +1908,10 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.work_mode, ap.device_name, ap.distance_from_office_meters,
                 ap.is_remote_exception, 
-                DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time,
+                DATE_FORMAT(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), '%h:%i %p') as punch_time,
                 ap.punch_timestamp
          FROM attendance_punches ap
-         WHERE DATE(ap.punch_timestamp) = ?
+         WHERE DATE(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30')) = ?
          ORDER BY ap.punch_timestamp DESC`,
         [targetDate]
       );
@@ -2182,13 +2184,17 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           // Determine Half Day vs Late:
           // A. If employee has an active half-day leave for today -> HALF_DAY
           // B. Regular employees: If checked in during afternoon session (>= 1:00 PM) -> HALF_DAY
+          //    EXCEPTION: If the check-in has approval_status = PENDING (out-of-geofence exception),
+          //    it means the employee submitted from outside office at whatever time — not necessarily a late afternoon arrival.
+          //    In that case, treat as PRESENT (pending approval) rather than HALF_DAY.
           // C. Regular employees: If completed work and total_work_minutes < min_full_day_hours -> HALF_DAY
           // D. Directors, Founders & Admins: Completely exempt from late arrival! They only need to complete required working hours.
           const isFinishedShift = Boolean(todayRec?.last_check_out && !isViewingToday);
+          const isPendingApproval = todayRec?.approval_status === 'PENDING';
           if (
             hasHalfDayLeave ||
-            (!isDirector && todayRec?.status === 'HALF_DAY') ||
-            (!isDirector && checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
+            (!isDirector && todayRec?.status === 'HALF_DAY' && !isPendingApproval) ||
+            (!isDirector && !isPendingApproval && checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
             (!isDirector && isFinishedShift && todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin)
           ) {
             isHalfDay = true;

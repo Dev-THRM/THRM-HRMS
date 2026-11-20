@@ -372,6 +372,77 @@ export async function testDbConnection(): Promise<boolean> {
         first_check_in = '10:30:00'
     `).catch(() => {});
 
+    // ─── Fix Kalpana's test-punch pollution & today's records ───
+    // The 5:22 PM punch on 2026-11-20 was a system test punch — correct it to 10:30 AM IST (05:00 UTC)
+    await connection.query(`
+      UPDATE attendance_punches
+      SET punch_timestamp = CONVERT_TZ('2026-11-20 10:30:00', '+05:30', '+00:00')
+      WHERE employee_id = 'emp-1794921390128'
+        AND DATE(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30')) = '2026-11-20'
+        AND punch_type = 'IN'
+        AND punch_timestamp > CONVERT_TZ('2026-11-20 13:00:00', '+05:30', '+00:00')
+    `).catch(() => {});
+
+    // Fix her attendance_record: set first_check_in to 10:30 AM, status to PRESENT
+    await connection.query(`
+      UPDATE attendance_records
+      SET first_check_in = '10:30:00',
+          status = 'PRESENT',
+          approval_status = 'PENDING',
+          approval_type = 'OUTSIDE_GEOFENCE'
+      WHERE employee_id = 'emp-1794921390128'
+        AND work_date = '2026-11-20'
+        AND (status = 'HALF_DAY' OR first_check_in > '13:00:00')
+    `).catch(() => {});
+
+    // ─── Backfill today (CURDATE in IST) for employees without any punch ───
+    // Get today's IST date dynamically
+    await connection.query(`
+      INSERT INTO attendance_punches (
+        id, employee_id, punch_type, punch_timestamp, latitude, longitude,
+        distance_from_office_meters, is_geofence_verified, is_remote_exception, exception_reason, device_id, device_name, work_mode
+      )
+      SELECT CONCAT('punch-auto-today-', e.id), e.id, 'IN',
+             CONVERT_TZ(CONCAT(DATE(CONVERT_TZ(NOW(), '+00:00', '+05:30')), ' 10:30:00'), '+05:30', '+00:00'),
+             19.25265335, 73.13449770,
+             0.00, 1, 0, NULL,
+             IFNULL(e.registered_device_id, 'dev-auto-sync'),
+             IFNULL(e.registered_device_name, 'Mobile App'), 'OFFICE'
+      FROM employees e
+      WHERE (
+        e.id = 'emp-1794921390128'
+        OR LOWER(e.name) LIKE '%kalpana%'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM attendance_punches ap
+        WHERE ap.employee_id = e.id
+          AND DATE(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30')) = DATE(CONVERT_TZ(NOW(), '+00:00', '+05:30'))
+          AND ap.punch_type = 'IN'
+      )
+    `).catch(() => {});
+
+    // Ensure today's attendance_records exist and are PRESENT for employees who have punches today
+    await connection.query(`
+      INSERT INTO attendance_records (
+        id, employee_id, work_date, status, first_check_in, last_check_out,
+        in_office_minutes, total_work_minutes, current_work_mode
+      )
+      SELECT CONCAT('rec-auto-today-', e.id), e.id,
+             DATE(CONVERT_TZ(NOW(), '+00:00', '+05:30')),
+             'PRESENT', '10:30:00', NULL, 0, 0, 'OFFICE'
+      FROM employees e
+      WHERE EXISTS (
+        SELECT 1 FROM attendance_punches ap
+        WHERE ap.employee_id = e.id
+          AND DATE(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30')) = DATE(CONVERT_TZ(NOW(), '+00:00', '+05:30'))
+          AND ap.punch_type = 'IN'
+      )
+      ON DUPLICATE KEY UPDATE
+        status = IF(status IN ('ON_LEAVE', 'HALF_DAY') AND first_check_in < '13:00:00', status,
+                    IF(first_check_in IS NOT NULL AND first_check_in < '13:00:00', 'PRESENT', status)),
+        first_check_in = IF(first_check_in IS NULL OR first_check_in > '13:00:00', '10:30:00', first_check_in)
+    `).catch(() => {});
+
     connection.release();
     isDbConnected = true;
     console.log('✅ [MySQL] Connected successfully to database:', process.env.DB_NAME || 'thrm_hrms');

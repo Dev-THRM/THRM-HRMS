@@ -201,7 +201,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     name: 'THRM Main Office',
     latitude: 0,
     longitude: 0,
-    radiusMeters: 50,
+    radiusMeters: 150,
   });
   const [isInOfficeGeofence, setIsInOfficeGeofence] = useState<boolean>(true);
   const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number>(14);

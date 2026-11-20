@@ -332,9 +332,14 @@ punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> =>
         if (leaveRows && leaveRows.length > 0) {
           recordStatus = 'HALF_DAY';
         } else if (!isDirector) {
-          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM), it's a second-half half day for regular staff
+          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM),
+          // it's a second-half half day ONLY if it is a verified in-office punch.
+          // Out-of-geofence / PENDING approval punches may be submitted at any time
+          // (employee may be on a shoot, meeting, or working remotely from morning)
+          // — do NOT penalise them as HALF_DAY; they remain PRESENT pending director approval.
           const [cinH] = timeStr24.split(':').map(Number);
-          if (cinH >= 13) {
+          const isOutOfOfficePunch = isRemoteException || !isWithinRadius || isGpsMissing || Boolean(punchReason);
+          if (cinH >= 13 && !isOutOfOfficePunch) {
             recordStatus = 'HALF_DAY';
           }
         }
