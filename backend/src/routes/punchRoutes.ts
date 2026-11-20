@@ -804,24 +804,31 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
 punchRouter.get('/history/:employeeId', async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
+    const filterMonth = req.query.month ? Number(req.query.month) : null;
+    const filterYear = req.query.year ? Number(req.query.year) : null;
 
     if (getDbStatus()) {
+      const params: any[] = [employeeId];
+      let monthFilter = '';
+      if (filterMonth) { monthFilter += ' AND MONTH(work_date) = ?'; params.push(filterMonth); }
+      if (filterYear) { monthFilter += ' AND YEAR(work_date) = ?'; params.push(filterYear); }
+
       const [rows]: any = await pool.query(
         `SELECT 
            id,
            DATE_FORMAT(work_date, '%Y-%m-%d') as workDate,
            DATE_FORMAT(work_date, '%a, %b %d') as formattedDate,
-           DATE_FORMAT(first_check_in, '%h:%i %p') as checkIn,
-           DATE_FORMAT(last_check_out, '%h:%i %p') as checkOut,
+           TIME_FORMAT(first_check_in, '%h:%i %p') as checkIn,
+           TIME_FORMAT(last_check_out, '%h:%i %p') as checkOut,
            IF(approval_status = 'REJECTED', 0, total_work_minutes) as totalMinutes,
            IF(approval_status = 'REJECTED', 'ABSENT', status) as status,
            approval_status as approvalStatus,
            approval_type as approvalType
          FROM attendance_records
-         WHERE employee_id = ?
+         WHERE employee_id = ?${monthFilter}
          ORDER BY work_date DESC
-         LIMIT 30`,
-        [employeeId]
+         LIMIT 60`,
+        params
       );
       res.json({ success: true, history: rows || [] });
       return;
@@ -844,6 +851,23 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
 
     if (getDbStatus()) {
       const { month, year } = getISTDate();
+
+      // Fetch employee's actual shift for accurate summary
+      const [empRows]: any = await pool.query(
+        `SELECT shift_start, shift_end FROM employees WHERE id = ? LIMIT 1`,
+        [employeeId]
+      ).catch(() => [[]]);
+      const empShift = empRows && empRows.length > 0 ? empRows[0] : null;
+      const shiftStartStr = empShift?.shift_start ? String(empShift.shift_start).substring(0, 5) : '10:30';
+      const shiftEndStr = empShift?.shift_end ? String(empShift.shift_end).substring(0, 5) : '19:00';
+      const fmtShift = (t: string) => {
+        const [h, m] = t.split(':').map(Number);
+        const ampm = h >= 12 ? 'PM' : 'AM';
+        const h12 = h % 12 || 12;
+        return `${String(h12).padStart(2, '0')}:${String(m).padStart(2, '0')} ${ampm}`;
+      };
+      const shiftDisplay = `${fmtShift(shiftStartStr)} – ${fmtShift(shiftEndStr)}`;
+
       const [rows]: any = await pool.query(
         `SELECT 
            COUNT(DISTINCT work_date) as daysPresent,
@@ -862,7 +886,7 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
           totalHours: summary.totalHours || 0,
           avgDailyHours: summary.avgDailyHours || 0,
           onTimeRate: '100%',
-          shift: '09:30 AM – 06:30 PM',
+          shift: shiftDisplay,
         },
       });
       return;
@@ -989,17 +1013,17 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
         recordsByDate.set(r.workDate, r);
       }
 
-      // 2. Fetch all punches for this month
+      // 2. Fetch all punches for this month (with IST-aware date filtering)
       const [punches]: any = await pool.query(
-        `SELECT id, DATE_FORMAT(punch_timestamp, '%Y-%m-%d') as punchDate,
-                DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
+        `SELECT id, DATE_FORMAT(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), '%Y-%m-%d') as punchDate,
+                DATE_FORMAT(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), '%h:%i %p') as time,
                 punch_timestamp, punch_type as type, work_mode as workMode,
                 distance_from_office_meters as distanceMeters,
                 is_geofence_verified as verified,
                 device_name as device,
                 exception_reason as reason
          FROM attendance_punches
-         WHERE employee_id IN (?) AND DATE(punch_timestamp) BETWEEN ? AND ?
+         WHERE employee_id IN (?) AND DATE(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30')) BETWEEN ? AND ?
          ORDER BY punch_timestamp ASC`,
         [candidateIds, startDateStr, endDateStr]
       );
@@ -1090,10 +1114,21 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
 
         // Check if late (first check-in after 10:45 AM) - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
         if (!isDirectorUser && firstCheckIn) {
-          const p0 = dayPunches[0]?.punch_timestamp || rec?.first_check_in;
+          const p0 = dayPunches[0]?.punch_timestamp;
           if (p0) {
-            const timeStr = String(p0).includes('T') ? String(p0).split('T')[1] : String(p0).split(' ')[1] || String(p0);
-            if (timeStr > '10:45:00') {
+            // punch_timestamp is UTC — convert to IST before comparing
+            const utcDate = new Date(p0);
+            const istTotalMins = utcDate.getUTCHours() * 60 + utcDate.getUTCMinutes() + 330; // +5h30m
+            const istH = Math.floor(istTotalMins / 60) % 24;
+            const istM = istTotalMins % 60;
+            const istTimeStr = `${String(istH).padStart(2, '0')}:${String(istM).padStart(2, '0')}:00`;
+            if (istTimeStr > '10:45:00') {
+              isLate = true;
+            }
+          } else if (rec?.first_check_in) {
+            // first_check_in is a TIME field already stored in IST
+            const ciStr = String(rec.first_check_in);
+            if (ciStr > '10:45:00') {
               isLate = true;
             }
           }

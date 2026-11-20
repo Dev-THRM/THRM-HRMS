@@ -1239,6 +1239,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setSelectedStatus(selectedStatus === 'WFH' ? 'ALL' : 'WFH')}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
+                    selectedStatus === 'WFH'
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-white border border-slate-200 text-slate-600'
+                  }`}
+                >
+                  WFH ({kpi.wfhToday})
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSelectedStatus(selectedStatus === 'NOT_IN' ? 'ALL' : 'NOT_IN')}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
                     selectedStatus === 'NOT_IN'

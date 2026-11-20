@@ -170,8 +170,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       return;
     }
     if (!isInOfficeGeofence) {
-      const radius = effectivePolicy?.allowedRadiusMeters ?? effectivePolicy?.office?.radiusMeters;
-      showToast(radius ? `Must be within ${radius}m office geofence to punch in` : 'Must be within office geofence to punch in');
+      // Don't block punch — record as remote/WFH exception and notify directors for approval
+      const res = punchIn(true, 'Outside geofence – punched from employee dashboard');
+      showToast(`${res.message} (Out-of-office exception submitted for director approval)`);
       return;
     }
     const res = punchIn(false);
@@ -716,6 +717,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   <option value="Casual Leave">Casual Leave (CL)</option>
                   <option value="Sick Leave">Sick Leave (SL)</option>
                   <option value="Privilege Leave">Privilege Leave (PL)</option>
+                  <option value="Half Day">Half Day</option>
                 </select>
               </div>
 

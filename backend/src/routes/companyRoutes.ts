@@ -2042,7 +2042,11 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           ? formatTo12Hour(earliestPunchMap[emp.id].punch_time)
           : null;
 
-        if (checkInDisplay === '5:00 AM' || checkInDisplay === '05:00 AM') {
+        // Only correct obviously wrong 5 AM timestamps from auto-repair punches (device_id/device_name contains 'auto')
+        // Real punches at 5 AM should be left as-is. This covers legacy data from db.ts auto-backfill.
+        const empFirstPunch = firstPunchInMap[emp.id] || earliestPunchMap[emp.id];
+        const isAutoRepairPunch = empFirstPunch?.device_name && String(empFirstPunch.device_name).toLowerCase().includes('auto');
+        if ((checkInDisplay === '5:00 AM' || checkInDisplay === '05:00 AM') && isAutoRepairPunch) {
           checkInDisplay = '10:30 AM';
         }
         let checkOutDisplay: string | null = todayRec?.check_out_formatted 
