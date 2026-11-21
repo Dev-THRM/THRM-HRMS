@@ -38,8 +38,9 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
   const [companyTab, setCompanyTab] = useState<'register' | 'signin'>('register');
 
   // Employee Sign In mode: defaults to PIN if a user is remembered on this device
+  // PIN pad only when this device remembers an employee who has a PIN set on the server
   const [authMode, setAuthMode] = useState<'password' | 'pin'>(() => {
-    return authService.getRememberedEmployee() ? 'pin' : 'password';
+    return authService.getRememberedEmployee() && authService.hasPinConfigured() ? 'pin' : 'password';
   });
 
   // Employee Sign In State
@@ -67,13 +68,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
   // Quick PIN Pad state
   const [pinDigits, setPinDigits] = useState<string[]>([]);
-  const [isSettingPin, setIsSettingPin] = useState<boolean>(() => {
-    const rem = authService.getRememberedEmployee();
-    if (!rem) return false;
-    const hasPinFlag = localStorage.getItem('thrm_auth_has_pin');
-    const storedPin = localStorage.getItem('thrm_auth_pin_code');
-    return hasPinFlag === 'false' && !storedPin;
-  });
+  // PIN setup is shown right after a successful password sign-in when the account has no PIN yet
+  const [isSettingPin, setIsSettingPin] = useState<boolean>(false);
   const [newPinDigits, setNewPinDigits] = useState<string[]>([]);
 
   // Feedback & Status
@@ -86,12 +82,9 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
     authService.checkRememberedDevice().then((res) => {
       if (res.success && res.found && res.employee) {
         setRememberedEmployee(res.employee);
-        setAuthMode('pin');
-        if (res.hasPin) {
-          setIsSettingPin(false);
-        } else if (!authService.getStoredPin()) {
-          setIsSettingPin(true);
-        }
+        // With a PIN: quick unlock. Without one: sign in with password once, then set the PIN.
+        setAuthMode(res.hasPin ? 'pin' : 'password');
+        if (!res.hasPin && res.employee.email) setIdentifier((prev) => prev || res.employee!.email);
       }
     }).catch(() => {});
   }, []);
@@ -117,8 +110,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
     if (result.success && result.data) {
       setRememberedEmployee(result.data);
-      // If user already has a PIN in database OR on device, proceed directly!
-      if (result.hasPin || authService.hasPinConfigured()) {
+      // Account already has a PIN on the server: go straight in (PIN is asked next time)
+      if (result.hasPin) {
         const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
         onAuthenticated(result.data, isMobile ? 'punch' : (result.data.role === 'ADMIN' ? 'dashboard' : 'punch'));
       } else {
@@ -176,7 +169,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         role: 'ADMIN',
       };
       const token = companyService.getToken() || '';
-      authService.saveSession(token, adminEmployee, undefined, false);
+      authService.saveSession(token, adminEmployee, false);
       setRememberedEmployee(adminEmployee);
       setIsSettingPin(true);
     } else {
@@ -212,8 +205,8 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
         role: 'ADMIN',
       };
       const token = companyService.getToken() || '';
-      const hasPin = Boolean(result.hasPin || authService.hasPinConfigured());
-      authService.saveSession(token, adminEmployee, undefined, hasPin);
+      const hasPin = Boolean(result.hasPin);
+      authService.saveSession(token, adminEmployee, hasPin);
       setRememberedEmployee(adminEmployee);
       if (hasPin) {
         const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
@@ -248,6 +241,11 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
       } else {
         setErrorMessage(result.message || 'Incorrect PIN');
         setTimeout(() => setPinDigits([]), 500);
+        if (result.pinNotSet) {
+          // Account has no PIN on the server — sign in with password to set one
+          setAuthMode('password');
+          if (emp?.email) setIdentifier(emp.email);
+        }
       }
     }
   };
@@ -260,13 +258,19 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
 
     if (updated.length === 4) {
       const pinStr = updated.join('');
-      const emp = rememberedEmployee || authService.getRememberedEmployee() || authService.getStoredEmployee();
+      const emp = authService.getStoredEmployee() || rememberedEmployee || authService.getRememberedEmployee();
       if (emp) {
         setIsLoading(true);
-        await authService.setPin(emp.id, pinStr);
-        const token = authService.getToken() || 'offline-token';
-        authService.saveSession(token, emp, pinStr, true);
+        setErrorMessage(null);
+        const saved = await authService.setPin(pinStr);
         setIsLoading(false);
+        if (!saved.success) {
+          setErrorMessage(saved.message);
+          setTimeout(() => setNewPinDigits([]), 500);
+          return;
+        }
+        const token = authService.getToken();
+        if (token) authService.saveSession(token, emp, true);
         setIsSettingPin(false);
         setRememberedEmployee(emp);
         setAuthMode('pin');

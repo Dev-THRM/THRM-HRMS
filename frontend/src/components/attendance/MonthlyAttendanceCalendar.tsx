@@ -110,13 +110,18 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
     if (!token) return;
     setIsApproving(true);
     try {
-      const response = await fetch(`${API_BASE}/attendance/approval/${encodeURIComponent(token)}?action=${action}`);
+      const response = await fetch(`${API_BASE}/attendance/approval/${encodeURIComponent(token)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
       if (response.ok) {
         showToast(action === 'approve' ? 'Punch regularized & approved!' : 'Punch marked rejected.');
         await loadMonthData(currentYear, currentMonth);
         if (onRefreshParent) onRefreshParent();
       } else {
-        showToast('Approval action failed.');
+        const data = await response.json().catch(() => null);
+        showToast(data?.message || 'Approval action failed.');
       }
     } catch {
       showToast('Error sending approval.');
@@ -543,12 +548,12 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                       "{selectedDay.approvalNotes}"
                     </p>
                   )}
-                  {isDirectorView && selectedDay.approvalStatus === 'PENDING' && (
+                  {isDirectorView && selectedDay.approvalStatus === 'PENDING' && (selectedDay as any).approvalToken && (
                     <div className="flex items-center gap-2 pt-2 border-t border-slate-800">
                       <button
                         type="button"
                         disabled={isApproving}
-                        onClick={() => handleDirectorApproval(selectedDay.date, 'approve')}
+                        onClick={() => handleDirectorApproval((selectedDay as any).approvalToken, 'approve')}
                         className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                       >
                         {isApproving ? '...' : 'Approve'}
@@ -556,7 +561,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                       <button
                         type="button"
                         disabled={isApproving}
-                        onClick={() => handleDirectorApproval(selectedDay.date, 'reject')}
+                        onClick={() => handleDirectorApproval((selectedDay as any).approvalToken, 'reject')}
                         className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
                       >
                         {isApproving ? '...' : 'Reject'}

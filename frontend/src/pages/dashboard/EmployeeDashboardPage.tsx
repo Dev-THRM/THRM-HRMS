@@ -61,7 +61,6 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     currentDistanceMeters,
     punchIn,
     punchOut,
-    startShootWork,
     returnToOffice,
     startBreak,
     resumeFromBreak,
@@ -163,24 +162,22 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     setTimeout(() => setToast(null), 2500);
   };
 
-  const handleQuickPunchIn = () => {
-    if (effectivePolicy && !effectivePolicy.geofenceEnforced) {
-      const res = punchIn(false);
-      showToast(`${res.message} (Geofence Exempt)`);
+  const handleQuickPunchIn = async () => {
+    void effectivePolicy;
+    void isInOfficeGeofence;
+    // The server verifies the geofence. If the employee is outside the office, send them to the
+    // Punch Clock where they can choose Work From Home or Field/Shoot (with a reason).
+    const res = await punchIn('OFFICE');
+    if (!res.success && res.needsChoice && onNavigate) {
+      showToast(res.message);
+      onNavigate('punch');
       return;
     }
-    if (!isInOfficeGeofence) {
-      // Don't block punch — record as remote/WFH exception and notify directors for approval
-      const res = punchIn(true, 'Outside geofence – punched from employee dashboard');
-      showToast(`${res.message} (Out-of-office exception submitted for director approval)`);
-      return;
-    }
-    const res = punchIn(false);
     showToast(res.message);
   };
 
-  const handleQuickPunchOut = () => {
-    const res = punchOut();
+  const handleQuickPunchOut = async () => {
+    const res = await punchOut();
     showToast(res.message);
   };
 
@@ -448,8 +445,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      startShootWork();
-                      showToast('Switched to On Shoot / Field Work 🎬');
+                      // A shoot / field switch needs a reason for the directors — handled on the Punch Clock
+                      if (onNavigate) onNavigate('punch');
                     }}
                     className="px-3.5 py-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
@@ -459,9 +456,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 ) : (
                   <button
                     type="button"
-                    onClick={() => {
-                      returnToOffice();
-                      showToast('Returned to Office Base 🏢');
+                    onClick={async () => {
+                      const res = await returnToOffice();
+                      showToast(res.message);
                     }}
                     className="px-3.5 py-2.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center gap-1.5 cursor-pointer"
                   >
@@ -480,7 +477,10 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => startBreak('Break')}
+                  onClick={async () => {
+                    const res = await startBreak('Break');
+                    showToast(res.message);
+                  }}
                   className="px-4 py-2.5 rounded-xl bg-slate-50 hover:bg-amber-50 text-slate-600 hover:text-amber-700 text-xs font-semibold border border-slate-200 transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
                   <Coffee className="w-3.5 h-3.5 text-amber-500" />
@@ -492,7 +492,10 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
             {punchState === 'ON_BREAK' && (
               <button
                 type="button"
-                onClick={resumeFromBreak}
+                onClick={async () => {
+                  const res = await resumeFromBreak();
+                  showToast(res.message);
+                }}
                 className="px-6 py-3 rounded-2xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-xs shadow-md active:scale-98 transition-all flex items-center gap-2 cursor-pointer"
               >
                 <Play className="w-4 h-4 fill-white" />

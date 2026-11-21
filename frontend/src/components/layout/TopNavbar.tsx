@@ -53,9 +53,9 @@ export const TopNavbar: React.FC = () => {
         <button
           onClick={() => {
             if (isClocked) {
-              punchOut();
+              void punchOut();
             } else {
-              punchIn(true);
+              void punchIn('OFFICE');
             }
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer ${

@@ -76,6 +76,49 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN exception_reason VARCHAR(255) NULL").catch(() => {});
 
+    // Schema: WFH is a first-class daily status (previously silently rejected by the ENUM)
+    await connection.query(
+      "ALTER TABLE attendance_records MODIFY COLUMN status ENUM('PRESENT', 'LATE', 'HALF_DAY', 'ON_LEAVE', 'ABSENT', 'WFH') DEFAULT 'PRESENT'"
+    ).catch(() => {});
+
+    // Schema: punches without GPS store NULL location instead of fake office coordinates
+    await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN latitude DECIMAL(10, 8) NULL').catch(() => {});
+    await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN longitude DECIMAL(11, 8) NULL').catch(() => {});
+    await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN distance_from_office_meters DECIMAL(10, 2) NULL').catch(() => {});
+
+    // Schema: approver names are longer than 36 characters
+    await connection.query('ALTER TABLE employee_leaves MODIFY COLUMN approved_by VARCHAR(150) NULL').catch(() => {});
+
+    // Schema: password reset / onboarding tokens
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS password_reset_tokens (
+        id VARCHAR(36) PRIMARY KEY,
+        employee_id VARCHAR(36) NOT NULL,
+        token_hash VARCHAR(64) NOT NULL UNIQUE,
+        expires_at DATETIME NOT NULL,
+        used TINYINT(1) NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_token (token_hash),
+        INDEX idx_employee (employee_id)
+      ) ENGINE=InnoDB
+    `).catch(() => {});
+
+    // Data: every employee must belong to a company for access control. When the installation has
+    // exactly one company, attach employees with no company (legacy self-registrations) to it.
+    await connection.query(`
+      UPDATE employees e
+      JOIN (SELECT MIN(id) AS only_id, COUNT(*) AS n FROM companies) c ON c.n = 1
+      SET e.company_id = c.only_id
+      WHERE e.company_id IS NULL OR e.company_id = '' OR e.company_id = 'default'
+    `).catch(() => {});
+
+    // Data: leave rows recorded with company 'default' inherit the employee's real company
+    await connection.query(`
+      UPDATE employee_leaves l JOIN employees e ON e.id = l.employee_id
+      SET l.company_id = e.company_id
+      WHERE e.company_id IS NOT NULL AND (l.company_id IS NULL OR l.company_id = 'default' OR l.company_id <> e.company_id)
+    `).catch(() => {});
+
     // NOTE: Startup must never fabricate or rewrite attendance punches/records. Earlier hardcoded
     // "auto-repair"/backfill queries here inserted fake 10:30 AM punches and shifted real ones on every
     // restart. Fix bad data with a one-off reviewed SQL script instead.
@@ -84,7 +127,7 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query(`
       UPDATE attendance_records ar
       JOIN employees e ON ar.employee_id = e.id
-      LEFT JOIN company_policy_tiers t ON e.policy_tier_code = t.tier_code
+      LEFT JOIN company_policy_tiers t ON e.policy_tier_code = t.tier_code AND t.company_id = e.company_id
       SET ar.status = 'PRESENT'
       WHERE ar.status = 'LATE'
         AND ar.first_check_in IS NOT NULL
@@ -140,24 +183,17 @@ export async function testDbConnection(): Promise<boolean> {
         AND LOWER(IFNULL(designation, '')) NOT LIKE '%director%'
     `).catch(() => {});
 
-    // Ensure Company Admin / Director (Sneha Dewani) exists in employees table
-    await connection.query(`
-      INSERT INTO employees (
-        id, company_id, employee_code, name, email, phone,
-        password_hash, department, designation, policy_tier_code,
-        role, status, shift_name, shift_start, shift_end,
-        registered_device_id, registered_device_name, device_registered_at
-      )
-      SELECT c.id, c.id, 'ADMIN', c.admin_name, c.admin_email, IFNULL(c.phone, '+919999999999'),
-             IFNULL(c.password_hash, '$2a$10$defaultAdminPasswordHash'), 'Direction & Management', 'Company Director & Owner', 'DIRECTOR',
-             'ADMIN', 'ACTIVE', 'Leadership Flexible Shift', '10:30:00', '19:00:00',
-             c.registered_device_id, 'Primary Device', NOW()
-      FROM companies c
-      ON DUPLICATE KEY UPDATE 
-        name = VALUES(name),
-        role = 'ADMIN',
-        policy_tier_code = 'DIRECTOR'
-    `).catch(() => {});
+    // Every company owner also needs an employees row (id = company id) to punch and appear on dashboards.
+    // Plain INSERTs only: an upsert keyed on the shared 'ADMIN' employee_code would overwrite another owner.
+    const [ownerlessCompanies]: any = await connection
+      .query('SELECT c.* FROM companies c LEFT JOIN employees e ON e.id = c.id WHERE e.id IS NULL')
+      .catch(() => [[]]);
+    if (ownerlessCompanies && ownerlessCompanies.length > 0) {
+      const { ensureOwnerEmployeeRow } = await import('../utils/owner');
+      for (const comp of ownerlessCompanies) {
+        await ensureOwnerEmployeeRow(comp).catch((e: any) => console.warn('Could not create owner employee row:', e?.message));
+      }
+    }
 
     connection.release();
     isDbConnected = true;

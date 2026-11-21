@@ -4,7 +4,9 @@ import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
-import { sendDirectorApprovalEmail } from '../utils/mailer';
+import { handlePunch } from './punchHandler';
+import { requireAdmin, requireEmployeeAccess, optionalAuth, authCompanyId } from '../middleware/auth';
+import { applyApprovedLeaveToAttendance } from './companyRoutes';
 
 export const punchRouter = Router();
 
@@ -24,8 +26,9 @@ const MOCK_PUNCHES: Record<string, any[]> = {};
  * GET /api/attendance/office
  */
 punchRouter.get('/office', async (req: Request, res: Response) => {
-  const companyId = (req.query.companyId as string) || 'default';
-  const employeeId = req.query.employeeId as string | undefined;
+  // Always the signed-in user's own office / policy
+  const companyId = authCompanyId(req);
+  const employeeId: string | undefined = req.authUser?.id;
 
   if (getDbStatus()) {
     try {
@@ -105,475 +108,16 @@ punchRouter.get('/office', async (req: Request, res: Response) => {
 });
 
 /**
- * Punch In / Punch Out with Configurable GPS Geofence & Device Policy Verification
+ * Punch In / Out / Break / Shoot — see punchHandler.ts for the full rule set
  * POST /api/attendance/punch
  */
-punchRouter.post('/punch', async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { employeeId, punchType, latitude, longitude, deviceId, deviceName, isWfh, workMode, reason, note, approvalType: reqApprovalType } = req.body;
-    const punchReason = (reason || note || '').trim();
-
-    if (!employeeId || !punchType) {
-      res.status(400).json({ success: false, message: 'Employee ID and Punch Type are required.' });
-      return;
-    }
-
-    const isShootPunch = workMode === 'SHOOT' || punchType === 'SHOOT_START' || punchType === 'SHOOT_END';
-    const effectiveWorkMode = isShootPunch || workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
-
-    // 1. Resolve Employee / Admin Account
-    let userRows: any[] = [];
-    if (getDbStatus()) {
-      const [queriedUsers]: any = await pool.query(
-        'SELECT id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name FROM employees WHERE id = ?',
-        [employeeId]
-      );
-      userRows = queriedUsers || [];
-
-      // If user is a Company Admin punching in, ensure they exist in employees table so foreign key succeeds
-      if (!userRows || userRows.length === 0) {
-        const [compRows]: any = await pool.query(
-          'SELECT id, company_name, admin_name, admin_email, phone, password_hash FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
-          [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
-        );
-        if (compRows && compRows.length > 0) {
-          const comp = compRows[0];
-          await pool.query(
-            `INSERT INTO employees (
-              id, company_id, employee_code, name, email, phone,
-              password_hash, department, designation, policy_tier_code,
-              role, status, shift_name, shift_start, shift_end,
-              registered_device_id, registered_device_name, device_registered_at
-            ) VALUES (?, ?, 'ADMIN', ?, ?, ?, ?, 'Direction & Production', 'Company Director & Founder', 'DIRECTOR', 'ADMIN', 'ACTIVE', 'Leadership Flexible Shift', '09:30:00', '18:30:00', ?, ?, NOW())
-            ON DUPLICATE KEY UPDATE name = VALUES(name)`,
-            [
-              employeeId,
-              comp.id,
-              comp.admin_name,
-              comp.admin_email,
-              comp.phone || `+91${Math.floor(6000000000 + Math.random() * 3999999999)}`,
-              comp.password_hash || '$2a$10$defaultAdminPasswordHash',
-              deviceId || null,
-              deviceName || 'Admin Device',
-            ]
-          );
-          userRows = [{
-            id: employeeId,
-            name: comp.admin_name,
-            email: comp.admin_email,
-            employee_code: 'ADMIN',
-            department: 'Direction & Production',
-            designation: 'Company Director & Founder',
-            role: 'ADMIN',
-            policy_tier_code: 'DIRECTOR',
-            registered_device_id: deviceId,
-            registered_device_name: deviceName,
-          }];
-        }
-      }
-    }
-
-    const emp = userRows && userRows.length > 0 ? userRows[0] : null;
-    const isDirector =
-      (emp?.email && emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') ||
-      emp?.role === 'ADMIN' ||
-      emp?.policy_tier_code === 'DIRECTOR' ||
-      (emp?.designation && emp.designation.toLowerCase().includes('director'));
-
-    // 2. Resolve Policy Settings
-    const policy = await getEmployeePolicySettings(employeeId);
-    if (isDirector) {
-      policy.geofenceEnforced = false;
-      policy.allowWfh = true;
-      policy.maxDevicesPerEmployee = 99;
-    }
-
-    // 3. Robust Geofence & Location Resolution (Never drop a punch due to device GPS quirks)
-    const officeLat = policy.officeLat || DEFAULT_OFFICE_COORDS.latitude || 19.25265335;
-    const officeLng = policy.officeLng || DEFAULT_OFFICE_COORDS.longitude || 73.12683299;
-    const hasConfiguredCoords = officeLat !== 0 && officeLng !== 0;
-
-    const numLat = latitude !== undefined && latitude !== null && !isNaN(Number(latitude)) && Number(latitude) !== 0 ? Number(latitude) : undefined;
-    const numLng = longitude !== undefined && longitude !== null && !isNaN(Number(longitude)) && Number(longitude) !== 0 ? Number(longitude) : undefined;
-    const isGpsMissing = numLat === undefined || numLng === undefined;
-
-    const effectiveLat = numLat !== undefined ? numLat : officeLat;
-    const effectiveLng = numLng !== undefined ? numLng : officeLng;
-
-    const distanceMeters =
-      !isGpsMissing && hasConfiguredCoords
-        ? calculateDistanceMeters(effectiveLat, effectiveLng, officeLat, officeLng)
-        : 0;
-
-    const allowedRadius = policy.allowedRadiusMeters || DEFAULT_OFFICE_COORDS.radiusMeters || 150;
-    const isWithinRadius = distanceMeters <= allowedRadius;
-
-    let isRemoteException = Boolean(isWfh || isShootPunch);
-    let exceptionReason: string | null = null;
-
-    if (isShootPunch) {
-      isRemoteException = true;
-      exceptionReason = 'On Shoot / Field Work';
-    } else if (isWfh) {
-      isRemoteException = true;
-      exceptionReason = 'Work From Home (WFH)';
-    } else if (isGpsMissing) {
-      isRemoteException = !isDirector;
-      exceptionReason = isDirector ? null : 'GPS coordinates unavailable on device / browser';
-    } else if (!isWithinRadius) {
-      isRemoteException = !isDirector;
-      exceptionReason = isDirector ? null : `Outside Geofence (~${Math.round(distanceMeters)}m from ${policy.officeName})`;
-    }
-
-    const isGeofenceVerified = (isWithinRadius && !isGpsMissing) || isDirector ? 1 : 0;
-
-    // 4. Configurable Anti-Proxy Device Policy Check (Non-blocking: records exception if mismatched)
-    if (!isDirector && userRows && userRows.length > 0) {
-      const deviceCheck = await verifyEmployeeDevicePolicy(
-        userRows[0],
-        deviceId,
-        policy.maxDevicesPerEmployee
-      );
-      if (!deviceCheck.allowed) {
-        if (deviceId && !userRows[0].registered_device_id) {
-          await pool.query(
-            'UPDATE employees SET registered_device_id = ?, registered_device_name = ?, device_registered_at = NOW() WHERE id = ?',
-            [deviceId, deviceName || 'Mobile Device', employeeId]
-          ).catch(() => {});
-        } else {
-          isRemoteException = true;
-          exceptionReason = exceptionReason
-            ? `${exceptionReason} | Device: ${deviceName || 'Unregistered'}`
-            : `Unregistered device (${deviceName || 'Mobile'})`;
-        }
-      }
-    }
-
-    // 5. Director Approval Gating for WFH & On Shoot Attendance
-    const { dateStr, timeStr24, timeStr12 } = getISTDate();
-
-    let approvalStatus = 'APPROVED';
-    let approvalType = reqApprovalType || 'NONE';
-    let approvalToken: string | null = null;
-    let approvedBy: string | null = isDirector ? 'Director (Auto-Approved)' : null;
-    let approvedAt: Date | null = isDirector ? new Date() : null;
-
-    const isOutOfOfficeAction = isWfh || isShootPunch || punchType === 'SHOOT_START' || isGpsMissing || !isWithinRadius || Boolean(punchReason);
-    let approvalNotes: string | null = punchReason || exceptionReason || null;
-
-    if (isOutOfOfficeAction && !isDirector) {
-      approvalStatus = 'PENDING';
-      approvalType = reqApprovalType || (isShootPunch ? 'SHOOT' : isWfh ? 'WFH' : !isWithinRadius ? 'OUTSIDE_GEOFENCE' : 'GPS_UNAVAILABLE');
-      approvalToken = crypto.randomBytes(24).toString('hex');
-      approvalNotes = punchReason || exceptionReason || 'Out of office attendance';
-
-      const locInfo = !isGpsMissing
-        ? `Lat ${Number(effectiveLat).toFixed(4)}, Lng ${Number(effectiveLng).toFixed(4)} (~${Math.round(distanceMeters)}m from ${policy.officeName})`
-        : `GPS coordinates unavailable from browser (~${Math.round(distanceMeters)}m)`;
-
-      // Dispatch approval email to Director Sneha Dewani
-      sendDirectorApprovalEmail({
-        approvalType: (approvalType === 'WFH' ? 'WFH' : 'SHOOT') as 'WFH' | 'SHOOT',
-        employeeName: emp?.name || 'Employee',
-        employeeCode: emp?.employee_code || employeeId,
-        department: emp?.department || 'Production',
-        designation: emp?.designation || 'Staff',
-        requestDate: dateStr,
-        requestTime: timeStr12,
-        locationInfo: locInfo,
-        reason: approvalNotes || undefined,
-        approvalToken,
-      }).catch((emailErr) => {
-        console.error('Failed to send director approval email:', emailErr);
-      });
-    } else if (isOutOfOfficeAction && isDirector) {
-      approvalStatus = 'APPROVED';
-      approvalType = reqApprovalType || (isShootPunch ? 'SHOOT' : isWfh ? 'WFH' : 'DIRECTOR_EXEMPT');
-      approvalNotes = punchReason || 'Director Auto-Approved';
-    }
-
-    // 6. Record Punch to MySQL
-    const punchId = `punch-${Date.now()}`;
-    const effectiveExceptionReason = approvalNotes || exceptionReason;
-
-    if (getDbStatus()) {
-      await pool.query(
-        `INSERT INTO attendance_punches (
-          id, employee_id, punch_type, work_mode, latitude, longitude, 
-          distance_from_office_meters, is_geofence_verified, is_remote_exception, exception_reason, device_id, device_name
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          punchId,
-          employeeId,
-          punchType,
-          effectiveWorkMode,
-          effectiveLat,
-          effectiveLng,
-          distanceMeters,
-          isGeofenceVerified,
-          isRemoteException ? 1 : 0,
-          effectiveExceptionReason,
-          deviceId || 'unknown',
-          deviceName || 'Mobile',
-        ]
-      );
-
-      // Maintain daily attendance_records in IST
-      const recordId = `rec-${employeeId}-${dateStr}`;
-      let recordStatus = isWfh ? 'WFH' : 'PRESENT';
-
-      if (getDbStatus()) {
-        const [leaveRows]: any = await pool.query(
-          `SELECT id, is_half_day, leave_type FROM employee_leaves 
-           WHERE employee_id = ? AND ? BETWEEN start_date AND end_date AND (is_half_day = 1 OR leave_type = 'HALF_DAY')
-           LIMIT 1`,
-          [employeeId, dateStr]
-        );
-        if (leaveRows && leaveRows.length > 0) {
-          recordStatus = 'HALF_DAY';
-        } else if (!isDirector) {
-          // If first check-in of the day is in the afternoon (>= 13:00 / 1:00 PM),
-          // it's a second-half half day ONLY if it is a verified in-office punch.
-          // Out-of-geofence / PENDING approval punches may be submitted at any time
-          // (employee may be on a shoot, meeting, or working remotely from morning)
-          // — do NOT penalise them as HALF_DAY; they remain PRESENT pending director approval.
-          const [cinH] = timeStr24.split(':').map(Number);
-          const isOutOfOfficePunch = isRemoteException || !isWithinRadius || isGpsMissing || Boolean(punchReason);
-          if (cinH >= 13 && !isOutOfOfficePunch) {
-            recordStatus = 'HALF_DAY';
-          }
-        }
-      }
-
-      if (punchType === 'IN') {
-        const initWorkMode = effectiveWorkMode;
-        await pool.query(
-          `INSERT INTO attendance_records (
-            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes,
-            approval_status, approval_type, approval_token, approval_notes, approved_by, approved_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE 
-            first_check_in = IFNULL(first_check_in, VALUES(first_check_in)), 
-            status = IF(status = 'HALF_DAY' OR status = 'ON_LEAVE', status, VALUES(status)), 
-            current_work_mode = VALUES(current_work_mode),
-            last_mode_switch_time = IFNULL(last_mode_switch_time, VALUES(last_mode_switch_time)),
-            approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
-            approval_type = VALUES(approval_type),
-            approval_token = IFNULL(VALUES(approval_token), approval_token),
-            approval_notes = IFNULL(VALUES(approval_notes), approval_notes),
-            approved_by = VALUES(approved_by),
-            approved_at = VALUES(approved_at)`,
-          [recordId, employeeId, dateStr, recordStatus, timeStr24, initWorkMode, timeStr24, approvalStatus, approvalType, approvalToken, approvalNotes, approvedBy, approvedAt]
-        );
-      } else if (punchType === 'SHOOT_START') {
-        // Switching from Office to Shoot: add previous office segment
-        const [prevRec]: any = await pool.query(
-          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
-           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
-          [employeeId, dateStr]
-        );
-        let segmentMinutes = 0;
-        if (prevRec && prevRec.length > 0) {
-          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in || '10:30:00';
-          const [rH, rM] = String(refTime).split(':').map(Number);
-          const [nH, nM] = String(timeStr24).split(':').map(Number);
-          segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
-        }
-        await pool.query(
-          `INSERT INTO attendance_records (
-            id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time,
-            approval_status, approval_type, approval_token, approval_notes, approved_by, approved_at
-          ) VALUES (?, ?, ?, 'PRESENT', ?, 'SHOOT', ?, ?, ?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE 
-            in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
-            current_work_mode = 'SHOOT',
-            last_mode_switch_time = ?,
-            approval_status = IF(approval_status = 'REJECTED', 'REJECTED', VALUES(approval_status)),
-            approval_type = 'SHOOT',
-            approval_token = IFNULL(VALUES(approval_token), approval_token),
-            approval_notes = IFNULL(VALUES(approval_notes), approval_notes)`,
-          [recordId, employeeId, dateStr, timeStr24, timeStr24, approvalStatus, approvalType, approvalToken, approvalNotes, approvedBy, approvedAt, segmentMinutes, timeStr24]
-        );
-      } else if (punchType === 'SHOOT_END') {
-        // Returning from Shoot to Office: add previous shoot segment
-        const [prevRec]: any = await pool.query(
-          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
-           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
-          [employeeId, dateStr]
-        );
-        let segmentMinutes = 0;
-        if (prevRec && prevRec.length > 0) {
-          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in || '10:30:00';
-          const [rH, rM] = String(refTime).split(':').map(Number);
-          const [nH, nM] = String(timeStr24).split(':').map(Number);
-          segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
-        }
-        await pool.query(
-          `UPDATE attendance_records 
-           SET out_of_office_minutes = IFNULL(out_of_office_minutes, 0) + ?,
-               current_work_mode = 'OFFICE',
-               last_mode_switch_time = ?
-           WHERE employee_id = ? AND work_date = ?`,
-          [segmentMinutes, timeStr24, employeeId, dateStr]
-        );
-      } else if (punchType === 'OUT') {
-        // Clock Out: calculate final segment for current mode and finalize total_work_minutes
-        const [prevRec]: any = await pool.query(
-          `SELECT first_check_in, current_work_mode, last_mode_switch_time, in_office_minutes, out_of_office_minutes 
-           FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
-          [employeeId, dateStr]
-        );
-        let segmentMinutes = 0;
-        let mode = 'OFFICE';
-        if (prevRec && prevRec.length > 0) {
-          mode = prevRec[0].current_work_mode || 'OFFICE';
-          const refTime = prevRec[0].last_mode_switch_time || prevRec[0].first_check_in;
-          if (refTime) {
-            const [rH, rM] = String(refTime).split(':').map(Number);
-            const [nH, nM] = String(timeStr24).split(':').map(Number);
-            segmentMinutes = Math.max(0, (nH * 60 + nM) - (rH * 60 + rM));
-          }
-        }
-
-        if (!prevRec || prevRec.length === 0) {
-          // If no check-in record existed today, fetch the first punch of the day or default to shift start
-          const [earliestPunch]: any = await pool.query(
-            `SELECT DATE_FORMAT(punch_timestamp, '%H:%i:%s') as p_time 
-             FROM attendance_punches 
-             WHERE employee_id = ? AND DATE(punch_timestamp) = ? 
-             ORDER BY punch_timestamp ASC LIMIT 1`,
-            [employeeId, dateStr]
-          );
-          const firstInTime = earliestPunch?.[0]?.p_time || '10:30:00';
-          const [fH, fM] = firstInTime.split(':').map(Number);
-          const [lH, lM] = timeStr24.split(':').map(Number);
-          let totalMins = (lH * 60 + lM) - (fH * 60 + fM);
-          if (totalMins < 0) totalMins = 0;
-
-          await pool.query(
-            `INSERT INTO attendance_records (
-              id, employee_id, work_date, status, first_check_in, last_check_out, 
-              in_office_minutes, total_work_minutes, current_work_mode
-            ) VALUES (?, ?, ?, 'PRESENT', ?, ?, ?, ?, 'OFFICE')
-            ON DUPLICATE KEY UPDATE 
-              last_check_out = VALUES(last_check_out),
-              status = 'PRESENT'`,
-            [recordId, employeeId, dateStr, firstInTime, timeStr24, totalMins, totalMins]
-          );
-        } else if (mode === 'SHOOT') {
-          await pool.query(
-            `UPDATE attendance_records 
-             SET last_check_out = ?,
-                 out_of_office_minutes = IFNULL(out_of_office_minutes, 0) + ?,
-                 total_work_minutes = GREATEST(0, IFNULL(in_office_minutes, 0) + IFNULL(out_of_office_minutes, 0) + ? - IFNULL(total_break_minutes, 0))
-             WHERE employee_id = ? AND work_date = ?`,
-            [timeStr24, segmentMinutes, segmentMinutes, employeeId, dateStr]
-          );
-        } else {
-          await pool.query(
-            `UPDATE attendance_records 
-             SET last_check_out = ?,
-                 in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
-                 total_work_minutes = GREATEST(0, IFNULL(in_office_minutes, 0) + ? + IFNULL(out_of_office_minutes, 0) - IFNULL(total_break_minutes, 0))
-             WHERE employee_id = ? AND work_date = ?`,
-            [timeStr24, segmentMinutes, segmentMinutes, employeeId, dateStr]
-          );
-        }
-      } else if (punchType === 'BREAK_START') {
-        await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in)
-           VALUES (?, ?, ?, ?, ?)
-           ON DUPLICATE KEY UPDATE id = id`,
-          [recordId, employeeId, dateStr, recordStatus, timeStr24]
-        );
-      } else if (punchType === 'BREAK_END') {
-        // Calculate break duration from the latest BREAK_START punch of today
-        const [lastBreakStart]: any = await pool.query(
-          `SELECT punch_timestamp FROM attendance_punches 
-           WHERE employee_id = ? AND punch_type = 'BREAK_START' AND DATE(punch_timestamp) = ?
-           ORDER BY punch_timestamp DESC LIMIT 1`,
-          [employeeId, dateStr]
-        );
-        let durationMinutes = 1;
-        if (lastBreakStart && lastBreakStart.length > 0) {
-          const startTime = new Date(lastBreakStart[0].punch_timestamp).getTime();
-          const endTime = Date.now();
-          durationMinutes = Math.max(1, Math.round((endTime - startTime) / (1000 * 60)));
-        }
-        await pool.query(
-          `UPDATE attendance_records 
-           SET total_break_minutes = IFNULL(total_break_minutes, 0) + ?,
-               last_mode_switch_time = ?
-           WHERE employee_id = ? AND work_date = ?`,
-          [durationMinutes, timeStr24, employeeId, dateStr]
-        );
-      }
-    } else {
-      if (!MOCK_PUNCHES[employeeId]) MOCK_PUNCHES[employeeId] = [];
-      MOCK_PUNCHES[employeeId].unshift({
-        id: punchId,
-        type: punchType,
-        workMode: effectiveWorkMode,
-        time: timeStr12,
-        distanceMeters,
-        verified: true,
-        device: deviceName || 'Mobile',
-      });
-    }
-
-    const message =
-      punchType === 'IN' && effectiveWorkMode === 'SHOOT'
-        ? approvalStatus === 'PENDING'
-          ? `Punch In (On Shoot) recorded at ${timeStr12}! 🎬 Request dispatched to Director for authorization.`
-          : `Punch In (On Shoot) successful at ${timeStr12}! 🎬 Direct shoot attendance is on. Have a great shoot!`
-        : punchType === 'IN' && isWfh
-        ? approvalStatus === 'PENDING'
-          ? `Punch In (WFH) recorded at ${timeStr12}! 🏠 Request dispatched to Director for authorization.`
-          : `Punch In (WFH) successful at ${timeStr12}!`
-        : punchType === 'IN'
-        ? (approvalStatus === 'PENDING'
-            ? `Punch In recorded at ${timeStr12}! 📝 Request dispatched to Director for authorization.`
-            : isGpsMissing
-            ? `Punch In successful at ${timeStr12}! (📍 Location Service Offline)`
-            : !isWithinRadius && !isDirector
-            ? `Punch In recorded at ${timeStr12}! (~${Math.round(distanceMeters)}m from office)`
-            : `Punch In successful at ${timeStr12}! (📍 In Office - Verified)`)
-        : punchType === 'SHOOT_START'
-        ? approvalStatus === 'PENDING'
-          ? `Switched to On Shoot / Field Work at ${timeStr12}. Request dispatched to Director for authorization! 🎬`
-          : `Switched to On Shoot / Field Work at ${timeStr12}. Out-of-office hours are actively tracked! 🎬`
-        : punchType === 'SHOOT_END'
-        ? `Returned to Office at ${timeStr12}. Welcome back to base! 🏢`
-        : punchType === 'OUT'
-        ? `Punch Out successful at ${timeStr12}. Have a great evening!`
-        : punchType === 'BREAK_START'
-        ? `Break started at ${timeStr12}. Enjoy your break! ☕`
-        : `Break ended at ${timeStr12}. Welcome back to work! 💼`;
-
-    res.json({
-      success: true,
-      message,
-      approvalStatus,
-      approvalType,
-      punch: {
-        id: punchId,
-        type: punchType,
-        time: timeStr12,
-        distanceMeters,
-        isGeofenceVerified: true,
-      },
-    });
-  } catch (err: any) {
-    console.error('Punch endpoint error:', err);
-    res.status(500).json({ success: false, message: err?.sqlMessage || err?.message || 'Server error processing attendance punch.' });
-  }
-});
+punchRouter.post('/punch', handlePunch);
 
 /**
  * Today's Punches for Employee
  * GET /api/attendance/today/:employeeId
  */
-punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
+punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
 
@@ -615,7 +159,7 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
          FROM attendance_punches 
          WHERE employee_id IN (?) 
            AND DATE(punch_timestamp) = ?
-         ORDER BY punch_timestamp DESC`,
+         ORDER BY punch_timestamp DESC, id DESC`,
         [candidateIds, dateStr]
       );
 
@@ -801,7 +345,7 @@ punchRouter.get('/today/:employeeId', async (req: Request, res: Response) => {
  * Attendance History for Employee (Past 30 Days)
  * GET /api/attendance/history/:employeeId
  */
-punchRouter.get('/history/:employeeId', async (req: Request, res: Response) => {
+punchRouter.get('/history/:employeeId', requireEmployeeAccess, async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
     const filterMonth = req.query.month ? Number(req.query.month) : null;
@@ -845,7 +389,7 @@ punchRouter.get('/history/:employeeId', async (req: Request, res: Response) => {
  * Monthly Attendance Summary Stats for Employee
  * GET /api/attendance/summary/:employeeId
  */
-punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
+punchRouter.get('/summary/:employeeId', requireEmployeeAccess, async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
 
@@ -912,7 +456,7 @@ punchRouter.get('/summary/:employeeId', async (req: Request, res: Response) => {
  * Monthly Attendance Calendar & Detailed Day Ledger
  * GET /api/attendance/month/:employeeId?year=2026&month=11
  */
-punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
+punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
     const ist = getISTDate();
@@ -1017,6 +561,8 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
         return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
       })();
 
+      const canDecide = req.authUser?.role === 'ADMIN' && !req.authUser.ids.includes(employeeId);
+
       // Month boundaries
       const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
       const startDateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-01`;
@@ -1030,7 +576,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
                 DATE_FORMAT(last_check_out, '%h:%i %p') as lastCheckOutFormatted,
                 first_check_in, last_check_out,
                 total_work_minutes, in_office_minutes, out_of_office_minutes,
-                current_work_mode, status, approval_status, approval_type, approval_notes
+                current_work_mode, status, approval_status, approval_type, approval_notes, approval_token
          FROM attendance_records
          WHERE employee_id IN (?) AND work_date BETWEEN ? AND ?
          ORDER BY work_date ASC`,
@@ -1053,7 +599,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
                 exception_reason as reason
          FROM attendance_punches
          WHERE employee_id IN (?) AND DATE(punch_timestamp) BETWEEN ? AND ?
-         ORDER BY punch_timestamp ASC`,
+         ORDER BY punch_timestamp ASC, id ASC`,
         [candidateIds, startDateStr, endDateStr]
       );
       const punchesByDate = new Map<string, any[]>();
@@ -1160,7 +706,11 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
         }
 
         if (rec) {
-          if (rec.approval_status === 'REJECTED') {
+          if (rec.status === 'ON_LEAVE' && !rec.first_check_in) {
+            status = 'ON_LEAVE';
+            statusBadgeLabel = 'On Leave';
+            leaveDays++;
+          } else if (rec.approval_status === 'REJECTED') {
             status = 'ABSENT';
             statusBadgeLabel = 'Absent (Rejected)';
             daysAbsent++;
@@ -1186,9 +736,13 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
             statusBadgeLabel = 'On Shoot';
             shootDays++;
             daysPresent++;
+          } else if (rec.status === 'ABSENT' && !isDirectorUser) {
+            status = 'ABSENT';
+            statusBadgeLabel = 'Absent (below minimum hours)';
+            daysAbsent++;
           } else {
             status = 'PRESENT';
-            statusBadgeLabel = 'Present';
+            statusBadgeLabel = rec.status === 'WFH' ? 'Work From Home' : rec.status === 'LATE' ? 'Present (Late)' : 'Present';
             daysPresent++;
           }
 
@@ -1252,6 +806,8 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           approvalStatus,
           approvalType,
           approvalNotes,
+          // Only directors viewing someone else's calendar get the token to approve/reject from here
+          approvalToken: canDecide && rec?.approval_status === 'PENDING' ? rec?.approval_token || null : null,
           punches: dayPunches.map((p: any) => ({
             id: p.id,
             time: p.time,
@@ -1335,510 +891,323 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
   }
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Director approvals (WFH / Field-Shoot / Outside-geofence punches and leave requests)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const escapeHtml = (v: any) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+const APPROVAL_TYPE_LABELS: Record<string, string> = {
+  WFH: 'Work From Home (WFH)',
+  SHOOT: 'On Shoot / Field Work',
+  OUTSIDE_GEOFENCE: 'Punch outside office geofence',
+  GPS_UNAVAILABLE: 'Punch without GPS location',
+  LEAVE: 'Leave request',
+};
+
+function renderApprovalPage(opts: { title: string; tone: 'ok' | 'bad' | 'neutral'; bodyHtml: string }): string {
+  const accent = opts.tone === 'ok' ? '#10b981' : opts.tone === 'bad' ? '#f43f5e' : '#0d9488';
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>THRM HRMS • ${escapeHtml(opts.title)}</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0f172a;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+.card{background:#1e293b;border:1px solid #334155;border-top:4px solid ${accent};border-radius:20px;max-width:480px;width:100%;padding:28px 24px;box-shadow:0 20px 40px rgba(0,0,0,.45)}
+h1{font-size:20px;font-weight:800;margin-bottom:8px}
+p{font-size:14px;color:#94a3b8;line-height:1.6;margin-bottom:16px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:14px;margin:16px 0 22px}
+dt{color:#94a3b8}dd{color:#f1f5f9;font-weight:600;word-break:break-word}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px;font-size:15px;font-weight:800;cursor:pointer;color:#fff}
+.approve{background:#10b981}.reject{background:#e11d48}
+.pre{outline:3px solid #fbbf24;outline-offset:2px}
+</style></head><body><div class="card">${opts.bodyHtml}</div></body></html>`;
+}
+
+interface ApprovalTarget {
+  kind: 'attendance' | 'leave';
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode: string;
+  companyId: string | null;
+  approvalType: string;
+  currentStatus: string;
+  dateLabel: string;
+  details: string;
+}
+
+async function findApprovalTarget(token: string): Promise<ApprovalTarget | null> {
+  if (!token || token.length < 20) return null;
+
+  const [attRows]: any = await pool.query(
+    `SELECT ar.id, ar.employee_id, DATE_FORMAT(ar.work_date, '%a, %d %b %Y') AS work_date_label, ar.approval_status,
+            ar.approval_type, ar.approval_notes, TIME_FORMAT(ar.first_check_in, '%h:%i %p') AS check_in,
+            e.name, e.employee_code, e.company_id
+     FROM attendance_records ar JOIN employees e ON ar.employee_id = e.id
+     WHERE ar.approval_token = ? LIMIT 1`,
+    [token]
+  );
+  if (attRows && attRows.length > 0) {
+    const r = attRows[0];
+    return {
+      kind: 'attendance',
+      id: r.id,
+      employeeId: r.employee_id,
+      employeeName: r.name,
+      employeeCode: r.employee_code,
+      companyId: r.company_id,
+      approvalType: r.approval_type || 'NONE',
+      currentStatus: r.approval_status || 'PENDING',
+      dateLabel: `${r.work_date_label}${r.check_in ? ` · checked in ${r.check_in}` : ''}`,
+      details: r.approval_notes || '',
+    };
+  }
+
+  const [leaveRows]: any = await pool.query(
+    `SELECT l.id, l.employee_id, l.leave_type, l.status, l.reason, l.is_half_day,
+            DATE_FORMAT(l.start_date, '%d %b %Y') AS s, DATE_FORMAT(l.end_date, '%d %b %Y') AS e_,
+            e.name, e.employee_code, e.company_id
+     FROM employee_leaves l JOIN employees e ON l.employee_id = e.id
+     WHERE l.approval_token = ? LIMIT 1`,
+    [token]
+  );
+  if (leaveRows && leaveRows.length > 0) {
+    const l = leaveRows[0];
+    return {
+      kind: 'leave',
+      id: l.id,
+      employeeId: l.employee_id,
+      employeeName: l.name,
+      employeeCode: l.employee_code,
+      companyId: l.company_id,
+      approvalType: 'LEAVE',
+      currentStatus: l.status || 'PENDING',
+      dateLabel: l.s === l.e_ ? l.s : `${l.s} → ${l.e_}`,
+      details: `${l.is_half_day ? 'Half day' : String(l.leave_type || '').toLowerCase()} leave${l.reason ? ` — ${l.reason}` : ''}`,
+    };
+  }
+  return null;
+}
+
+async function applyDecision(target: ApprovalTarget, approve: boolean, approverName: string): Promise<void> {
+  if (target.kind === 'leave') {
+    await pool.query('UPDATE employee_leaves SET status = ?, approved_by = ?, approved_at = NOW() WHERE id = ?', [
+      approve ? 'APPROVED' : 'REJECTED',
+      approverName,
+      target.id,
+    ]);
+    if (approve) {
+      const [rows]: any = await pool.query(
+        `SELECT employee_id, DATE_FORMAT(start_date, '%Y-%m-%d') AS s, DATE_FORMAT(end_date, '%Y-%m-%d') AS e, is_half_day, leave_type
+         FROM employee_leaves WHERE id = ?`,
+        [target.id]
+      );
+      const l = rows?.[0];
+      if (l) await applyApprovedLeaveToAttendance(l.employee_id, l.s, l.e || l.s, Boolean(l.is_half_day) || l.leave_type === 'HALF_DAY', approverName);
+    }
+    return;
+  }
+
+  if (approve) {
+    await pool.query(
+      `UPDATE attendance_records
+       SET approval_status = 'APPROVED', approved_by = ?, approved_at = NOW(),
+           status = IF(approval_type = 'WFH' AND status IN ('PRESENT', 'LATE', 'ABSENT'), 'WFH',
+                       IF(status = 'ABSENT' AND last_check_out IS NULL, 'PRESENT', status))
+       WHERE id = ?`,
+      [approverName, target.id]
+    );
+    return;
+  }
+
+  // Rejection of a mid-day shoot after a verified office punch-in keeps the office hours;
+  // anything else (WFH, field from the start, outside-geofence punch-in) makes the day absent.
+  const [firstIn]: any = await pool.query(
+    `SELECT ap.is_remote_exception, ap.work_mode FROM attendance_punches ap
+     JOIN attendance_records ar ON ar.employee_id = ap.employee_id AND DATE(ap.punch_timestamp) = ar.work_date
+     WHERE ar.id = ? AND ap.punch_type = 'IN'
+     ORDER BY ap.punch_timestamp ASC LIMIT 1`,
+    [target.id]
+  );
+  const officeMorning = target.approvalType === 'SHOOT' && firstIn?.[0] && !Number(firstIn[0].is_remote_exception) && firstIn[0].work_mode !== 'SHOOT';
+
+  if (officeMorning) {
+    await pool.query(
+      `UPDATE attendance_records
+       SET approval_status = 'REJECTED', approved_by = ?, approved_at = NOW(),
+           out_of_office_minutes = 0,
+           total_work_minutes = IF(last_check_out IS NULL, total_work_minutes, IFNULL(in_office_minutes, 0))
+       WHERE id = ?`,
+      [approverName, target.id]
+    );
+  } else {
+    await pool.query(
+      `UPDATE attendance_records
+       SET approval_status = 'REJECTED', status = 'ABSENT', total_work_minutes = 0, in_office_minutes = 0,
+           out_of_office_minutes = 0, approved_by = ?, approved_at = NOW()
+       WHERE id = ?`,
+      [approverName, target.id]
+    );
+  }
+}
+
 /**
- * One-Click Approval Endpoint for Director Sneha Dewani (from Email Clicks)
+ * Email link landing page. Shows the request and asks the director to confirm with a button —
+ * a plain GET never changes anything, because email security scanners pre-open links.
  * GET /api/attendance/approval/:token?action=approve|reject
  */
 punchRouter.get('/approval/:token', async (req: Request, res: Response): Promise<void> => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
   try {
-    const { token } = req.params;
-    const action = String(req.query.action || 'approve').toLowerCase();
-    const isApproved = action === 'approve';
-
-    if (!token) {
-      res.status(400).send('<h1>Invalid Request: Approval token is missing</h1>');
-      return;
-    }
-
     if (!getDbStatus()) {
-      res.status(503).send('<h1>Database currently unavailable. Please try again shortly.</h1>');
+      res.status(503).send(renderApprovalPage({ title: 'Unavailable', tone: 'bad', bodyHtml: '<h1>Database unavailable</h1><p>Please try again shortly.</p>' }));
+      return;
+    }
+    const target = await findApprovalTarget(String(req.params.token || ''));
+    if (!target) {
+      res.status(404).send(renderApprovalPage({ title: 'Invalid link', tone: 'bad', bodyHtml: '<h1>Invalid or expired link</h1><p>This approval link is no longer valid. Open the THRM dashboard to review pending requests.</p>' }));
       return;
     }
 
-    // 1. Check if token matches an attendance punch record
-    const [attRows]: any = await pool.query(
-      `SELECT ar.*, e.name as employee_name, e.employee_code, e.department, e.designation, e.email as employee_email
-       FROM attendance_records ar
-       JOIN employees e ON ar.employee_id = e.id
-       WHERE ar.approval_token = ? LIMIT 1`,
-      [token]
-    );
+    const preselect = String(req.query.action || '').toLowerCase();
+    const typeLabel = APPROVAL_TYPE_LABELS[target.approvalType] || target.approvalType;
+    const details = `<dl>
+      <dt>Employee</dt><dd>${escapeHtml(target.employeeName)} (${escapeHtml(target.employeeCode)})</dd>
+      <dt>Request</dt><dd>${escapeHtml(typeLabel)}</dd>
+      <dt>Date</dt><dd>${escapeHtml(target.dateLabel)}</dd>
+      ${target.details ? `<dt>Reason</dt><dd>${escapeHtml(target.details)}</dd>` : ''}
+    </dl>`;
 
-    if (attRows && attRows.length > 0) {
-      const rec = attRows[0];
-      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
-      const attRecordStatus = isApproved ? (rec.approval_type === 'WFH' ? 'WFH' : 'PRESENT') : 'ABSENT';
-
-      if (isApproved) {
-        await pool.query(
-          `UPDATE attendance_records
-           SET approval_status = 'APPROVED',
-               approved_by = 'Director (Sneha Dewani)',
-               approved_at = NOW()
-           WHERE id = ?`,
-          [rec.id]
-        );
-      } else {
-        await pool.query(
-          `UPDATE attendance_records
-           SET approval_status = 'REJECTED',
-               status = 'ABSENT',
-               total_work_minutes = 0,
-               in_office_minutes = 0,
-               out_of_office_minutes = 0,
-               approved_by = 'Director (Sneha Dewani)',
-               approved_at = NOW()
-           WHERE id = ?`,
-          [rec.id]
-        );
-      }
-
-      const reqTypeLabel = rec.approval_type === 'WFH' ? 'Work From Home (WFH)' : 'On Shoot / Field Work';
-      const formattedDate = new Date(rec.work_date).toLocaleDateString('en-US', {
-        weekday: 'short',
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      });
-
-      res.setHeader('Content-Type', 'text/html');
-      res.send(`
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>THRM HRMS • Request ${isApproved ? 'Approved' : 'Rejected'}</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: #0f172a;
-      color: #f8fafc;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .card {
-      background: #1e293b;
-      border: 1px solid #334155;
-      border-radius: 24px;
-      max-width: 500px;
-      width: 100%;
-      padding: 36px 32px;
-      text-align: center;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
-    }
-    .icon-badge {
-      width: 72px;
-      height: 72px;
-      border-radius: 22px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 36px;
-      margin-bottom: 20px;
-      background: ${isApproved ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)'};
-      border: 1px solid ${isApproved ? '#10b981' : '#f43f5e'};
-    }
-    h1 {
-      font-size: 22px;
-      font-weight: 800;
-      color: #ffffff;
-      margin-bottom: 8px;
-    }
-    p.desc {
-      font-size: 14px;
-      color: #94a3b8;
-      line-height: 1.6;
-      margin-bottom: 24px;
-    }
-    .badge {
-      display: inline-block;
-      padding: 5px 14px;
-      border-radius: 20px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
-      margin-bottom: 16px;
-      background: ${isApproved ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'};
-      color: ${isApproved ? '#34d399' : '#fb7185'};
-      border: 1px solid ${isApproved ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'};
-    }
-    .details {
-      background: #0f172a;
-      border: 1px solid #334155;
-      border-radius: 16px;
-      padding: 18px 20px;
-      text-align: left;
-      margin-bottom: 28px;
-      font-size: 13px;
-    }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      padding: 8px 0;
-      border-bottom: 1px solid #1e293b;
-    }
-    .row:last-child { border-bottom: none; }
-    .label { color: #64748b; font-weight: 600; }
-    .val { color: #f1f5f9; font-weight: 700; text-align: right; }
-    .btn {
-      display: inline-block;
-      width: 100%;
-      padding: 14px 0;
-      background: linear-gradient(135deg, #0D9488, #0f766e);
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 14px;
-      text-decoration: none;
-      border-radius: 14px;
-      box-shadow: 0 4px 16px rgba(13, 148, 136, 0.35);
-      transition: all 0.2s;
-    }
-    .btn:hover {
-      opacity: 0.95;
-      transform: translateY(-1px);
-    }
-    .footer-note {
-      margin-top: 20px;
-      font-size: 11px;
-      color: #64748b;
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon-badge">${isApproved ? '✅' : '❌'}</div>
-    <div><span class="badge">${isApproved ? 'Request Approved' : 'Request Rejected'}</span></div>
-    <h1>${isApproved ? 'Attendance Confirmed' : 'Request Disapproved'}</h1>
-    <p class="desc">
-      ${isApproved 
-        ? `You have approved <strong>${rec.employee_name}</strong>'s out-of-office attendance. Logged work hours are officially counted.`
-        : `You have rejected <strong>${rec.employee_name}</strong>'s request. This entry is discarded from work hours and marked as Absent.`
-      }
-    </p>
-
-    <div class="details">
-      <div class="row"><span class="label">Employee</span><span class="val">${rec.employee_name} (${rec.employee_code})</span></div>
-      <div class="row"><span class="label">Department</span><span class="val">${rec.designation} • ${rec.department}</span></div>
-      <div class="row"><span class="label">Activity Type</span><span class="val">${reqTypeLabel}</span></div>
-      <div class="row"><span class="label">Date</span><span class="val">${formattedDate}</span></div>
-      <div class="row"><span class="label">Authorized By</span><span class="val">Director (Sneha Dewani)</span></div>
-      <div class="row"><span class="label">Ledger Outcome</span><span class="val" style="color:${isApproved ? '#34d399' : '#fb7185'}">${isApproved ? 'HOURS COUNTED' : 'HOURS DISCARDED (ABSENT)'}</span></div>
-    </div>
-
-    <a href="https://aqua-cobra-498785.hostingersite.com" class="btn">Return to THRM HRMS Portal →</a>
-    <p class="footer-note">Confidential Director Action • Recorded in MySQL Audit Log</p>
-  </div>
-</body>
-</html>
-      `.trim());
-      return;
-    }
-
-    // 2. Check if token matches an employee leave request
-    const [leaveRows]: any = await pool.query(
-      `SELECT el.*, e.name as employee_name, e.employee_code, e.department, e.designation, e.email as employee_email
-       FROM employee_leaves el
-       JOIN employees e ON el.employee_id = e.id
-       WHERE el.approval_token = ? LIMIT 1`,
-      [token]
-    );
-
-    if (leaveRows && leaveRows.length > 0) {
-      const leave = leaveRows[0];
-      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
-
-      await pool.query(
-        `UPDATE employee_leaves
-         SET status = ?,
-             approved_by = 'Director (Sneha Dewani)',
-             approved_at = NOW()
-         WHERE id = ?`,
-        [newStatus, leave.id]
+    if (target.currentStatus !== 'PENDING') {
+      res.send(
+        renderApprovalPage({
+          title: 'Already processed',
+          tone: 'neutral',
+          bodyHtml: `<h1>Already ${escapeHtml(String(target.currentStatus).toLowerCase())}</h1>${details}<p>This request has already been decided. Use the THRM dashboard to change it.</p>`,
+        })
       );
-
-      // If approved, update attendance_records
-      if (isApproved) {
-        const attStatus = leave.is_half_day ? 'HALF_DAY' : 'ON_LEAVE';
-        const recId = `rec-${leave.employee_id}-${leave.start_date}`;
-        await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
-           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
-           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
-          [recId, leave.employee_id, leave.start_date, attStatus]
-        );
-      }
-
-      res.setHeader('Content-Type', 'text/html');
-      res.send(`
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>THRM HRMS • Leave ${isApproved ? 'Approved' : 'Rejected'}</title>
-  <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background: #0f172a;
-      color: #f8fafc;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .card {
-      background: #1e293b;
-      border: 1px solid #334155;
-      border-radius: 24px;
-      max-width: 500px;
-      width: 100%;
-      padding: 36px 32px;
-      text-align: center;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
-    }
-    .icon-badge {
-      width: 72px;
-      height: 72px;
-      border-radius: 22px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 36px;
-      margin-bottom: 20px;
-      background: ${isApproved ? 'rgba(16, 185, 129, 0.15)' : 'rgba(244, 63, 94, 0.15)'};
-      border: 1px solid ${isApproved ? '#10b981' : '#f43f5e'};
-    }
-    h1 {
-      font-size: 22px;
-      font-weight: 800;
-      color: #ffffff;
-      margin-bottom: 8px;
-    }
-    p.desc {
-      font-size: 14px;
-      color: #94a3b8;
-      line-height: 1.6;
-      margin-bottom: 24px;
-    }
-    .badge {
-      display: inline-block;
-      padding: 5px 14px;
-      border-radius: 20px;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.5px;
-      text-transform: uppercase;
-      margin-bottom: 16px;
-      background: ${isApproved ? 'rgba(16, 185, 129, 0.2)' : 'rgba(244, 63, 94, 0.2)'};
-      color: ${isApproved ? '#34d399' : '#fb7185'};
-      border: 1px solid ${isApproved ? 'rgba(16, 185, 129, 0.4)' : 'rgba(244, 63, 94, 0.4)'};
-    }
-    .details {
-      background: #0f172a;
-      border: 1px solid #334155;
-      border-radius: 16px;
-      padding: 18px 20px;
-      text-align: left;
-      margin-bottom: 28px;
-      font-size: 13px;
-    }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      padding: 8px 0;
-      border-bottom: 1px solid #1e293b;
-    }
-    .row:last-child { border-bottom: none; }
-    .label { color: #64748b; font-weight: 600; }
-    .val { color: #f1f5f9; font-weight: 700; text-align: right; }
-    .btn {
-      display: inline-block;
-      width: 100%;
-      padding: 14px 0;
-      background: linear-gradient(135deg, #0D9488, #0f766e);
-      color: #ffffff;
-      font-weight: 700;
-      font-size: 14px;
-      text-decoration: none;
-      border-radius: 14px;
-      box-shadow: 0 4px 16px rgba(13, 148, 136, 0.35);
-      transition: all 0.2s;
-    }
-    .btn:hover {
-      opacity: 0.95;
-      transform: translateY(-1px);
-    }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <div class="icon-badge">${isApproved ? '✅' : '❌'}</div>
-    <div><span class="badge">${isApproved ? 'Leave Approved' : 'Leave Rejected'}</span></div>
-    <h1>${isApproved ? 'Leave Confirmed' : 'Leave Disapproved'}</h1>
-    <p class="desc">
-      ${isApproved 
-        ? `You have approved <strong>${leave.employee_name}</strong>'s ${leave.leave_type} leave request.`
-        : `You have rejected <strong>${leave.employee_name}</strong>'s ${leave.leave_type} leave request.`
-      }
-    </p>
-
-    <div class="details">
-      <div class="row"><span class="label">Employee</span><span class="val">${leave.employee_name} (${leave.employee_code})</span></div>
-      <div class="row"><span class="label">Leave Type</span><span class="val">${leave.leave_type} (${leave.days_count} day(s))</span></div>
-      <div class="row"><span class="label">Dates</span><span class="val">${leave.start_date} to ${leave.end_date}</span></div>
-      <div class="row"><span class="label">Authorized By</span><span class="val">Director (Sneha Dewani)</span></div>
-      <div class="row"><span class="label">Status</span><span class="val" style="color:${isApproved ? '#34d399' : '#fb7185'}">${newStatus}</span></div>
-    </div>
-
-    <a href="https://aqua-cobra-498785.hostingersite.com" class="btn">Return to THRM HRMS Portal →</a>
-  </div>
-</body>
-</html>
-      `.trim());
       return;
     }
 
-    res.status(404).send(`
-      <body style="background:#0f172a;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;">
-        <div style="background:#1e293b;border:1px solid #334155;padding:32px;border-radius:16px;text-align:center;max-width:400px;">
-          <h2 style="color:#f43f5e;margin-bottom:12px;">⚠️ Invalid or Expired Token</h2>
-          <p style="color:#94a3b8;font-size:14px;margin-bottom:20px;">This approval link has expired or has already been completed.</p>
-          <a href="https://aqua-cobra-498785.hostingersite.com" style="color:#0D9488;font-weight:700;">Go to Portal</a>
-        </div>
-      </body>
-    `);
+    res.send(
+      renderApprovalPage({
+        title: 'Approval required',
+        tone: 'neutral',
+        bodyHtml: `<h1>Director approval required</h1>${details}
+        <form method="POST" class="row">
+          <button type="submit" name="action" value="approve" class="approve${preselect === 'approve' ? ' pre' : ''}">✓ Approve</button>
+          <button type="submit" name="action" value="reject" class="reject${preselect === 'reject' ? ' pre' : ''}">✕ Reject</button>
+        </form>`,
+      })
+    );
   } catch (err: any) {
-    console.error('Approval processing error:', err);
-    res.status(500).send('<h1>Server error processing director approval</h1>');
+    console.error('Approval page error:', err);
+    res.status(500).send(renderApprovalPage({ title: 'Error', tone: 'bad', bodyHtml: '<h1>Something went wrong</h1><p>Please try again.</p>' }));
   }
 });
 
 /**
- * REST API Approval Endpoint (e.g. for Admin Dashboard one-click approve/reject)
- * POST /api/attendance/approval/:token
+ * Approve / reject a request.
+ * - From the email page (form post, token only), or
+ * - From the dashboard (JSON + Bearer token: must be a director of the same company; may also change a past decision).
+ * POST /api/attendance/approval/:token   body: { action: 'approve' | 'reject' }
  */
-punchRouter.post('/approval/:token', async (req: Request, res: Response): Promise<void> => {
+punchRouter.post('/approval/:token', optionalAuth, async (req: Request, res: Response): Promise<void> => {
+  const wantsHtml = Boolean(req.is('application/x-www-form-urlencoded'));
+  const fail = (status: number, title: string, message: string) => {
+    if (wantsHtml) {
+      res.status(status).setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(renderApprovalPage({ title, tone: 'bad', bodyHtml: `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>` }));
+    } else {
+      res.status(status).json({ success: false, message });
+    }
+  };
+
   try {
-    const { token } = req.params;
-    const { action } = req.body;
-    const isApproved = String(action).toLowerCase() === 'approve';
+    if (!getDbStatus()) return fail(503, 'Unavailable', 'Database offline. Please try again shortly.');
 
-    if (!getDbStatus()) {
-      res.status(503).json({ success: false, message: 'Database offline.' });
-      return;
-    }
+    const action = String(req.body?.action || req.query.action || '').toLowerCase();
+    if (action !== 'approve' && action !== 'reject') return fail(400, 'Invalid action', 'Action must be approve or reject.');
+    const approve = action === 'approve';
 
-    // 1. Check attendance records
-    const [attRows]: any = await pool.query(
-      'SELECT id, employee_id, work_date, approval_type FROM attendance_records WHERE approval_token = ? LIMIT 1',
-      [token]
-    );
+    const target = await findApprovalTarget(String(req.params.token || ''));
+    if (!target) return fail(404, 'Invalid link', 'Invalid or expired approval token.');
 
-    if (attRows && attRows.length > 0) {
-      const rec = attRows[0];
-      if (isApproved) {
-        await pool.query(
-          `UPDATE attendance_records
-           SET approval_status = 'APPROVED', approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
-           WHERE id = ?`,
-          [rec.id]
-        );
-      } else {
-        await pool.query(
-          `UPDATE attendance_records
-           SET approval_status = 'REJECTED', status = 'ABSENT', total_work_minutes = 0, in_office_minutes = 0, out_of_office_minutes = 0, approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
-           WHERE id = ?`,
-          [rec.id]
-        );
+    const authUser = req.authUser;
+    if (authUser) {
+      if (authUser.role !== 'ADMIN' || authUser.companyId !== target.companyId) {
+        return fail(403, 'Not allowed', 'Only directors of this company can decide this request.');
       }
-      res.json({
-        success: true,
-        action: isApproved ? 'APPROVE' : 'REJECT',
-        status: isApproved ? 'APPROVED' : 'REJECTED',
-        message: `Attendance record ${isApproved ? 'approved' : 'rejected'}.`,
-      });
-      return;
+    } else if (target.currentStatus !== 'PENDING') {
+      return fail(409, 'Already processed', `This request was already ${String(target.currentStatus).toLowerCase()}. Use the dashboard to change it.`);
+    }
+    if (authUser && authUser.ids.includes(target.employeeId)) {
+      return fail(403, 'Not allowed', 'You cannot approve your own request.');
     }
 
-    // 2. Check employee leaves
-    const [leaveRows]: any = await pool.query(
-      'SELECT id, employee_id, start_date, is_half_day FROM employee_leaves WHERE approval_token = ? LIMIT 1',
-      [token]
-    );
+    const approverName = authUser?.name ? `Director (${authUser.name})` : 'Director (via email)';
+    await applyDecision(target, approve, approverName);
 
-    if (leaveRows && leaveRows.length > 0) {
-      const leave = leaveRows[0];
-      const newStatus = isApproved ? 'APPROVED' : 'REJECTED';
-      await pool.query(
-        `UPDATE employee_leaves
-         SET status = ?, approved_by = 'Director (Sneha Dewani)', approved_at = NOW()
-         WHERE id = ?`,
-        [newStatus, leave.id]
+    const verb = approve ? 'approved' : 'rejected';
+    if (wantsHtml) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(
+        renderApprovalPage({
+          title: approve ? 'Approved' : 'Rejected',
+          tone: approve ? 'ok' : 'bad',
+          bodyHtml: `<h1>${approve ? '✓ Approved' : '✕ Rejected'}</h1><p>${escapeHtml(target.employeeName)}'s ${escapeHtml(
+            (APPROVAL_TYPE_LABELS[target.approvalType] || 'request').toLowerCase()
+          )} for ${escapeHtml(target.dateLabel)} has been ${verb}.</p>`,
+        })
       );
-      if (isApproved) {
-        const attStatus = leave.is_half_day ? 'HALF_DAY' : 'ON_LEAVE';
-        const recId = `rec-${leave.employee_id}-${leave.start_date}`;
-        await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
-           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
-           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
-          [recId, leave.employee_id, leave.start_date, attStatus]
-        );
-      }
-      res.json({
-        success: true,
-        action: isApproved ? 'APPROVE' : 'REJECT',
-        status: newStatus,
-        message: `Leave request ${isApproved ? 'approved' : 'rejected'}.`,
-      });
       return;
     }
-
-    res.status(404).json({ success: false, message: 'Invalid or expired approval token.' });
+    res.json({
+      success: true,
+      action: approve ? 'APPROVE' : 'REJECT',
+      status: approve ? 'APPROVED' : 'REJECTED',
+      message: `${target.kind === 'leave' ? 'Leave request' : 'Attendance request'} ${verb}.`,
+    });
   } catch (err: any) {
     console.error('Post approval error:', err);
-    res.status(500).json({ success: false, message: 'Server error processing approval.' });
+    fail(500, 'Error', 'Server error processing approval.');
   }
 });
 
 /**
- * Pending Approvals for Director / Admin Portal
+ * Pending approvals for the signed-in director's company
  * GET /api/attendance/pending-approvals
  */
-punchRouter.get('/pending-approvals', async (req: Request, res: Response): Promise<void> => {
+punchRouter.get('/pending-approvals', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
-    if (!getDbStatus()) {
-      res.json({ success: true, attendance: [], leaves: [] });
-      return;
-    }
+    const companyId = authCompanyId(req);
 
     const [attRows]: any = await pool.query(
-      `SELECT ar.id, ar.employee_id, ar.work_date, ar.first_check_in, ar.current_work_mode,
-              ar.approval_status, ar.approval_type, ar.approval_token,
-              IFNULL(ar.approval_notes, (SELECT exception_reason FROM attendance_punches ap WHERE ap.employee_id = ar.employee_id AND DATE(ap.punch_timestamp) = ar.work_date ORDER BY ap.punch_timestamp DESC LIMIT 1)) as approval_notes,
-              e.name as employee_name, e.employee_code, e.department, e.designation
+      `SELECT ar.id, ar.employee_id, DATE_FORMAT(ar.work_date, '%Y-%m-%d') AS work_date, ar.first_check_in, ar.current_work_mode,
+              ar.approval_status, ar.approval_type, ar.approval_token, ar.approval_notes,
+              e.name AS employee_name, e.employee_code, e.department, e.designation
        FROM attendance_records ar
        JOIN employees e ON ar.employee_id = e.id
-       WHERE ar.approval_status = 'PENDING'
-       ORDER BY ar.work_date DESC`
+       WHERE ar.approval_status = 'PENDING' AND e.company_id = ?
+       ORDER BY ar.work_date DESC`,
+      [companyId]
     );
 
     const [leaveRows]: any = await pool.query(
-      `SELECT el.id, el.employee_id, el.leave_type, el.start_date, el.end_date, el.days_count,
+      `SELECT el.id, el.employee_id, el.leave_type, DATE_FORMAT(el.start_date, '%Y-%m-%d') AS start_date,
+              DATE_FORMAT(el.end_date, '%Y-%m-%d') AS end_date, el.days_count,
               el.is_half_day, el.reason, el.status, el.approval_token,
-              e.name as employee_name, e.employee_code, e.department, e.designation
+              e.name AS employee_name, e.employee_code, e.department, e.designation
        FROM employee_leaves el
        JOIN employees e ON el.employee_id = e.id
-       WHERE el.status = 'PENDING'
-       ORDER BY el.start_date DESC`
+       WHERE el.status = 'PENDING' AND e.company_id = ?
+       ORDER BY el.start_date DESC`,
+      [companyId]
     );
 
     res.json({
@@ -1852,5 +1221,3 @@ punchRouter.get('/pending-approvals', async (req: Request, res: Response): Promi
     res.status(500).json({ success: false, message: 'Server error fetching pending approvals.' });
   }
 });
-
-

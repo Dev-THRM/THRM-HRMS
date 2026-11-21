@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   MapPin, 
   Play, 
@@ -59,14 +59,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     startBreak,
     resumeFromBreak,
     resetTodayForDemo,
+    isPunching,
   } = useAttendance();
 
+  // Role is computed by the server (policy tier / designation / company ownership)
   const isDirectorAdmin = Boolean(
-    authenticatedEmployee &&
-    (authenticatedEmployee.role === 'ADMIN' || (authenticatedEmployee as any).policyTierCode === 'DIRECTOR') &&
-    (authenticatedEmployee.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-     (authenticatedEmployee as any).policyTierCode === 'DIRECTOR' ||
-     (authenticatedEmployee as any).designation?.toLowerCase().includes('director'))
+    authenticatedEmployee && (authenticatedEmployee.role === 'ADMIN' || (authenticatedEmployee as any).policyTierCode === 'DIRECTOR')
   );
 
   const [selectedWorkMode, setSelectedWorkMode] = useState<'OFFICE' | 'SHOOT'>('OFFICE');
@@ -79,7 +77,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const [reasonCategory, setReasonCategory] = useState<'SHOOT' | 'MEETING' | 'WFH' | 'GPS_ISSUE' | 'FIELD_WORK'>('SHOOT');
   const [reasonText, setReasonText] = useState<string>('');
   const [reasonError, setReasonError] = useState<string | null>(null);
-  const [pendingAction, setPendingAction] = useState<'PUNCH_IN' | 'SWITCH_SHOOT' | null>(null);
+  const [pendingAction, setPendingAction] = useState<'PUNCH_IN' | 'SWITCH_SHOOT' | 'LEFT_GEOFENCE' | null>(null);
+  const [outsideNotice, setOutsideNotice] = useState<string | null>(null);
+  const [isSubmittingReason, setIsSubmittingReason] = useState<boolean>(false);
+  const geofenceSnoozeUntil = useRef<number>(0);
+  const outsideStreak = useRef<number>(0);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
 
   // Geofence state (real-time device GPS)
@@ -265,73 +267,69 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     }
   };                                                                        
 
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
-  };                                                                        
-
-  const isDirectorUser = Boolean(
-    isDirectorAdmin ||
-    authenticatedEmployee?.role === 'ADMIN' ||
-    (authenticatedEmployee as any)?.policyTierCode === 'DIRECTOR' ||
-    authenticatedEmployee?.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-    (authenticatedEmployee as any)?.designation?.toLowerCase().includes('director') ||
-    (effectivePolicy && !effectivePolicy.geofenceEnforced)
-  );
-
-  const handlePunchIn = async () => {
-    // If director, punch in immediately with no prompts
-    if (isDirectorUser) {
-      const mode = selectedWorkMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
-      const res = punchIn(false, undefined, mode);
-      showToast(`${res.message} (Leadership Geofence Exempt)`);
-      return;
-    }
-
-    // If regular employee selected SHOOT mode: prompt for shoot details
-    if (selectedWorkMode === 'SHOOT') {
-      setPendingAction('PUNCH_IN');
-      setReasonCategory('SHOOT');
-      setReasonText('');
-      setReasonError(null);
-      setIsReasonModalOpen(true);
-      return;
-    }
-
-    // For regular office punch: verify live GPS
-    if (calculatedDistance === null) {
-      await fetchLiveGps(true);
-    }
-
-    // If outside geofence or GPS offline/denied: prompt for reason
-    if (!isInsideGeofence || calculatedDistance === null) {
-      setPendingAction('PUNCH_IN');
-      setReasonCategory(calculatedDistance === null ? 'GPS_ISSUE' : 'FIELD_WORK');
-      setReasonText('');
-      setReasonError(null);
-      setIsReasonModalOpen(true);
-      return;
-    }
-
-    // Inside office geofence: standard verified punch in
-    const res = punchIn(false, undefined, 'OFFICE');
-    showToast(res.message);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), msg.length > 80 ? 6000 : 3500);
   };
 
-  const handleSwitchToShoot = () => {
-    if (isDirectorUser) {
-      startShootWork();
-      showToast('Switched to On Shoot / Field Work. Out-of-office hours are active! 🎬');
-      return;
-    }
-    setPendingAction('SWITCH_SHOOT');
-    setReasonCategory('SHOOT');
+  // Directors/founders (and tiers without geofence enforcement) are exempt from location prompts
+  const isDirectorUser = Boolean(isDirectorAdmin || (effectivePolicy && !effectivePolicy.geofenceEnforced));
+
+  const openReasonModal = (action: 'PUNCH_IN' | 'SWITCH_SHOOT' | 'LEFT_GEOFENCE', category: typeof reasonCategory, notice?: string | null) => {
+    setPendingAction(action);
+    setReasonCategory(category);
     setReasonText('');
     setReasonError(null);
+    setOutsideNotice(notice || null);
     setIsReasonModalOpen(true);
   };
 
-  const handleReasonSubmit = () => {
+  const handlePunchIn = async () => {
+    if (isPunching) return;
+
+    if (selectedWorkMode === 'SHOOT') {
+      if (isDirectorUser) {
+        const res = await punchIn('SHOOT');
+        showToast(res.message);
+      } else {
+        // Shoot / field punch-in always needs the shoot or meeting details for the directors
+        openReasonModal('PUNCH_IN', 'SHOOT');
+      }
+      return;
+    }
+
+    // Office punch: the SERVER verifies the geofence with the device's live GPS
+    const res = await punchIn('OFFICE');
+    if (res.success) {
+      showToast(res.message);
+      return;
+    }
+    if (res.needsChoice) {
+      if (typeof res.distanceMeters === 'number') {
+        setCalculatedDistance(res.distanceMeters);
+      }
+      setIsInsideGeofence(false);
+      const wfhAllowed = res.allowWfh !== false && effectivePolicy?.allowWfh !== false;
+      openReasonModal('PUNCH_IN', res.code === 'GPS_UNAVAILABLE' ? 'GPS_ISSUE' : wfhAllowed ? 'WFH' : 'FIELD_WORK', res.message);
+      return;
+    }
+    showToast(res.message);
+  };
+
+  const handleSwitchToShoot = async () => {
+    if (isPunching) return;
+    if (isDirectorUser) {
+      const res = await startShootWork();
+      showToast(res.message);
+      return;
+    }
+    openReasonModal('SWITCH_SHOOT', 'SHOOT');
+  };
+
+  const handleReasonSubmit = async () => {
+    if (isSubmittingReason) return;
     if (!reasonText.trim()) {
       setReasonError('Please write the reason or project details before submitting.');
       return;
@@ -341,29 +339,86 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       SHOOT: '🎬 Shoot / Production',
       MEETING: '💼 Client Meeting',
       WFH: '🏠 Work From Home',
-      GPS_ISSUE: '📍 GPS Issue / Offline',
-      FIELD_WORK: '🚗 Other Field Work',
+      GPS_ISSUE: '📍 GPS Issue',
+      FIELD_WORK: '🚗 Field Work',
     };
+    const fullReason = `${categoryNames[reasonCategory] || 'Field Work'} - ${reasonText.trim()}`;
 
-    const catLabel = categoryNames[reasonCategory] || 'Field Work';
-    const fullReason = `${catLabel} - ${reasonText.trim()}`;
-
-    if (pendingAction === 'SWITCH_SHOOT') {
-      startShootWork(fullReason);
-      showToast(`Switched to Shoot! 🎬 Request dispatched to Director for approval.`);
+    setIsSubmittingReason(true);
+    let res;
+    if (pendingAction === 'SWITCH_SHOOT' || pendingAction === 'LEFT_GEOFENCE') {
+      res = await startShootWork(fullReason);
+    } else if (reasonCategory === 'WFH') {
+      res = await punchIn('WFH', reasonText.trim());
+    } else if (reasonCategory === 'GPS_ISSUE') {
+      // Office punch with an explanation: recorded and sent to directors for approval
+      res = await punchIn('OFFICE', fullReason);
     } else {
-      const mode = (reasonCategory === 'SHOOT' || selectedWorkMode === 'SHOOT') ? 'SHOOT' : 'OFFICE';
-      punchIn(true, fullReason, mode, reasonCategory);
-      showToast(`Punch In submitted! 📝 Request dispatched to Director for approval.`);
+      res = await punchIn('SHOOT', fullReason);
     }
+    setIsSubmittingReason(false);
 
+    if (!res.success) {
+      setReasonError(res.message);
+      return;
+    }
     setIsReasonModalOpen(false);
-  };
-
-  const handlePunchOut = () => {
-    const res = punchOut();
     showToast(res.message);
   };
+
+  const handlePunchOut = async () => {
+    if (isPunching) return;
+    const res = await punchOut();
+    showToast(res.message);
+  };
+
+  const runAction = async (action: () => Promise<{ message: string }>) => {
+    if (isPunching) return;
+    const res = await action();
+    showToast(res.message);
+  };
+
+  // ── Left-the-office detection ──
+  // While punched in at the office, watch the device location. If the employee moves outside the
+  // allowed radius (two consecutive readings, allowing for GPS accuracy), ask why and send the
+  // directors a field-work request. Works while the app is open (browsers pause GPS in the background).
+  useEffect(() => {
+    if (punchState !== 'CLOCKED_IN' || currentWorkMode !== 'OFFICE' || isDirectorUser) return;
+    if (!officeConfig.latitude || !officeConfig.longitude || typeof navigator === 'undefined' || !navigator.geolocation) return;
+
+    const radius = Number(effectivePolicy?.allowedRadiusMeters ?? officeConfig.radiusMeters) || 50;
+    outsideStreak.current = 0;
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const dist = calculateDistance(pos.coords.latitude, pos.coords.longitude, officeConfig.latitude, officeConfig.longitude);
+        const slack = Math.min(Math.max(pos.coords.accuracy || 0, 20), 100);
+        setCalculatedDistance(Math.round(dist));
+        if (dist > radius + slack) {
+          outsideStreak.current += 1;
+        } else {
+          outsideStreak.current = 0;
+          setIsInsideGeofence(true);
+          return;
+        }
+        if (outsideStreak.current >= 2 && Date.now() > geofenceSnoozeUntil.current) {
+          setIsInsideGeofence(false);
+          geofenceSnoozeUntil.current = Date.now() + 10 * 60 * 1000;
+          if (typeof navigator.vibrate === 'function') navigator.vibrate([200, 100, 200]);
+          openReasonModal(
+            'LEFT_GEOFENCE',
+            'SHOOT',
+            `You seem to have left the office (~${Math.round(dist)}m away, allowed ${radius}m). Tell your directors why, or punch out.`
+          );
+        }
+      },
+      () => {
+        // GPS errors are ignored here; the server still verifies each punch
+      },
+      { enableHighAccuracy: true, maximumAge: 30000, timeout: 30000 }
+    );
+    return () => navigator.geolocation.clearWatch(watchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [punchState, currentWorkMode, isDirectorUser, officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.allowedRadiusMeters]);
 
   const formatTimer = (sec: number) => {
     const h = Math.floor(sec / 3600);
@@ -578,7 +633,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {selectedWorkMode === 'SHOOT' ? (
                     <button
                       onClick={handlePunchIn}
-                      className="relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-xl transition-all cursor-pointer bg-gradient-to-tr from-indigo-700 via-indigo-600 to-purple-600 hover:scale-105 active:scale-95 text-white shadow-indigo-600/35"
+                      disabled={isPunching}
+                      className="disabled:opacity-60 disabled:cursor-wait relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-xl transition-all cursor-pointer bg-gradient-to-tr from-indigo-700 via-indigo-600 to-purple-600 hover:scale-105 active:scale-95 text-white shadow-indigo-600/35"
                     >
                       <span className="absolute inset-0 rounded-full border-2 border-indigo-400/50 animate-ping pointer-events-none" />
                       <Clapperboard className="w-8 h-8 mb-1 fill-white" />
@@ -588,7 +644,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   ) : (
                     <button
                       onClick={handlePunchIn}
-                      className={`relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer hover:scale-105 active:scale-95 text-white ${
+                      disabled={isPunching}
+                      className={`disabled:opacity-60 disabled:cursor-wait relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer hover:scale-105 active:scale-95 text-white ${
                         isInsideGeofence
                           ? 'bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-500 shadow-teal-600/30'
                           : 'bg-gradient-to-tr from-amber-600 via-amber-500 to-orange-500 shadow-amber-600/30'
@@ -598,15 +655,15 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         <>
                           <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
                           <Play className="w-9 h-9 mb-1.5 fill-white" />
-                          <span className="tracking-wide text-lg">PUNCH IN</span>
+                          <span className="tracking-wide text-lg">{isPunching ? 'VERIFYING…' : 'PUNCH IN'}</span>
                           <span className="text-[10px] font-bold text-teal-100 uppercase tracking-widest mt-0.5">🏢 IN OFFICE</span>
                         </>
                       ) : (
                         <>
                           <span className="absolute inset-0 rounded-full border-2 border-amber-400/50 animate-ping pointer-events-none" />
                           <MapPin className="w-8 h-8 mb-1" />
-                          <span className="tracking-wide text-base">PUNCH IN</span>
-                          <span className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">📍 REASON REQUIRED</span>
+                          <span className="tracking-wide text-base">{isPunching ? 'VERIFYING…' : 'PUNCH IN'}</span>
+                          <span className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">📍 OUTSIDE OFFICE</span>
                         </>
                       )}
                     </button>
@@ -647,7 +704,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                           currentWorkMode === 'SHOOT' ? 'bg-indigo-600 animate-pulse' : 'bg-emerald-500 animate-pulse'
                         }`}
                       />
-                      {currentWorkMode === 'SHOOT' ? '🎬 Active On Shoot / Field' : '🏢 Active In-Office'}
+                      {currentWorkMode === 'SHOOT' ? '🎬 Active On Shoot / Field' : approvalType === 'WFH' ? '🏠 Working From Home' : '🏢 Active In-Office'}
                     </span>
 
                     <div className="pt-1">
@@ -663,12 +720,15 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     {approvalStatus === 'PENDING' && (
                       <div className="mt-2 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-amber-800 shadow-2xs">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
-                        <span>⏳ Pending Director Approval ({approvalType === 'SHOOT' ? 'Shoot' : 'WFH'})</span>
+                        <span>
+                          ⏳ Pending Director Approval (
+                          {approvalType === 'SHOOT' ? 'Shoot / Field' : approvalType === 'WFH' ? 'WFH' : approvalType === 'GPS_UNAVAILABLE' ? 'No GPS' : 'Outside Office'})
+                        </span>
                       </div>
                     )}
                     {approvalStatus === 'APPROVED' && (currentWorkMode === 'SHOOT' || approvalType === 'WFH') && (
                       <div className="mt-2 py-1 px-3 rounded-xl bg-emerald-50 border border-emerald-200/90 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800">
-                        <span>✅ Authorized by Director Sneha Dewani</span>
+                        <span>✅ Approved by your director</span>
                       </div>
                     )}
                     {approvalStatus === 'REJECTED' && (
@@ -707,10 +767,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => {
-                        returnToOffice();
-                        showToast('Returned to Office Base. In-office hours are active! 🏢');
-                      }}
+                      disabled={isPunching}
+                      onClick={() => runAction(returnToOffice)}
                       className="w-full py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Building2 className="w-4 h-4 text-teal-600" />
@@ -722,7 +780,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   <div className="w-full space-y-2 pt-1">
                     <button
                       onClick={handlePunchOut}
-                      className="w-full py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md shadow-rose-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+                      disabled={isPunching}
+                      className="disabled:opacity-60 w-full py-3.5 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md shadow-rose-600/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
                     >
                       <LogOut className="w-4 h-4" />
                       <span>Punch Out</span>
@@ -730,14 +789,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
                     <div className="grid grid-cols-2 gap-2">
                       <button
-                        onClick={() => startBreak('Lunch')}
+                        disabled={isPunching}
+                        onClick={() => runAction(() => startBreak('Lunch'))}
                         className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <span>🍱 Lunch Break</span>
                       </button>
 
                       <button
-                        onClick={() => startBreak('Tea')}
+                        disabled={isPunching}
+                        onClick={() => runAction(() => startBreak('Tea'))}
                         className="py-2 px-3 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-800 text-xs font-semibold border border-orange-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <Coffee className="w-3.5 h-3.5 text-orange-600" />
@@ -762,8 +823,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   <button
-                    onClick={resumeFromBreak}
-                    className="w-full py-4 rounded-2xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-700/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
+                    onClick={() => runAction(resumeFromBreak)}
+                    disabled={isPunching}
+                    className="disabled:opacity-60 w-full py-4 rounded-2xl bg-[#0D9488] hover:bg-teal-700 text-white font-bold text-sm shadow-md shadow-teal-700/25 active:scale-98 transition-all cursor-pointer flex items-center justify-center gap-2"
                   >
                     <Play className="w-4 h-4 fill-white" />
                     <span>Resume Work</span>
@@ -1001,12 +1063,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
             {/* Demo Reset Card */}
             <div className="bg-white rounded-2xl border border-slate-200/80 p-3 flex items-center justify-between text-xs text-slate-500">
-              <span>Demo State</span>
+              <span>Attendance shown is from the server</span>
               <button
                 onClick={resetTodayForDemo}
                 className="text-teal-600 hover:text-teal-700 font-semibold cursor-pointer hover:underline"
               >
-                Reset Today
+                Refresh
               </button>
             </div>
 
@@ -1028,14 +1090,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900 leading-snug">
-                    {reasonCategory === 'SHOOT'
-                      ? 'Shoot / Production Details'
-                      : !isInsideGeofence
-                      ? 'Outside Office Attendance'
-                      : 'Punch Reason Required'}
+                    {pendingAction === 'LEFT_GEOFENCE'
+                      ? 'You left the office area'
+                      : pendingAction === 'SWITCH_SHOOT' || reasonCategory === 'SHOOT'
+                      ? 'Shoot / Field Work Details'
+                      : 'You are outside the office'}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Reason required for Director Sneha Dewani & Admin approval
+                    Your directors will be notified to approve or reject
                   </p>
                 </div>
               </div>
@@ -1048,6 +1110,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               </button>
             </div>
 
+            {outsideNotice && (
+              <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-[11px] font-semibold text-rose-800 leading-relaxed">
+                {outsideNotice}
+              </div>
+            )}
+
             {/* Quick Category Selector */}
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-2">
@@ -1057,10 +1125,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 {[
                   { id: 'SHOOT', label: '🎬 Shoot / Prod', desc: 'On Shoot' },
                   { id: 'MEETING', label: '💼 Client Meeting', desc: 'Meeting' },
-                  { id: 'WFH', label: '🏠 Work From Home', desc: 'WFH' },
-                  { id: 'GPS_ISSUE', label: '📍 GPS Issue', desc: 'Device Offline' },
                   { id: 'FIELD_WORK', label: '🚗 Field Work', desc: 'Errands / Scouting' },
-                ].map((cat) => (
+                  { id: 'WFH', label: '🏠 Work From Home', desc: 'WFH request' },
+                  { id: 'GPS_ISSUE', label: '📍 GPS Issue', desc: 'I am in office' },
+                ]
+                  .filter((cat) =>
+                    pendingAction === 'PUNCH_IN'
+                      ? cat.id !== 'WFH' || effectivePolicy?.allowWfh !== false
+                      : cat.id === 'SHOOT' || cat.id === 'MEETING' || cat.id === 'FIELD_WORK'
+                  )
+                  .map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
@@ -1127,20 +1201,52 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
             {/* Action Buttons */}
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setIsReasonModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
+              {pendingAction === 'LEFT_GEOFENCE' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsReasonModalOpen(false)}
+                    className="px-3 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                  >
+                    I'm still in office
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isSubmittingReason || isPunching}
+                    onClick={async () => {
+                      setIsReasonModalOpen(false);
+                      await handlePunchOut();
+                    }}
+                    className="px-3 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Punch out
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsReasonModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleReasonSubmit}
-                className="px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 flex items-center gap-1.5"
+                disabled={isSubmittingReason}
+                className="disabled:opacity-60 disabled:cursor-wait px-5 py-2.5 text-xs font-bold text-white bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 rounded-xl shadow-md transition-all cursor-pointer active:scale-95 flex items-center gap-1.5"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Submit Reason & Punch In</span>
+                <span>
+                  {isSubmittingReason
+                    ? 'Submitting…'
+                    : pendingAction === 'PUNCH_IN'
+                    ? reasonCategory === 'WFH'
+                      ? 'Request WFH & Punch In'
+                      : 'Submit & Punch In'
+                    : 'Submit to Directors'}
+                </span>
               </button>
             </div>
           </div>

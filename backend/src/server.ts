@@ -5,6 +5,7 @@ import { testDbConnection } from './config/db';
 import { authRouter } from './routes/authRoutes';
 import { punchRouter } from './routes/punchRoutes';
 import { companyRouter } from './routes/companyRoutes';
+import { requireAuth } from './middleware/auth';
 
 dotenv.config();
 
@@ -36,7 +37,35 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 
 app.use(cors({ origin: true, credentials: true }));
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false }));
+
+// ─── Authentication gate ───
+// Every /api route requires a valid sign-in token except this explicit allowlist.
+const PUBLIC_ROUTES: Array<[string, RegExp]> = [
+  ['GET', /^\/api\/health\/?$/],
+  ['POST', /^\/api\/auth\/login\/?$/],
+  ['POST', /^\/api\/auth\/pin-login\/?$/],
+  ['GET', /^\/api\/auth\/remembered-device\/?$/],
+  ['POST', /^\/api\/auth\/forgot-password\/?$/],
+  ['POST', /^\/api\/auth\/reset-password\/?$/],
+  ['POST', /^\/api\/company\/register\/?$/],
+  ['POST', /^\/api\/company\/login\/?$/],
+  ['GET', /^\/api\/company\/lookup\/[^/]+\/?$/],
+  // Director approve/reject links from emails are protected by their random approval token.
+  ['GET', /^\/api\/attendance\/approval\/[^/]+\/?$/],
+  ['POST', /^\/api\/attendance\/approval\/[^/]+\/?$/],
+];
+
+app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+  const path = req.originalUrl.split('?')[0];
+  const isPublic = PUBLIC_ROUTES.some(([method, pattern]) => method === req.method && pattern.test(path));
+  if (isPublic) {
+    next();
+    return;
+  }
+  void requireAuth(req, res, next);
+});
 
 // API Routes
 app.use('/api/auth', authRouter);
@@ -69,9 +98,11 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
-  res.status(err.status || 500).json({
+  const status = err.status || 500;
+  res.status(status).json({
     success: false,
-    message: err.message || 'Internal Server Error',
+    // Never leak internal error details (SQL messages etc.) to clients on 500s
+    message: status < 500 ? err.message || 'Request error' : 'Internal Server Error',
   });
 });
 

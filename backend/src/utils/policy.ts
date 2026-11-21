@@ -1,8 +1,10 @@
 import { pool, getDbStatus } from '../config/db';
+import { resolveEffectiveRole } from '../middleware/auth';
 
 export interface EffectivePolicySettings {
   companyId: string;
   tierCode: string;
+  isDirector: boolean;
   officeName: string;
   officeLat: number;
   officeLng: number;
@@ -10,198 +12,155 @@ export interface EffectivePolicySettings {
   allowedRadiusMeters: number;
   maxDevicesPerEmployee: number;
   allowWfh: boolean;
+  requireWfhApproval: boolean;
+  maxWfhDaysMonthly: number;
   maxBreaksPerDay: number;
   maxBreakMinutesTotal: number;
-  lunchBreakStart?: string;
-  lunchBreakEnd?: string;
-  teaBreakStart?: string;
-  teaBreakEnd?: string;
+  breakType: 'FIXED' | 'FLEXIBLE';
+  lunchBreakStart: string;
+  lunchBreakEnd: string;
+  teaBreakStart: string;
+  teaBreakEnd: string;
+  /** HH:mm */
+  shiftStart: string;
+  /** HH:mm */
+  shiftEnd: string;
+  gracePeriodMinutes: number;
+  minHalfDayHours: number;
+  minFullDayHours: number;
 }
 
 const DEFAULT_POLICY: EffectivePolicySettings = {
   companyId: 'default',
   tierCode: 'FULL_TIME',
-  officeName: 'THRM Main Office',
-  officeLat: 19.25265335,
-  officeLng: 73.13449770,
+  isDirector: false,
+  officeName: 'Main Office',
+  officeLat: 0,
+  officeLng: 0,
   geofenceEnforced: false,
   allowedRadiusMeters: 150,
   maxDevicesPerEmployee: 1,
   allowWfh: true,
+  requireWfhApproval: true,
+  maxWfhDaysMonthly: 4,
   maxBreaksPerDay: 2,
   maxBreakMinutesTotal: 60,
+  breakType: 'FLEXIBLE',
   lunchBreakStart: '13:30',
   lunchBreakEnd: '14:15',
   teaBreakStart: '16:30',
   teaBreakEnd: '16:45',
+  shiftStart: '10:30',
+  shiftEnd: '19:00',
+  gracePeriodMinutes: 15,
+  minHalfDayHours: 4,
+  minFullDayHours: 8,
 };
 
+const hhmm = (v: any): string | null => (v ? String(v).substring(0, 5) : null);
+const num = (v: any): number | null => (v !== null && v !== undefined && v !== '' && !isNaN(Number(v)) ? Number(v) : null);
+const bool = (v: any): boolean | null => (v === null || v === undefined ? null : Boolean(Number(v)));
+
 /**
- * Resolves the effective geofence and device policy for an employee
- * from their company settings and assigned policy tier.
+ * Resolves the effective attendance policy for an employee.
+ * Precedence: employee override (shift times) → company-specific policy tier → company settings → defaults.
  */
 export async function getEmployeePolicySettings(employeeId: string): Promise<EffectivePolicySettings> {
-  if (!getDbStatus() || !employeeId) {
-    return DEFAULT_POLICY;
-  }
+  if (!getDbStatus() || !employeeId) return { ...DEFAULT_POLICY };
 
   const [empRows]: any = await pool.query(
-    'SELECT company_id, policy_tier_code, designation, role FROM employees WHERE id = ? LIMIT 1',
+    'SELECT id, company_id, policy_tier_code, designation, role, shift_start, shift_end FROM employees WHERE id = ? LIMIT 1',
     [employeeId]
   );
-
-  if (!empRows || empRows.length === 0) {
-    return DEFAULT_POLICY;
-  }
+  if (!empRows || empRows.length === 0) return { ...DEFAULT_POLICY };
 
   const emp = empRows[0];
   const companyId = emp.company_id || 'default';
-  let tierCode = emp.policy_tier_code;
+  const [ownerRows]: any = await pool.query('SELECT id FROM companies WHERE id = ? LIMIT 1', [emp.id]);
+  const isDirector = resolveEffectiveRole(emp) === 'ADMIN' || (ownerRows && ownerRows.length > 0);
 
+  let tierCode = emp.policy_tier_code;
   if (!tierCode) {
-    const desig = (emp.designation || '').toLowerCase();
-    if (desig.includes('director') || emp.role === 'ADMIN') {
-      tierCode = 'DIRECTOR';
-    } else if (desig.includes('intern') || desig.includes('trainee') || desig.includes('student')) {
-      tierCode = 'INTERN';
-    } else {
-      tierCode = 'FULL_TIME';
-    }
+    const desig = String(emp.designation || '').toLowerCase();
+    if (isDirector) tierCode = 'DIRECTOR';
+    else if (desig.includes('intern') || desig.includes('trainee') || desig.includes('student')) tierCode = 'INTERN';
+    else tierCode = 'FULL_TIME';
   }
 
-  let [settingRows]: any = await pool.query(
-    `SELECT office_name, latitude, longitude, geofence_radius_meters, max_devices_per_employee, allow_wfh,
-            max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
-     FROM company_settings
+  const [settingRows]: any = await pool.query(
+    `SELECT * FROM company_settings
      WHERE company_id = ? OR company_id = 'default'
      ORDER BY (company_id = ?) DESC
      LIMIT 1`,
     [companyId, companyId]
   );
-  if (!settingRows || settingRows.length === 0) {
-    [settingRows] = await pool.query('SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1');
-  }
-
-  let [tierRows]: any = await pool.query(
-    `SELECT geofence_enforced, allowed_radius_meters, max_devices_per_employee, allow_wfh,
-            max_breaks_per_day, max_break_minutes_total, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end
-     FROM company_policy_tiers
+  const [tierRows]: any = await pool.query(
+    `SELECT * FROM company_policy_tiers
      WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
      ORDER BY (company_id = ?) DESC
      LIMIT 1`,
     [companyId, tierCode, companyId]
   );
-  if (!tierRows || tierRows.length === 0) {
-    [tierRows] = await pool.query(
-      'SELECT * FROM company_policy_tiers WHERE tier_code = ? ORDER BY created_at DESC LIMIT 1',
-      [tierCode]
-    );
-  }
 
-  const settings = settingRows?.[0];
-  const tier = tierRows?.[0];
+  const s = settingRows?.[0] || {};
+  const t = tierRows?.[0] || {};
 
-  const isDirector = tierCode === 'DIRECTOR';
-  const defaultGeofenceEnforced = isDirector ? false : true;
-  const geofenceEnforced =
-    isDirector ? false : tier?.geofence_enforced !== undefined ? Boolean(tier.geofence_enforced) : defaultGeofenceEnforced;
+  const tierRadius = num(t.allowed_radius_meters);
+  const settingsRadius = num(s.geofence_radius_meters);
+  const allowedRadiusMeters = tierRadius && tierRadius > 0 ? tierRadius : settingsRadius && settingsRadius > 0 ? settingsRadius : DEFAULT_POLICY.allowedRadiusMeters;
 
-  const allowedRadiusMeters =
-    (tier?.allowed_radius_meters != null && !isNaN(Number(tier.allowed_radius_meters)) && Number(tier.allowed_radius_meters) > 0)
-      ? Number(tier.allowed_radius_meters)
-      : (settings?.geofence_radius_meters != null && !isNaN(Number(settings.geofence_radius_meters)) && Number(settings.geofence_radius_meters) > 0)
-      ? Number(settings.geofence_radius_meters)
-      : 150;
-
-  const maxDevicesPerEmployee =
-    isDirector ? 99 : Number(tier?.max_devices_per_employee) || Number(settings?.max_devices_per_employee) || 1;
-
-  const allowWfh =
-    isDirector ? true : (tier?.allow_wfh !== undefined
-      ? Boolean(tier.allow_wfh)
-      : settings?.allow_wfh !== undefined
-        ? Boolean(settings.allow_wfh)
-        : true);
-
-  const rawTierBreaks = tier?.max_breaks_per_day != null ? Number(tier.max_breaks_per_day) : null;
-  const rawTierMins = tier?.max_break_minutes_total != null ? Number(tier.max_break_minutes_total) : null;
+  const rawTierBreaks = num(t.max_breaks_per_day);
+  const rawTierMins = num(t.max_break_minutes_total);
   const isStaleDefault = rawTierBreaks === 4 && rawTierMins === 90;
 
-  const maxBreaksPerDay =
-    settings?.max_breaks_per_day != null && Number(settings.max_breaks_per_day) > 0
-      ? Number(settings.max_breaks_per_day)
-      : (!isStaleDefault && rawTierBreaks != null && rawTierBreaks !== 4)
-      ? rawTierBreaks
-      : 2;
-
-  const maxBreakMinutesTotal =
-    settings?.max_break_minutes_total != null && Number(settings.max_break_minutes_total) > 0
-      ? Number(settings.max_break_minutes_total)
-      : (!isStaleDefault && rawTierMins != null && rawTierMins !== 90)
-      ? rawTierMins
-      : 60;
-
-  const lunchBreakStart =
-    tier?.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) :
-    settings?.lunch_break_start ? String(settings.lunch_break_start).substring(0, 5) : '13:30';
-
-  const lunchBreakEnd =
-    tier?.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) :
-    settings?.lunch_break_end ? String(settings.lunch_break_end).substring(0, 5) : '14:15';
-
-  const teaBreakStart =
-    tier?.tea_break_start ? String(tier.tea_break_start).substring(0, 5) :
-    settings?.tea_break_start ? String(settings.tea_break_start).substring(0, 5) : '16:30';
-
-  const teaBreakEnd =
-    tier?.tea_break_end ? String(tier.tea_break_end).substring(0, 5) :
-    settings?.tea_break_end ? String(settings.tea_break_end).substring(0, 5) : '16:45';
+  const settingsBreaks = num(s.max_breaks_per_day);
+  const settingsBreakMins = num(s.max_break_minutes_total);
 
   return {
     companyId,
     tierCode,
-    officeName: settings?.office_name || 'Main Office',
-    officeLat: Number(settings?.latitude) || 0,
-    officeLng: Number(settings?.longitude) || 0,
-    geofenceEnforced,
+    isDirector,
+    officeName: s.office_name || DEFAULT_POLICY.officeName,
+    officeLat: num(s.latitude) || 0,
+    officeLng: num(s.longitude) || 0,
+    geofenceEnforced: isDirector ? false : bool(t.geofence_enforced) ?? true,
     allowedRadiusMeters,
-    maxDevicesPerEmployee,
-    allowWfh,
-    maxBreaksPerDay,
-    maxBreakMinutesTotal,
-    lunchBreakStart,
-    lunchBreakEnd,
-    teaBreakStart,
-    teaBreakEnd,
+    maxDevicesPerEmployee: isDirector ? 99 : num(t.max_devices_per_employee) || num(s.max_devices_per_employee) || 1,
+    allowWfh: isDirector ? true : bool(t.allow_wfh) ?? bool(s.allow_wfh) ?? DEFAULT_POLICY.allowWfh,
+    requireWfhApproval: isDirector ? false : bool(t.require_wfh_approval) ?? bool(s.require_wfh_approval) ?? true,
+    maxWfhDaysMonthly: num(t.max_wfh_days_monthly) ?? num(s.max_wfh_days_monthly) ?? DEFAULT_POLICY.maxWfhDaysMonthly,
+    maxBreaksPerDay:
+      settingsBreaks && settingsBreaks > 0 ? settingsBreaks : !isStaleDefault && rawTierBreaks ? rawTierBreaks : DEFAULT_POLICY.maxBreaksPerDay,
+    maxBreakMinutesTotal:
+      settingsBreakMins && settingsBreakMins > 0 ? settingsBreakMins : !isStaleDefault && rawTierMins ? rawTierMins : DEFAULT_POLICY.maxBreakMinutesTotal,
+    breakType: (t.break_type || s.break_type) === 'FIXED' ? 'FIXED' : 'FLEXIBLE',
+    lunchBreakStart: hhmm(t.lunch_break_start) || hhmm(s.lunch_break_start) || DEFAULT_POLICY.lunchBreakStart,
+    lunchBreakEnd: hhmm(t.lunch_break_end) || hhmm(s.lunch_break_end) || DEFAULT_POLICY.lunchBreakEnd,
+    teaBreakStart: hhmm(t.tea_break_start) || hhmm(s.tea_break_start) || DEFAULT_POLICY.teaBreakStart,
+    teaBreakEnd: hhmm(t.tea_break_end) || hhmm(s.tea_break_end) || DEFAULT_POLICY.teaBreakEnd,
+    shiftStart: hhmm(emp.shift_start) || hhmm(t.shift_start_time) || hhmm(s.shift_start_time) || DEFAULT_POLICY.shiftStart,
+    shiftEnd: hhmm(emp.shift_end) || hhmm(t.shift_end_time) || hhmm(s.shift_end_time) || DEFAULT_POLICY.shiftEnd,
+    gracePeriodMinutes: num(t.grace_period_minutes) ?? num(s.grace_period_minutes) ?? DEFAULT_POLICY.gracePeriodMinutes,
+    minHalfDayHours: num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours,
+    minFullDayHours: num(t.min_full_day_hours) ?? num(s.min_full_day_hours) ?? DEFAULT_POLICY.minFullDayHours,
   };
 }
 
 /**
- * Checks whether an employee is allowed to authenticate/punch from the provided deviceId
- * under the configured maxDevicesPerEmployee policy.
+ * Checks whether an employee is allowed to use the given deviceId under the configured
+ * maxDevicesPerEmployee policy. Directors are exempt.
  */
 export async function verifyEmployeeDevicePolicy(
   employee: { id: string; registered_device_id?: string | null; registered_device_name?: string | null; role?: string; policy_tier_code?: string; email?: string; designation?: string },
   deviceId: string | undefined,
   maxDevicesPerEmployee: number
 ): Promise<{ allowed: boolean; message?: string }> {
-  const isDirector =
-    employee.role === 'ADMIN' ||
-    employee.policy_tier_code === 'DIRECTOR' ||
-    employee.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-    (employee.designation && employee.designation.toLowerCase().includes('director'));
-
-  if (isDirector) {
-    return { allowed: true };
-  }
+  if (resolveEffectiveRole(employee) === 'ADMIN') return { allowed: true };
 
   if (!deviceId || !employee.registered_device_id || employee.registered_device_id === deviceId) {
     return { allowed: true };
   }
-
-  if (maxDevicesPerEmployee >= 99) {
-    return { allowed: true };
-  }
+  if (maxDevicesPerEmployee >= 99) return { allowed: true };
 
   if (maxDevicesPerEmployee <= 1) {
     return {
@@ -216,15 +175,8 @@ export async function verifyEmployeeDevicePolicy(
       [employee.id]
     );
     const knownDevices = new Set<string>([employee.registered_device_id]);
-    if (Array.isArray(sessionRows)) {
-      for (const row of sessionRows) {
-        if (row.device_id) knownDevices.add(row.device_id);
-      }
-    }
-
-    if (knownDevices.has(deviceId) || knownDevices.size < maxDevicesPerEmployee) {
-      return { allowed: true };
-    }
+    for (const row of sessionRows || []) if (row.device_id) knownDevices.add(row.device_id);
+    if (knownDevices.has(deviceId) || knownDevices.size < maxDevicesPerEmployee) return { allowed: true };
   }
 
   return {

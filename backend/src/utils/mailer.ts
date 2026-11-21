@@ -130,7 +130,7 @@ export interface EmployeeOnboardingEmailParams {
 
 export interface DirectorApprovalEmailParams {
   toEmail?: string;
-  approvalType: 'WFH' | 'SHOOT' | 'LEAVE';
+  approvalType: 'WFH' | 'SHOOT' | 'LEAVE' | 'OUTSIDE_GEOFENCE';
   employeeName: string;
   employeeCode: string;
   department: string;
@@ -169,11 +169,13 @@ export async function sendDirectorApprovalEmail(
     params.approvalType === 'WFH'
       ? 'Work From Home (WFH) Punch'
       : params.approvalType === 'SHOOT'
-      ? 'Direct On Shoot / Field Work Punch'
+      ? 'On Shoot / Field Work Punch'
+      : params.approvalType === 'OUTSIDE_GEOFENCE'
+      ? 'Punch Outside Office Geofence'
       : 'Employee Leave Application';
 
   const typeIcon =
-    params.approvalType === 'WFH' ? '🏠' : params.approvalType === 'SHOOT' ? '🎬' : '📅';
+    params.approvalType === 'WFH' ? '🏠' : params.approvalType === 'SHOOT' ? '🎬' : params.approvalType === 'OUTSIDE_GEOFENCE' ? '📍' : '📅';
 
   if (!isSmtpConfigured()) {
     console.warn(`⚠️ [Mailer] SMTP not configured. Director approval notification logged:`);

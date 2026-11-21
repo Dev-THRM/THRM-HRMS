@@ -1,6 +1,5 @@
 import { getOrCreateDeviceId, getDeviceName } from './deviceService';
 import { API_BASE } from '../config/api';
-import { getTodayISTString } from '../utils/timeUtils';
 import { getPersistentItem, setPersistentItem, removePersistentItem } from '../utils/persistentStorage';
 
 export interface AuthenticatedEmployee {
@@ -14,6 +13,7 @@ export interface AuthenticatedEmployee {
   avatarText: string;
   companyId?: string;
   role?: string;
+  policyTierCode?: string;
   registeredDevice?: {
     id: string;
     name: string;
@@ -32,7 +32,9 @@ const TOKEN_KEY = 'thrm_auth_token';
 const EMPLOYEE_KEY = 'thrm_auth_employee';
 const REMEMBERED_KEY = 'thrm_remembered_employee';
 const HAS_PIN_KEY = 'thrm_auth_has_pin';
-const PIN_KEY = 'thrm_auth_pin_code';
+// Legacy key: the PIN used to be stored here in plain text. It is now only verified server-side.
+const LEGACY_PIN_KEY = 'thrm_auth_pin_code';
+removePersistentItem(LEGACY_PIN_KEY);
 
 export const authService = {
   // Get active session token
@@ -127,33 +129,18 @@ export const authService = {
     return null;
   },
 
-  // Check if PIN is configured for the remembered employee
+  // Whether the remembered employee has a Quick PIN set on the server
   hasPinConfigured(): boolean {
-    const hasPinFlag = getPersistentItem(HAS_PIN_KEY);
-    const pinCode = getPersistentItem(PIN_KEY);
-    if (hasPinFlag === 'true' || Boolean(pinCode)) return true;
-    if (hasPinFlag === 'false') return false;
-    // Fallback: If an employee is remembered on this device, allow PIN unlock by default
-    return Boolean(this.getRememberedEmployee());
-  },
-
-  // Get stored PIN (fallback)
-  getStoredPin(): string | null {
-    return getPersistentItem(PIN_KEY);
+    return getPersistentItem(HAS_PIN_KEY) === 'true';
   },
 
   // Save session to multi-tier persistent storage (LocalStorage + 10-year Cookie)
-  saveSession(token: string, employee: AuthenticatedEmployee, pin?: string, hasPin?: boolean) {
+  saveSession(token: string, employee: AuthenticatedEmployee, hasPin?: boolean) {
     setPersistentItem(TOKEN_KEY, token);
     setPersistentItem(EMPLOYEE_KEY, JSON.stringify(employee));
     setPersistentItem(REMEMBERED_KEY, JSON.stringify(employee));
 
-    const existingPin = getPersistentItem(PIN_KEY);
-    const existingHasPin = getPersistentItem(HAS_PIN_KEY) === 'true';
-    if (pin) {
-      setPersistentItem(PIN_KEY, pin);
-      setPersistentItem(HAS_PIN_KEY, 'true');
-    } else if (hasPin === true || existingHasPin || Boolean(existingPin)) {
+    if (hasPin === true) {
       setPersistentItem(HAS_PIN_KEY, 'true');
     } else if (hasPin === false) {
       setPersistentItem(HAS_PIN_KEY, 'false');
@@ -178,7 +165,7 @@ export const authService = {
     removePersistentItem(EMPLOYEE_KEY);
     removePersistentItem(REMEMBERED_KEY);
     removePersistentItem(HAS_PIN_KEY);
-    removePersistentItem(PIN_KEY);
+    removePersistentItem(LEGACY_PIN_KEY);
     removePersistentItem('thrm_company_token');
     removePersistentItem('thrm_company_admin');
     removePersistentItem('thrm_company_data');
@@ -195,9 +182,7 @@ export const authService = {
       const res = await response.json();
       if (res.success && res.found && res.employee) {
         setPersistentItem(REMEMBERED_KEY, JSON.stringify(res.employee));
-        if (res.hasPin) {
-          setPersistentItem(HAS_PIN_KEY, 'true');
-        }
+        setPersistentItem(HAS_PIN_KEY, res.hasPin ? 'true' : 'false');
         return { success: true, found: true, employee: res.employee, hasPin: Boolean(res.hasPin) };
       }
     } catch {
@@ -225,35 +210,9 @@ export const authService = {
     phone?: string;
     pin?: string;
   }): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee }> {
-    const deviceId = getOrCreateDeviceId();
-    const deviceName = getDeviceName();
-
-    try {
-      const response = await fetch(`${API_BASE}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...data, deviceId, deviceName }),
-      });
-
-      const res = await response.json();
-
-      if (response.ok && res.success) {
-        const emp: AuthenticatedEmployee = {
-          ...res.employee,
-          avatarText: res.employee.name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
-        };
-        // Clear any old mock punch cache so new user starts completely fresh (NOT_CLOCKED_IN)
-        const todayStr = getTodayISTString();
-        localStorage.removeItem(`thrm_punch_${emp.id}_${todayStr}`);
-        localStorage.removeItem(`thrm_punch_guest_${todayStr}`);
-        this.saveSession(res.token, emp, data.pin);
-        return { success: true, message: res.message, data: emp };
-      }
-
-      return { success: false, message: res.message || 'Registration failed.' };
-    } catch {
-      return { success: false, message: `Could not connect to backend server at ${API_BASE}` };
-    }
+    void data;
+    // Employees are added by their company's directors/admins; self-registration is disabled.
+    return { success: false, message: 'Self-registration is disabled. Ask your company director/admin to add you.' };
   },
 
   /**
@@ -278,7 +237,7 @@ export const authService = {
           avatarText: res.employee.name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
         };
         const hasPin = Boolean(res.hasPin);
-        this.saveSession(res.token, emp, undefined, hasPin);
+        this.saveSession(res.token, emp, hasPin);
         return { success: true, message: res.message, data: emp, hasPin };
       }
 
@@ -298,7 +257,7 @@ export const authService = {
   /**
    * 2. Quick 4-Digit PIN Unlock
    */
-  async pinLogin(employeeId: string, pin: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; deviceMismatch?: boolean }> {
+  async pinLogin(employeeId: string, pin: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; deviceMismatch?: boolean; pinNotSet?: boolean }> {
     const deviceId = getOrCreateDeviceId();
 
     try {
@@ -315,49 +274,49 @@ export const authService = {
           ...res.employee,
           avatarText: res.employee.name.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase(),
         };
-        this.saveSession(res.token, emp, pin);
+        this.saveSession(res.token, emp, true);
         return { success: true, message: res.message, data: emp };
       }
 
+      if (res.pinNotSet) {
+        setPersistentItem(HAS_PIN_KEY, 'false');
+      }
       return {
         success: false,
         message: res.message || 'Incorrect PIN.',
         deviceMismatch: Boolean(res.deviceMismatch),
+        pinNotSet: Boolean(res.pinNotSet),
       };
     } catch {
-      const storedPin = this.getStoredPin();
-      if (storedPin && pin === storedPin) {
-        const stored = this.getRememberedEmployee() || this.getStoredEmployee();
-        if (stored) {
-          this.saveSession('offline-pin-token', stored, pin, true);
-          return { success: true, message: 'PIN verified!', data: stored };
-        }
-      }
-      return { success: false, message: 'Could not verify PIN with backend server.' };
+      return { success: false, message: 'Could not reach the server to verify your PIN. Check your connection.' };
     }
   },
 
   /**
    * 3. Set Quick PIN
    */
-  async setPin(employeeId: string, pin: string): Promise<{ success: boolean; message: string }> {
-    setPersistentItem(PIN_KEY, pin);
-    setPersistentItem(HAS_PIN_KEY, 'true');
-    const emp = this.getRememberedEmployee() || this.getStoredEmployee();
-    if (emp) {
-      setPersistentItem(REMEMBERED_KEY, JSON.stringify(emp));
+  async setPin(pin: string): Promise<{ success: boolean; message: string }> {
+    if (!this.getToken()) {
+      return { success: false, message: 'Please sign in with your email and password first.' };
     }
-    const deviceId = getOrCreateDeviceId();
     try {
-      await fetch(`${API_BASE}/auth/set-pin`, {
+      // The signed-in user (from the session token) is the only account whose PIN can be set
+      const response = await fetch(`${API_BASE}/auth/set-pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employeeId, pin, deviceId }),
+        body: JSON.stringify({ pin }),
       });
+      const res = await response.json().catch(() => ({}));
+      if (response.ok && res.success) {
+        setPersistentItem(HAS_PIN_KEY, 'true');
+        const emp = this.getStoredEmployee();
+        if (emp) setPersistentItem(REMEMBERED_KEY, JSON.stringify(emp));
+        return { success: true, message: res.message || 'Quick PIN saved successfully!' };
+      }
+      return { success: false, message: res.message || 'Could not save your PIN. Please try again.' };
     } catch {
-      // Ignored
+      return { success: false, message: 'Could not reach the server to save your PIN. Check your connection.' };
     }
-    return { success: true, message: 'Quick PIN saved successfully!' };
   },
 
   /**
@@ -372,10 +331,7 @@ export const authService = {
     try {
       const response = await fetch(`${API_BASE}/auth/profile`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data),
       });
       const res = await response.json();
@@ -383,8 +339,8 @@ export const authService = {
         const emp = this.getStoredEmployee();
         if (emp) {
           emp.phone = res.phone ?? null;
-          localStorage.setItem(EMPLOYEE_KEY, JSON.stringify(emp));
-          localStorage.setItem(REMEMBERED_KEY, JSON.stringify(emp));
+          setPersistentItem(EMPLOYEE_KEY, JSON.stringify(emp));
+          setPersistentItem(REMEMBERED_KEY, JSON.stringify(emp));
         }
       }
       return res;

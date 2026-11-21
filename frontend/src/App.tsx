@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { AttendanceProvider } from './context/AttendanceContext';
 import { EmployeeAuthPage } from './pages/auth/EmployeeAuthPage';
 import { EmployeePunchPage } from './pages/punch/EmployeePunchPage';
@@ -7,6 +7,12 @@ import { AdminDashboardPage } from './pages/dashboard/AdminDashboardPage';
 import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { authService, type AuthenticatedEmployee } from './services/authService';
+import { SESSION_EXPIRED_EVENT } from './services/apiClient';
+
+/** Directors / company admins (role is computed by the server from policy tier, designation and ownership). */
+function isAdminEmployee(emp: AuthenticatedEmployee | null): boolean {
+  return Boolean(emp && (emp.role === 'ADMIN' || (emp as any).policyTierCode === 'DIRECTOR'));
+}
 
 // Enforce HTTPS in production so mobile browsers allow Geolocation
 if (
@@ -56,22 +62,21 @@ export function App() {
     return 'dashboard';
   });
 
-  const isDirectorAdmin = Boolean(
-    employee &&
-    (employee.role === 'ADMIN' || (employee as any).policyTierCode === 'DIRECTOR') &&
-    (employee.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-     (employee as any).policyTierCode === 'DIRECTOR' ||
-     (employee as any).designation?.toLowerCase().includes('director'))
-  );
+  const isDirectorAdmin = isAdminEmployee(employee);
+
+  // When the API rejects the session (expired / revoked), drop back to the PIN screen
+  useEffect(() => {
+    const onExpired = () => {
+      authService.logout();
+      setEmployee(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
 
   const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => {
     setEmployee(authenticatedEmp);
-    const isDirector = Boolean(
-      (authenticatedEmp.role === 'ADMIN' || (authenticatedEmp as any).policyTierCode === 'DIRECTOR') &&
-      (authenticatedEmp.email?.toLowerCase().trim() === 'snehadewani07@gmail.com' ||
-       (authenticatedEmp as any).policyTierCode === 'DIRECTOR' ||
-       (authenticatedEmp as any).designation?.toLowerCase().includes('director'))
-    );
+    const isDirector = isAdminEmployee(authenticatedEmp);
     if (initialView && (initialView !== 'config' || isDirector)) {
       setCurrentView(initialView);
     } else {

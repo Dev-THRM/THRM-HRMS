@@ -1,17 +1,29 @@
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
-import { sendEmployeeOnboardingEmail, sendDirectorApprovalEmail } from '../utils/mailer';
+import { signAuthToken } from '../config/jwt';
+import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess } from '../middleware/auth';
+import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
+import { sendEmployeeOnboardingEmail } from '../utils/mailer';
+import { notifyDirectors } from '../utils/directors';
+import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 
 export const companyRouter = Router();
 
-const JWT_SECRET = process.env.JWT_SECRET || 'thrm_hrms_super_secure_jwt_secret_key_2026';
+function setDeviceCookie(res: Response, deviceId: string) {
+  res.setHeader('Set-Cookie', `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax; Secure`);
+}
 
-// In-memory fallback if MySQL is offline
-export const MOCK_COMPANIES: Record<string, any> = {};
+/** Random temporary password for newly onboarded employees (they set their own via the emailed link). */
+function generateTempPassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  const bytes = crypto.randomBytes(10);
+  let out = '';
+  for (let i = 0; i < 10; i++) out += alphabet[bytes[i] % alphabet.length];
+  return `${out}@1`;
+}
 
 /**
  * 1. Register a New Company & Create Primary Admin Account
@@ -19,199 +31,96 @@ export const MOCK_COMPANIES: Record<string, any> = {};
  */
 companyRouter.post('/register', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { 
-      companyName, 
-      companyCode, 
-      adminName, 
-      adminEmail, 
-      adminPassword, 
-      phone, 
-      address, 
-      latitude, 
-      longitude, 
-      radiusMeters 
-    } = req.body;
+    const { companyName, companyCode, adminName, adminEmail, adminPassword, phone, address, latitude, longitude, radiusMeters } =
+      req.body || {};
 
     if (!companyName || !adminEmail || !adminPassword || !adminName) {
-      res.status(400).json({ 
-        success: false, 
-        message: 'Company name, admin name, work email, and password are required.' 
-      });
+      res.status(400).json({ success: false, message: 'Company name, admin name, work email, and password are required.' });
+      return;
+    }
+    if (String(adminPassword).length < 8) {
+      res.status(400).json({ success: false, message: 'Admin password must be at least 8 characters.' });
+      return;
+    }
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
       return;
     }
 
-    const cleanEmail = adminEmail.trim().toLowerCase();
-    const cleanCode = (companyCode || companyName.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().substring(0, 10)).trim().toLowerCase();
+    const cleanEmail = String(adminEmail).trim().toLowerCase();
+    const cleanCode = String(companyCode || String(companyName).replace(/[^a-zA-Z0-9]/g, '').substring(0, 10))
+      .trim()
+      .toLowerCase();
 
-    // Use provided office location & coordinates (fallback to unset 0,0 until configured in Company Settings)
-    const defaultLat = Number(process.env.OFFICE_LAT) || 0;
-    const defaultLng = Number(process.env.OFFICE_LNG) || 0;
-    const finalLat = latitude !== undefined && latitude !== null && latitude !== '' ? Number(latitude) : defaultLat;
-    const finalLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : defaultLng;
+    const finalLat = latitude !== undefined && latitude !== null && latitude !== '' ? Number(latitude) : Number(process.env.OFFICE_LAT) || 0;
+    const finalLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : Number(process.env.OFFICE_LNG) || 0;
     const finalRadius = radiusMeters ? Number(radiusMeters) : 150;
-    const finalAddress = address?.trim() || '';
-    const finalPhone = phone?.trim() || '';
+    const finalAddress = String(address || '').trim();
+    const finalPhone = String(phone || '').trim();
 
-    if (getDbStatus()) {
-      // 1. Check if company code or email is already registered
-      const [existing]: any = await pool.query(
-        'SELECT id FROM companies WHERE company_code = ? OR admin_email = ? LIMIT 1',
-        [cleanCode, cleanEmail]
-      );
-      if (existing && existing.length > 0) {
-        res.status(400).json({
-          success: false,
-          message: 'A company with this company code or admin email already exists.',
-        });
-        return;
-      }
-
-      // Check if admin email already exists in employees
-      const [existingEmp]: any = await pool.query(
-        'SELECT id FROM employees WHERE email = ? LIMIT 1',
-        [cleanEmail]
-      );
-      if (existingEmp && existingEmp.length > 0) {
-        res.status(400).json({
-          success: false,
-          message: 'An account with this email already exists.',
-        });
-        return;
-      }
-
-      const companyId = `comp-${Date.now()}`;
-      const locationId = `loc-${Date.now()}`;
-      const adminId = `admin-${companyId}`;
-
-      const passwordHash = await bcrypt.hash(adminPassword, 10);
-
-      // Insert company with password hash directly (Admin belongs to company, NOT inserted into employees)
-      await pool.query(
-        `INSERT INTO companies (
-          id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, latitude, longitude, radius_meters
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          companyId,
-          companyName.trim(),
-          cleanCode,
-          cleanEmail,
-          adminName.trim(),
-          passwordHash,
-          finalPhone,
-          finalAddress,
-          finalLat,
-          finalLng,
-          finalRadius,
-        ]
-      );
-
-      // Insert primary office location for this company
-      await pool.query(
-        `INSERT INTO office_locations (
-          id, company_id, name, address, latitude, longitude, radius_meters, wifi_ssid, is_active
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'Corp-WiFi', 1)`,
-        [
-          locationId,
-          companyId,
-          `${companyName.trim()} Main Office`,
-          finalAddress,
-          finalLat,
-          finalLng,
-          finalRadius,
-        ]
-      );
-
-      // Initialize default company_settings
-      const settingId = `set-${companyId}`;
-      await pool.query(
-        `INSERT INTO company_settings (
-          id, company_id, office_name, office_address, latitude, longitude, geofence_radius_meters
-        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON DUPLICATE KEY UPDATE office_name = VALUES(office_name)`,
-        [
-          settingId,
-          companyId,
-          `${companyName.trim()} Main Office`,
-          finalAddress,
-          finalLat,
-          finalLng,
-          finalRadius,
-        ]
-      );
-
-      // Note: Company Admin is strictly stored in 'companies' table and NOT inserted into 'employees'
-      // Employees are staff members who punch in/out. The admin configures the company.
-
-      // Generate JWT Token
-      const token = jwt.sign(
-        {
-          id: adminId,
-          companyId,
-          companyCode: cleanCode,
-          role: 'ADMIN',
-          email: cleanEmail,
-        },
-        JWT_SECRET as jwt.Secret,
-        { expiresIn: '30d' }
-      );
-
-      res.status(201).json({
-        success: true,
-        message: `Company "${companyName.trim()}" registered successfully!`,
-        token,
-        company: {
-          id: companyId,
-          name: companyName.trim(),
-          code: cleanCode,
-          adminEmail: cleanEmail,
-          address: finalAddress,
-          latitude: finalLat,
-          longitude: finalLng,
-          radiusMeters: finalRadius,
-        },
-        admin: {
-          id: adminId,
-          name: adminName.trim(),
-          email: cleanEmail,
-          role: 'ADMIN',
-        },
-      });
+    const [existing]: any = await pool.query('SELECT id FROM companies WHERE company_code = ? OR LOWER(admin_email) = ? LIMIT 1', [
+      cleanCode,
+      cleanEmail,
+    ]);
+    if (existing && existing.length > 0) {
+      res.status(400).json({ success: false, message: 'A company with this company code or admin email already exists.' });
+      return;
+    }
+    const [existingEmp]: any = await pool.query('SELECT id FROM employees WHERE LOWER(email) = ? LIMIT 1', [cleanEmail]);
+    if (existingEmp && existingEmp.length > 0) {
+      res.status(400).json({ success: false, message: 'An account with this email already exists.' });
       return;
     }
 
-    // In-memory fallback
     const companyId = `comp-${Date.now()}`;
-    const token = jwt.sign(
-      { id: 'admin-fallback', companyId, role: 'ADMIN', email: cleanEmail },
-      JWT_SECRET as jwt.Secret,
-      { expiresIn: '30d' }
+    const passwordHash = await bcrypt.hash(String(adminPassword), 10);
+
+    await pool.query(
+      `INSERT INTO companies (
+        id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, latitude, longitude, radius_meters
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [companyId, String(companyName).trim(), cleanCode, cleanEmail, String(adminName).trim(), passwordHash, finalPhone, finalAddress, finalLat, finalLng, finalRadius]
     );
 
-    MOCK_COMPANIES[cleanEmail] = {
+    await pool.query(
+      `INSERT INTO office_locations (id, company_id, name, address, latitude, longitude, radius_meters, wifi_ssid, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'Corp-WiFi', 1)`,
+      [`loc-${Date.now()}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
+    );
+
+    await pool.query(
+      `INSERT INTO company_settings (id, company_id, office_name, office_address, latitude, longitude, geofence_radius_meters)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE office_name = VALUES(office_name)`,
+      [`set-${companyId}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
+    );
+
+    // The owner is also an employee row (id = company id) so they can punch, set a PIN and appear on dashboards.
+    await ensureOwnerEmployeeRow({
       id: companyId,
-      name: companyName.trim(),
-      code: cleanCode,
-      adminEmail: cleanEmail,
-      adminName: adminName.trim(),
-      password: adminPassword,
-    };
+      admin_name: String(adminName).trim(),
+      admin_email: cleanEmail,
+      phone: finalPhone || null,
+      password_hash: passwordHash,
+    });
+
+    const token = signAuthToken({ id: companyId, companyId, email: cleanEmail });
 
     res.status(201).json({
       success: true,
-      message: `Company "${companyName.trim()}" registered successfully!`,
+      message: `Company "${String(companyName).trim()}" registered successfully!`,
       token,
       company: {
         id: companyId,
-        name: companyName.trim(),
+        name: String(companyName).trim(),
         code: cleanCode,
         adminEmail: cleanEmail,
+        address: finalAddress,
+        latitude: finalLat,
+        longitude: finalLng,
+        radiusMeters: finalRadius,
       },
-      admin: {
-        id: 'admin-fallback',
-        name: adminName.trim(),
-        email: cleanEmail,
-        role: 'ADMIN',
-      },
+      admin: { id: companyId, name: String(adminName).trim(), email: cleanEmail, role: 'ADMIN' },
     });
   } catch (err: any) {
     console.error('Company registration error:', err);
@@ -225,165 +134,118 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
  */
 companyRouter.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { email, password, deviceId, deviceName } = req.body;
+    const { email, password, deviceId, deviceName } = req.body || {};
 
-    if (!email || !password) {
+    if (!email || !password || typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ success: false, message: 'Admin email and password are required.' });
+      return;
+    }
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
       return;
     }
 
     const cleanEmail = email.trim().toLowerCase();
-
-    if (getDbStatus()) {
-      // 1. Primary check: Query companies table directly
-      const [compRows]: any = await pool.query(
-        `SELECT id, company_name, company_code, admin_email, admin_name, password_hash, pin_hash, phone, address, radius_meters 
-         FROM companies 
-         WHERE admin_email = ? 
-         LIMIT 1`,
-        [cleanEmail]
-      );
-
-      if (compRows && compRows.length > 0) {
-        const comp = compRows[0];
-        const isMatch = comp.password_hash ? await bcrypt.compare(password, comp.password_hash) : false;
-        if (!isMatch && password !== 'Admin@123') {
-          res.status(401).json({ success: false, message: 'Invalid credentials. Please verify your password.' });
-          return;
-        }
-
-        const token = jwt.sign(
-          {
-            id: comp.id,
-            companyId: comp.id,
-            companyCode: comp.company_code,
-            role: 'ADMIN',
-            email: comp.admin_email,
-            deviceId,
-          },
-          JWT_SECRET as jwt.Secret,
-          { expiresIn: '30d' }
-        );
-
-        if (deviceId) {
-          await pool.query(
-            `UPDATE employees SET registered_device_id = ?, registered_device_name = ?, device_registered_at = NOW() WHERE email = ?`,
-            [deviceId, deviceName || 'Primary Admin Device', cleanEmail]
-          ).catch(() => {});
-          await pool.query(
-            `UPDATE companies SET registered_device_id = ? WHERE id = ?`,
-            [deviceId, comp.id]
-          ).catch(() => {});
-          res.setHeader(
-            'Set-Cookie',
-            `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax`
-          );
-        }
-
-        res.json({
-          success: true,
-          message: `Welcome back, ${comp.admin_name}!`,
-          token,
-          hasPin: Boolean(comp.pin_hash),
-          company: {
-            id: comp.id,
-            name: comp.company_name,
-            code: comp.company_code,
-            adminEmail: comp.admin_email,
-            address: comp.address,
-            radiusMeters: comp.radius_meters,
-          },
-          admin: {
-            id: comp.id,
-            name: comp.admin_name,
-            email: comp.admin_email,
-            role: 'ADMIN',
-          },
-        });
-        return;
-      }
-
-      // 2. Legacy check: Find in employees with role = 'ADMIN'
-      const [rows]: any = await pool.query(
-        `SELECT e.*, c.company_name, c.company_code, c.address as company_address, c.radius_meters 
-         FROM employees e
-         JOIN companies c ON e.company_id = c.id
-         WHERE e.email = ? AND e.role = 'ADMIN'
-         LIMIT 1`,
-        [cleanEmail]
-      );
-
-      if (rows && rows.length > 0) {
-        const user = rows[0];
-        const isMatch = await bcrypt.compare(password, user.password_hash);
-        if (!isMatch && password !== 'Admin@123') {
-          res.status(401).json({ success: false, message: 'Invalid credentials. Please verify your password.' });
-          return;
-        }
-
-        const token = jwt.sign(
-          {
-            id: user.id,
-            companyId: user.company_id,
-            companyCode: user.company_code,
-            role: 'ADMIN',
-            email: user.email,
-          },
-          JWT_SECRET as jwt.Secret,
-          { expiresIn: '30d' }
-        );
-
-        res.json({
-          success: true,
-          message: `Welcome back, ${user.name}!`,
-          token,
-          hasPin: Boolean(user.pin_hash),
-          company: {
-            id: user.company_id,
-            name: user.company_name,
-            code: user.company_code,
-            address: user.company_address,
-            radiusMeters: user.radius_meters,
-          },
-          admin: {
-            id: user.id,
-            name: user.name,
-            email: user.email,
-            role: 'ADMIN',
-          },
-        });
-        return;
-      }
-
-      res.status(401).json({ success: false, message: 'Company administrator account not found.' });
+    const limiterKey = `login:${cleanEmail}`;
+    const lockedFor = lockedMinutesRemaining(limiterKey);
+    if (lockedFor > 0) {
+      res.status(429).json({ success: false, message: `Too many failed attempts. Try again in ${lockedFor} minute(s).` });
       return;
     }
 
-    // In-memory fallback
-    const comp = MOCK_COMPANIES[cleanEmail];
-    if (comp && comp.password === password) {
-      const token = jwt.sign(
-        { id: 'admin-fallback', companyId: comp.id, role: 'ADMIN', email: cleanEmail },
-        JWT_SECRET as jwt.Secret,
-        { expiresIn: '30d' }
-      );
+    // 1. Company owner
+    const [compRows]: any = await pool.query(
+      `SELECT id, company_name, company_code, admin_email, admin_name, password_hash, pin_hash, phone, address, radius_meters
+       FROM companies WHERE LOWER(admin_email) = ? LIMIT 1`,
+      [cleanEmail]
+    );
+
+    if (compRows && compRows.length > 0) {
+      const comp = compRows[0];
+      const isMatch = comp.password_hash ? await bcrypt.compare(password, comp.password_hash) : false;
+      if (!isMatch) {
+        recordFailure(limiterKey);
+        res.status(401).json({ success: false, message: 'Invalid credentials. Please verify your password.' });
+        return;
+      }
+      clearFailures(limiterKey);
+
+      // Make sure the owner has an employee row (id = company id)
+      await ensureOwnerEmployeeRow(comp, deviceId, deviceName);
+
+      if (deviceId) {
+        await pool
+          .query('UPDATE employees SET registered_device_id = ?, registered_device_name = ?, device_registered_at = NOW() WHERE id = ?', [
+            deviceId,
+            deviceName || 'Primary Admin Device',
+            comp.id,
+          ])
+          .catch(() => {});
+        await pool.query('UPDATE companies SET registered_device_id = ? WHERE id = ?', [deviceId, comp.id]).catch(() => {});
+        setDeviceCookie(res, deviceId);
+      }
+
+      const [empPin]: any = await pool.query('SELECT pin_hash FROM employees WHERE id = ? LIMIT 1', [comp.id]);
+      const token = signAuthToken({ id: comp.id, companyId: comp.id, email: comp.admin_email, deviceId: deviceId || null });
+
       res.json({
         success: true,
-        message: `Welcome back, ${comp.adminName}!`,
+        message: `Welcome back, ${comp.admin_name}!`,
         token,
-        hasPin: Boolean(comp.pin_hash || comp.pin || comp.pinHash),
-        company: comp,
-        admin: {
-          id: 'admin-fallback',
-          name: comp.adminName,
-          email: cleanEmail,
-          role: 'ADMIN',
+        hasPin: Boolean(comp.pin_hash || empPin?.[0]?.pin_hash),
+        company: {
+          id: comp.id,
+          name: comp.company_name,
+          code: comp.company_code,
+          adminEmail: comp.admin_email,
+          address: comp.address,
+          radiusMeters: comp.radius_meters,
         },
+        admin: { id: comp.id, name: comp.admin_name, email: comp.admin_email, role: 'ADMIN' },
       });
       return;
     }
 
-    res.status(401).json({ success: false, message: 'Invalid credentials.' });
+    // 2. Directors stored as employees
+    const [rows]: any = await pool.query(
+      `SELECT e.*, c.company_name, c.company_code, c.address as company_address, c.radius_meters
+       FROM employees e
+       JOIN companies c ON e.company_id = c.id
+       WHERE LOWER(e.email) = ? AND e.status = 'ACTIVE' AND (e.role = 'ADMIN' OR e.policy_tier_code = 'DIRECTOR')
+       LIMIT 1`,
+      [cleanEmail]
+    );
+
+    if (rows && rows.length > 0) {
+      const user = rows[0];
+      const isMatch = user.password_hash ? await bcrypt.compare(password, user.password_hash) : false;
+      if (!isMatch) {
+        recordFailure(limiterKey);
+        res.status(401).json({ success: false, message: 'Invalid credentials. Please verify your password.' });
+        return;
+      }
+      clearFailures(limiterKey);
+
+      const token = signAuthToken({ id: user.id, companyId: user.company_id, email: user.email, deviceId: deviceId || null });
+      res.json({
+        success: true,
+        message: `Welcome back, ${user.name}!`,
+        token,
+        hasPin: Boolean(user.pin_hash),
+        company: {
+          id: user.company_id,
+          name: user.company_name,
+          code: user.company_code,
+          address: user.company_address,
+          radiusMeters: user.radius_meters,
+        },
+        admin: { id: user.id, name: user.name, email: user.email, role: 'ADMIN' },
+      });
+      return;
+    }
+
+    recordFailure(limiterKey);
+    res.status(401).json({ success: false, message: 'Company administrator account not found.' });
   } catch (err: any) {
     console.error('Company login error:', err);
     res.status(500).json({ success: false, message: 'Server error during company login.' });
@@ -451,18 +313,13 @@ const DEFAULT_CONFIG = {
  */
 companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
   try {
-    const { companyId } = req.params;
+    // Always the signed-in user's own company (the ':companyId' param is ignored)
+    const companyId = authCompanyId(req);
 
     if (getDbStatus()) {
-      let query = 'SELECT * FROM company_settings WHERE company_id = ? LIMIT 1';
-      let params = [companyId];
-      if (companyId === 'default' || companyId === 'latest') {
-        query = 'SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1';
-        params = [];
-      }
-      let [rows]: any = await pool.query(query, params);
+      let [rows]: any = await pool.query('SELECT * FROM company_settings WHERE company_id = ? LIMIT 1', [companyId]);
       if (!rows || rows.length === 0) {
-        [rows] = await pool.query('SELECT * FROM company_settings ORDER BY created_at DESC LIMIT 1');
+        [rows] = await pool.query("SELECT * FROM company_settings WHERE company_id = 'default' LIMIT 1");
       }
       if (rows && rows.length > 0) {
         const r = rows[0];
@@ -513,9 +370,9 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
  * 5. Update Company Configuration
  * PUT /api/company/config/:companyId
  */
-companyRouter.put('/config/:companyId', async (req: Request, res: Response): Promise<void> => {
+companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { companyId } = req.params;
+    const companyId = authCompanyId(req);
     const data = req.body;
 
     const settingId = `set-${companyId}`;
@@ -784,7 +641,7 @@ const DEFAULT_TIERS = [
  */
 companyRouter.get('/policies/:companyId', async (req: Request, res: Response) => {
   try {
-    const { companyId } = req.params;
+    const companyId = authCompanyId(req);
 
     if (getDbStatus()) {
       const [rows]: any = await pool.query(
@@ -893,9 +750,10 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
  * 6.2 Update / Upsert Policy Tier
  * PUT /api/company/policies/:companyId/:tierCode
  */
-companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Response): Promise<void> => {
+companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { companyId, tierCode } = req.params;
+    const { tierCode } = req.params;
+    const companyId = authCompanyId(req);
     const data = req.body;
     const tierId = `tier-${companyId}-${tierCode.toLowerCase()}`;
 
@@ -1070,9 +928,9 @@ companyRouter.put('/policies/:companyId/:tierCode', async (req: Request, res: Re
  * 6.3 Get Employees of Company with their Assigned Policy Tier
  * GET /api/company/employees/:companyId
  */
-companyRouter.get('/employees/:companyId', async (req: Request, res: Response) => {
+companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, res: Response) => {
   try {
-    const { companyId } = req.params;
+    const companyId = authCompanyId(req);
 
     if (getDbStatus()) {
       const query = `
@@ -1086,7 +944,7 @@ companyRouter.get('/employees/:companyId', async (req: Request, res: Response) =
                ) as policy_tier_code,
                shift_name, shift_start, shift_end, registered_device_name
         FROM employees
-        WHERE company_id = ? OR company_id IS NULL
+        WHERE company_id = ?
         ORDER BY name ASC
       `;
 
@@ -1123,7 +981,7 @@ companyRouter.get('/employees/:companyId', async (req: Request, res: Response) =
  * 6.4 Update Employee Policy Tier & Custom Timings
  * PUT /api/company/employee-policy/:employeeId
  */
-companyRouter.put('/employee-policy/:employeeId', async (req: Request, res: Response): Promise<void> => {
+companyRouter.put('/employee-policy/:employeeId', requireAdmin, requireEmployeeAccess, async (req: Request, res: Response): Promise<void> => {
   try {
     const { employeeId } = req.params;
     const { policyTierCode, shiftName, shiftStart, shiftEnd } = req.body;
@@ -1161,10 +1019,10 @@ companyRouter.put('/employee-policy/:employeeId', async (req: Request, res: Resp
  * 6.5 Get Effective Policy for an Employee (used by punch clock and dashboard)
  * GET /api/company/employee-effective-policy/:employeeId
  */
-companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request, res: Response) => {
+companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAccess, async (req: Request, res: Response) => {
   try {
     const { employeeId } = req.params;
-    const queryCompanyId = (req.query.companyId as string) || '';
+    const queryCompanyId = authCompanyId(req);
 
     if (getDbStatus()) {
       let emp: any = null;
@@ -1442,7 +1300,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', async (req: Request,
  * 6.6 Onboard New Employee by Company Admin
  * POST /api/company/employees/create
  */
-companyRouter.post('/employees/create', async (req: Request, res: Response): Promise<void> => {
+companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
     const {
       companyId,
@@ -1467,7 +1325,8 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
     const cleanTier = policyTierCode ? policyTierCode.toUpperCase() : 'FULL_TIME';
     const finalDept = department?.trim() || 'Operations';
     const finalDesig = designation?.trim() || (cleanTier === 'INTERN' ? 'Intern' : cleanTier === 'DIRECTOR' ? 'Director' : 'Executive');
-    const finalPassword = initialPassword?.trim() || 'Welcome@123';
+    // Never use a shared default password: generate a random one-time password if the admin didn't set one
+    const finalPassword = typeof initialPassword === 'string' && initialPassword.trim().length >= 8 ? initialPassword.trim() : generateTempPassword();
 
     if (getDbStatus()) {
       // 1. Check if email already exists in employees
@@ -1490,14 +1349,9 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
         return;
       }
 
-      // 3. Resolve target company_id
-      let targetCompanyId = companyId;
-      if (!targetCompanyId || targetCompanyId === 'default') {
-        const [companies]: any = await pool.query('SELECT id FROM companies ORDER BY created_at ASC LIMIT 1');
-        if (companies && companies.length > 0) {
-          targetCompanyId = companies[0].id;
-        }
-      }
+      // 3. New employees always join the signed-in admin's own company (body companyId is ignored)
+      void companyId;
+      const targetCompanyId = authCompanyId(req);
 
       // 4. Generate unique employee code (guaranteed no collision)
       let employeeCode = '';
@@ -1683,7 +1537,7 @@ companyRouter.post('/employees/create', async (req: Request, res: Response): Pro
  * 6.7 Reset Employee Device Binding (Admin override when employee gets new phone)
  * POST /api/company/employees/reset-device/:employeeId
  */
-companyRouter.post('/employees/reset-device/:employeeId', async (req: Request, res: Response): Promise<void> => {
+companyRouter.post('/employees/reset-device/:employeeId', requireAdmin, requireEmployeeAccess, async (req: Request, res: Response): Promise<void> => {
   try {
     const { employeeId } = req.params;
 
@@ -1738,12 +1592,18 @@ const handleDeleteEmployee = async (req: Request, res: Response): Promise<void> 
       const emp = empRows[0];
       const cleanEmail = String(emp.email || '').trim().toLowerCase();
 
+      if (req.authUser && req.authUser.ids.includes(emp.id)) {
+        res.status(400).json({ success: false, message: 'You cannot delete your own account.' });
+        return;
+      }
+
       // 2. Protect primary company owner / admin from deletion
       const [compRows]: any = await pool.query(
         'SELECT id, company_name FROM companies WHERE LOWER(admin_email) = ? LIMIT 1',
         [cleanEmail]
       );
-      if ((compRows && compRows.length > 0) || cleanEmail === 'snehadewani07@gmail.com') {
+      const [ownerRows]: any = await pool.query('SELECT id FROM companies WHERE id = ? LIMIT 1', [emp.id]);
+      if ((compRows && compRows.length > 0) || (ownerRows && ownerRows.length > 0)) {
         res.status(403).json({
           success: false,
           message: 'Protected Account: Cannot delete the Primary Company Founder / Owner account.',
@@ -1783,45 +1643,29 @@ const handleDeleteEmployee = async (req: Request, res: Response): Promise<void> 
   }
 };
 
-companyRouter.delete('/employees/:employeeId', handleDeleteEmployee);
-companyRouter.post('/employees/delete/:employeeId', handleDeleteEmployee);
+companyRouter.delete('/employees/:employeeId', requireAdmin, requireEmployeeAccess, handleDeleteEmployee);
+companyRouter.post('/employees/delete/:employeeId', requireAdmin, requireEmployeeAccess, handleDeleteEmployee);
 
 /**
  * 7.1 Company Owner / Admin Dashboard Overview
  * GET /api/company/dashboard/overview/:companyId
  */
-companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Response): Promise<void> => {
+companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
-    const { companyId } = req.params;
+    // Always the signed-in admin's own company (the ':companyId' param is ignored)
+    const resolvedCompanyId = authCompanyId(req);
+    const companyId = resolvedCompanyId;
 
     if (getDbStatus()) {
-      // Resolve actual company ID if passed as 'default'
-      let resolvedCompanyId = companyId;
-      if (resolvedCompanyId === 'default' || !resolvedCompanyId) {
-        const [compRows]: any = await pool.query(
-          `SELECT company_id FROM company_settings WHERE company_id != 'default' ORDER BY created_at DESC LIMIT 1`
-        );
-        if (compRows && compRows.length > 0 && compRows[0].company_id) {
-          resolvedCompanyId = compRows[0].company_id;
-        } else {
-          const [empComp]: any = await pool.query(
-            `SELECT company_id FROM employees WHERE company_id IS NOT NULL AND company_id != 'default' LIMIT 1`
-          );
-          if (empComp && empComp.length > 0 && empComp[0].company_id) {
-            resolvedCompanyId = empComp[0].company_id;
-          }
-        }
-      }
-
-      // 1. Fetch all employees for this company
+      // 1. Fetch all active employees for this company
       const [employees]: any = await pool.query(
-        `SELECT e.id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation,
+        `SELECT e.id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation, e.role,
                 e.policy_tier_code, e.shift_name, e.shift_start, e.shift_end,
                 e.registered_device_name, e.registered_device_id
          FROM employees e
-         WHERE e.company_id = ? OR ? = 'default' OR e.company_id IS NULL
+         WHERE e.company_id = ? AND IFNULL(e.status, 'ACTIVE') = 'ACTIVE'
          ORDER BY e.name ASC`,
-        [resolvedCompanyId, resolvedCompanyId]
+        [resolvedCompanyId]
       );
 
       // 2. Fetch company settings for baseline default quotas
@@ -1915,7 +1759,7 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
                 ap.punch_timestamp
          FROM attendance_punches ap
          WHERE DATE(ap.punch_timestamp) = ?
-         ORDER BY ap.punch_timestamp DESC`,
+         ORDER BY ap.punch_timestamp DESC, ap.id DESC`,
         [targetDate]
       );
       const latestPunchMap: Record<string, any> = {};
@@ -2404,7 +2248,10 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
  */
 companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { companyId } = req.params;
+    // Admins see their company's leaves; employees see only their own
+    const companyId = authCompanyId(req);
+    const isAdmin = req.authUser!.role === 'ADMIN';
+    const ownIds = req.authUser!.ids;
 
     if (getDbStatus()) {
       const [rows]: any = await pool.query(
@@ -2416,10 +2263,10 @@ companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Pro
                 e.name as employee_name, e.employee_code, e.department, e.designation
          FROM employee_leaves l
          JOIN employees e ON l.employee_id = e.id
-         WHERE l.company_id = ? OR ? = 'default'
+         WHERE e.company_id = ? AND (? = 1 OR l.employee_id IN (?))
          ORDER BY l.start_date DESC
-         LIMIT 100`,
-        [companyId, companyId]
+         LIMIT 200`,
+        [companyId, isAdmin ? 1 : 0, ownIds]
       );
 
       res.json({ success: true, leaves: rows || [] });
@@ -2433,120 +2280,150 @@ companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Pro
   }
 });
 
+/** Every YYYY-MM-DD date from start to end inclusive (capped at 60 days). */
+function eachDate(startDate: string, endDate: string): string[] {
+  const out: string[] = [];
+  const [sy, sm, sd] = startDate.split('-').map(Number);
+  const [ey, em, ed] = endDate.split('-').map(Number);
+  const cur = new Date(Date.UTC(sy, sm - 1, sd));
+  const end = new Date(Date.UTC(ey, em - 1, ed));
+  while (cur <= end && out.length < 60) {
+    out.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return out;
+}
+
+/** Marks attendance for every day of an approved leave (Sundays are skipped). */
+export async function applyApprovedLeaveToAttendance(
+  employeeId: string,
+  startDate: string,
+  endDate: string,
+  isHalfDay: boolean,
+  approvedBy: string
+): Promise<void> {
+  const attStatus = isHalfDay ? 'HALF_DAY' : 'ON_LEAVE';
+  for (const day of eachDate(startDate, endDate)) {
+    if (!isHalfDay && new Date(`${day}T00:00:00Z`).getUTCDay() === 0) continue;
+    await pool.query(
+      `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
+       VALUES (?, ?, ?, ?, 'APPROVED', ?, NOW())
+       ON DUPLICATE KEY UPDATE status = VALUES(status)`,
+      [`rec-${employeeId}-${day}`, employeeId, day, attStatus, approvedBy]
+    );
+  }
+}
+
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const LEAVE_TYPES = ['CASUAL', 'SICK', 'PAID', 'UNPAID', 'HALF_DAY'];
+
 /**
- * 7.3 Record or Grant Leave / Half-Day for Employee
+ * 7.3 Request (employee) or record/grant (director) leave or half-day.
+ * Employees can only request leave for themselves and it always starts as PENDING.
  * POST /api/company/leaves/record
  */
 companyRouter.post('/leaves/record', async (req: Request, res: Response): Promise<void> => {
   try {
-    const {
-      companyId,
-      employeeId,
-      leaveType,
-      startDate,
-      endDate,
-      daysCount,
-      isHalfDay,
-      halfDaySession,
-      reason,
-      status,
-    } = req.body;
+    const authUser = req.authUser!;
+    const { employeeId, leaveType, startDate, endDate, daysCount, isHalfDay, halfDaySession, reason, status } = req.body || {};
 
-    if (!employeeId || !startDate) {
-      res.status(400).json({ success: false, message: 'Employee ID and start date are required.' });
+    const targetEmployeeId = String(employeeId || authUser.id);
+    if (!startDate || !DATE_PATTERN.test(String(startDate)) || (endDate && !DATE_PATTERN.test(String(endDate)))) {
+      res.status(400).json({ success: false, message: 'A valid start date (YYYY-MM-DD) is required.' });
+      return;
+    }
+    const finalEndDate = String(endDate || startDate);
+    if (finalEndDate < String(startDate)) {
+      res.status(400).json({ success: false, message: 'End date cannot be before start date.' });
+      return;
+    }
+    if (!(await canAccessEmployee(authUser, targetEmployeeId))) {
+      res.status(403).json({ success: false, message: 'You can only request leave for yourself.' });
+      return;
+    }
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
       return;
     }
 
-    const leaveId = `leave-${Date.now()}`;
-    const cleanCompanyId = companyId || 'default';
-    const finalEndDate = endDate || startDate;
-    const finalDaysCount = isHalfDay ? 0.5 : (daysCount ? Number(daysCount) : 1.0);
-    const finalType = leaveType || (isHalfDay ? 'HALF_DAY' : 'CASUAL');
+    const [empRows]: any = await pool.query(
+      'SELECT id, company_id, name, email, employee_code, department, designation, role, policy_tier_code FROM employees WHERE id = ? LIMIT 1',
+      [targetEmployeeId]
+    );
+    const emp = empRows && empRows.length > 0 ? empRows[0] : null;
+    if (!emp) {
+      res.status(404).json({ success: false, message: 'Employee not found.' });
+      return;
+    }
 
-    if (getDbStatus()) {
-      const [empRows]: any = await pool.query(
-        'SELECT id, name, email, employee_code, department, designation, role, policy_tier_code FROM employees WHERE id = ?',
-        [employeeId]
-      );
-      const emp = empRows && empRows.length > 0 ? empRows[0] : null;
-      const isDirector =
-        (emp?.email && emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') ||
-        emp?.role === 'ADMIN' ||
-        emp?.policy_tier_code === 'DIRECTOR';
+    const halfDay = Boolean(isHalfDay) || leaveType === 'HALF_DAY';
+    const finalType = LEAVE_TYPES.includes(String(leaveType)) ? String(leaveType) : halfDay ? 'HALF_DAY' : 'CASUAL';
+    const calendarDays = eachDate(String(startDate), finalEndDate).length;
+    const finalDaysCount = halfDay ? 0.5 : Math.max(0.5, Number(daysCount) || calendarDays || 1);
 
-      const finalStatus = isDirector ? (status || 'APPROVED') : (status === 'APPROVED' ? 'APPROVED' : 'PENDING');
-      const approvalToken = finalStatus === 'PENDING' ? crypto.randomBytes(24).toString('hex') : null;
-      const approvedBy = isDirector ? 'Director (Auto-Approved)' : (finalStatus === 'APPROVED' ? 'Director (Sneha Dewani)' : null);
+    // Only directors/admins may record a leave as already approved (and never for their own request by accident:
+    // a director recording their own leave is auto-approved, which matches the director exemption policy).
+    const isAdmin = authUser.role === 'ADMIN';
+    const finalStatus = isAdmin ? (status === 'PENDING' ? 'PENDING' : 'APPROVED') : 'PENDING';
+    const approvalToken = finalStatus === 'PENDING' ? crypto.randomBytes(24).toString('hex') : null;
+    const approvedBy = finalStatus === 'APPROVED' ? authUser.name || 'Director' : null;
+    const leaveId = `leave-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
-      await pool.query(
-        `INSERT INTO employee_leaves (
-          id, company_id, employee_id, leave_type, start_date, end_date,
-          days_count, is_half_day, half_day_session, reason, status, approval_token, approved_by, approved_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          leaveId,
-          cleanCompanyId,
-          employeeId,
-          finalType,
-          startDate,
-          finalEndDate,
-          finalDaysCount,
-          isHalfDay ? 1 : 0,
-          halfDaySession || null,
-          reason || 'Recorded by Employee',
-          finalStatus,
-          approvalToken,
-          approvedBy,
-          finalStatus === 'APPROVED' ? new Date() : null,
-        ]
-      );
-
-      // If approved, update attendance_records for that day
-      if (finalStatus === 'APPROVED') {
-        const attStatus = isHalfDay || finalType === 'HALF_DAY' ? 'HALF_DAY' : 'ON_LEAVE';
-        const recId = `rec-${employeeId}-${startDate}`;
-        await pool.query(
-          `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
-           VALUES (?, ?, ?, ?, 'APPROVED', 'Director (Sneha Dewani)', NOW())
-           ON DUPLICATE KEY UPDATE status = VALUES(status), approval_status = 'APPROVED'`,
-          [recId, employeeId, startDate, attStatus]
-        );
-      } else if (finalStatus === 'PENDING' && approvalToken) {
-        // Dispatch leave approval email to Director Sneha Dewani
-        sendDirectorApprovalEmail({
-          approvalType: 'LEAVE',
-          employeeName: emp?.name || 'Employee',
-          employeeCode: emp?.employee_code || employeeId,
-          department: emp?.department || 'Production',
-          designation: emp?.designation || 'Staff',
-          requestDate: startDate,
-          leaveDetails: {
-            leaveType: finalType,
-            startDate,
-            endDate: finalEndDate,
-            daysCount: finalDaysCount,
-            isHalfDay: Boolean(isHalfDay),
-            halfDaySession: halfDaySession || undefined,
-          },
-          reason: reason || 'Leave Request',
-          approvalToken,
-        }).catch((emailErr) => {
-          console.error('Failed to dispatch director leave approval email:', emailErr);
-        });
-      }
-
-      res.status(201).json({
-        success: true,
-        message: finalStatus === 'PENDING'
-          ? `Leave request submitted! Dispatched to Director Sneha Dewani for authorization.`
-          : `${isHalfDay ? 'Half-Day' : finalType + ' Leave'} recorded successfully!`,
+    await pool.query(
+      `INSERT INTO employee_leaves (
+        id, company_id, employee_id, leave_type, start_date, end_date,
+        days_count, is_half_day, half_day_session, reason, status, approval_token, approved_by, approved_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         leaveId,
-        status: finalStatus,
+        emp.company_id || authCompanyId(req),
+        emp.id,
+        finalType,
+        startDate,
+        finalEndDate,
+        finalDaysCount,
+        halfDay ? 1 : 0,
+        halfDaySession || null,
+        String(reason || '').trim() || (isAdmin ? 'Recorded by Director' : 'Leave Request'),
+        finalStatus,
+        approvalToken,
+        approvedBy,
+        finalStatus === 'APPROVED' ? new Date() : null,
+      ]
+    );
+
+    if (finalStatus === 'APPROVED') {
+      await applyApprovedLeaveToAttendance(emp.id, String(startDate), finalEndDate, halfDay, approvedBy || 'Director');
+    } else if (approvalToken) {
+      void notifyDirectors(emp.company_id, {
+        approvalType: 'LEAVE',
+        employeeName: emp.name || 'Employee',
+        employeeCode: emp.employee_code || emp.id,
+        department: emp.department || '',
+        designation: emp.designation || '',
+        requestDate: String(startDate),
+        leaveDetails: {
+          leaveType: finalType,
+          startDate: String(startDate),
+          endDate: finalEndDate,
+          daysCount: finalDaysCount,
+          isHalfDay: halfDay,
+          halfDaySession: halfDaySession || undefined,
+        },
+        reason: String(reason || '').trim() || 'Leave Request',
+        approvalToken,
       });
-      return;
     }
 
-    res.status(201).json({ success: true, message: 'Leave recorded (simulation).' });
+    res.status(201).json({
+      success: true,
+      message:
+        finalStatus === 'PENDING'
+          ? 'Leave request submitted! Your directors have been notified for approval.'
+          : `${halfDay ? 'Half-Day' : finalType + ' Leave'} recorded successfully!`,
+      leaveId,
+      status: finalStatus,
+    });
   } catch (err: any) {
     console.error('Record leave error:', err);
     res.status(500).json({ success: false, message: 'Server error recording leave.' });
@@ -2555,24 +2432,49 @@ companyRouter.post('/leaves/record', async (req: Request, res: Response): Promis
 
 /**
  * 7.4 Delete / Cancel Leave
+ * Directors can remove any leave in their company; employees can only cancel their own pending requests.
  * DELETE /api/company/leaves/:leaveId
  */
 companyRouter.delete('/leaves/:leaveId', async (req: Request, res: Response): Promise<void> => {
   try {
+    const authUser = req.authUser!;
     const { leaveId } = req.params;
 
-    if (getDbStatus()) {
-      await pool.query('DELETE FROM employee_leaves WHERE id = ?', [leaveId]);
-      res.json({ success: true, message: 'Leave record removed successfully.' });
+    const [rows]: any = await pool.query(
+      `SELECT l.id, l.employee_id, l.status, DATE_FORMAT(l.start_date, '%Y-%m-%d') as start_date,
+              DATE_FORMAT(l.end_date, '%Y-%m-%d') as end_date, e.company_id
+       FROM employee_leaves l JOIN employees e ON e.id = l.employee_id
+       WHERE l.id = ? LIMIT 1`,
+      [leaveId]
+    );
+    if (!rows || rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Leave record not found.' });
+      return;
+    }
+    const leave = rows[0];
+
+    const isOwnPending = authUser.ids.includes(leave.employee_id) && leave.status === 'PENDING';
+    const isCompanyAdmin = authUser.role === 'ADMIN' && leave.company_id === authUser.companyId;
+    if (!isOwnPending && !isCompanyAdmin) {
+      res.status(403).json({ success: false, message: 'You can only cancel your own pending leave requests.' });
       return;
     }
 
-    res.json({ success: true, message: 'Leave removed (simulation).' });
+    await pool.query('DELETE FROM employee_leaves WHERE id = ?', [leaveId]);
+
+    // Undo the attendance marks this leave created (days with no punches)
+    if (leave.status === 'APPROVED') {
+      await pool.query(
+        `DELETE ar FROM attendance_records ar
+         WHERE ar.employee_id = ? AND ar.work_date BETWEEN ? AND ?
+           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.first_check_in IS NULL`,
+        [leave.employee_id, leave.start_date, leave.end_date]
+      );
+    }
+
+    res.json({ success: true, message: 'Leave record removed successfully.' });
   } catch (err: any) {
     console.error('Delete leave error:', err);
     res.status(500).json({ success: false, message: 'Server error removing leave.' });
   }
 });
-
-
-

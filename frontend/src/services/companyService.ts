@@ -381,7 +381,8 @@ export const companyService = {
       companyId: company.id,
       role: 'ADMIN',
     };
-    authService.saveSession(token, adminEmployee, pin, hasPin);
+    void pin;
+    authService.saveSession(token, adminEmployee, hasPin);
   },
 
   logoutCompany() {

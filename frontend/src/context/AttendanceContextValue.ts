@@ -4,6 +4,20 @@ import type { AttendanceRecord } from '../types';
 export type PunchState = 'NOT_CLOCKED_IN' | 'CLOCKED_IN' | 'ON_BREAK' | 'CLOCKED_OUT';
 export type WorkMode = 'OFFICE' | 'SHOOT';
 export type ApprovalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+/** How the employee is working when punching in. */
+export type PunchMode = 'OFFICE' | 'WFH' | 'SHOOT';
+
+export interface PunchResult {
+  success: boolean;
+  message: string;
+  /** Server refused an office punch outside the geofence / without GPS: offer WFH, Field/Shoot or a reason. */
+  needsChoice?: boolean;
+  code?: 'OUTSIDE_GEOFENCE' | 'GPS_UNAVAILABLE' | string;
+  distanceMeters?: number | null;
+  allowedRadiusMeters?: number;
+  allowWfh?: boolean;
+  approvalStatus?: string;
+}
 
 export interface PunchAuditItem {
   id: string;
@@ -72,13 +86,15 @@ export interface AttendanceContextType {
   officeWifiConnected: boolean;
   toggleSimulatedLocation: () => void;
 
-  // Actions
-  punchIn: (isRemote?: boolean, note?: string, workMode?: WorkMode, customApprovalType?: string) => { success: boolean; message: string };
-  punchOut: () => { success: boolean; message: string };
-  startShootWork: (reason?: string) => void;
-  returnToOffice: () => void;
-  startBreak: (breakType?: string) => void;
-  resumeFromBreak: () => void;
+  // Actions — every action waits for the server; UI state only changes once the punch is recorded.
+  isPunching: boolean;
+  punchIn: (mode?: PunchMode, reason?: string) => Promise<PunchResult>;
+  punchOut: () => Promise<PunchResult>;
+  startShootWork: (reason?: string) => Promise<PunchResult>;
+  returnToOffice: () => Promise<PunchResult>;
+  startBreak: (breakType?: string) => Promise<PunchResult>;
+  resumeFromBreak: () => Promise<PunchResult>;
+  refreshToday: () => Promise<void>;
   resetTodayForDemo: () => void;
 
   // Shared HR attendance records
