@@ -23,7 +23,8 @@ import {
   Crown,
   Shield,
   Coffee,
-  Clapperboard
+  Clapperboard,
+  FileBarChart,
 } from 'lucide-react';
 import {
   companyService,
@@ -35,6 +36,7 @@ import {
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
+import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
@@ -73,7 +75,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'personal'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'reports' | 'personal'>('roster');
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -1138,6 +1140,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => setActiveTab('reports')}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'reports'
+                    ? 'border-[#0D9488] text-teal-700 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <FileBarChart className="w-4 h-4 text-teal-600" />
+                <span className="hidden sm:inline">Salary Audit</span>
+                <span className="sm:hidden">Audit</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('personal')}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'personal'
@@ -1978,6 +1994,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 6.5 TAB 4: MY PERSONAL ATTENDANCE CALENDAR (DIRECTOR PERSONAL VIEW) */}
+          {activeTab === 'reports' && <SalaryAuditReport />}
+
           {activeTab === 'personal' && (
             <div className="p-3 sm:p-6 bg-slate-950/5">
               <MonthlyAttendanceCalendar

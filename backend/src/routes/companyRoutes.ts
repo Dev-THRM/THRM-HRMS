@@ -1355,7 +1355,10 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
 
       // 4. Generate unique employee code (guaranteed no collision)
       let employeeCode = '';
-      const [maxRows]: any = await pool.query('SELECT MAX(CAST(SUBSTRING(employee_code, 6) AS UNSIGNED)) as maxCode FROM employees');
+      // Only numeric THRM-#### codes: owner codes like 'ADMIN-123abc' would otherwise cast to a huge number
+      const [maxRows]: any = await pool.query(
+        "SELECT MAX(CAST(SUBSTRING(employee_code, 6) AS UNSIGNED)) as maxCode FROM employees WHERE employee_code REGEXP '^THRM-[0-9]{1,9}$'"
+      );
       let baseNum = ((maxRows && maxRows[0]?.maxCode) || 0) + 1;
       for (let attempt = 0; attempt < 20; attempt++) {
         const candidate = `THRM-${String(baseNum + attempt).padStart(4, '0')}`;
