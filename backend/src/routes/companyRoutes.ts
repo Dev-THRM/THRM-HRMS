@@ -1904,14 +1904,17 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         todayRecordMap[r.employee_id] = r;
       });
 
-      // 4. Fetch punches for target date in IST
+      // 4. Fetch punches for target date in IST.
+      // The MySQL session time_zone is already '+05:30' (see config/db.ts), so punch_timestamp
+      // is returned in IST. Do NOT wrap it in CONVERT_TZ — that shifts every punch by +5:30
+      // (e.g. a 10:30 AM punch showed as 4:00 PM, and a 7:49 PM punch-out leaked into the next day as 1:19 AM).
       const [todayPunches]: any = await pool.query(
         `SELECT ap.employee_id, ap.punch_type, ap.work_mode, ap.device_name, ap.distance_from_office_meters,
-                ap.is_remote_exception, 
-                DATE_FORMAT(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30'), '%h:%i %p') as punch_time,
+                ap.is_remote_exception, ap.exception_reason,
+                DATE_FORMAT(ap.punch_timestamp, '%h:%i %p') as punch_time,
                 ap.punch_timestamp
          FROM attendance_punches ap
-         WHERE DATE(CONVERT_TZ(ap.punch_timestamp, '+00:00', '+05:30')) = ?
+         WHERE DATE(ap.punch_timestamp) = ?
          ORDER BY ap.punch_timestamp DESC`,
         [targetDate]
       );
@@ -2017,7 +2020,15 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
         let todayStatus = 'NOT_IN';
         let isLate = false;
         let isHalfDay = false;
-        let isWfh = Boolean(latestPunch?.is_remote_exception && latestPunch?.punch_type !== 'SHOOT_START' && latestPunch?.work_mode !== 'SHOOT');
+        // WFH only when the employee actually chose Work From Home. is_remote_exception is also set for
+        // GPS failures, outside-geofence punches and unregistered devices, so it must not be read as WFH.
+        const isWfh = Boolean(
+          todayRec?.status === 'WFH' ||
+          todayRec?.approval_type === 'WFH' ||
+          (empPunchesMap[emp.id] || []).some(
+            (p: any) => p.work_mode !== 'SHOOT' && /^work from home/i.test(String(p.exception_reason || ''))
+          )
+        );
 
         // Check if employee is on leave on targetDate
         const isOnLeave = leaves.some(

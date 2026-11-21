@@ -1013,17 +1013,18 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
         recordsByDate.set(r.workDate, r);
       }
 
-      // 2. Fetch all punches for this month (with IST-aware date filtering)
+      // 2. Fetch all punches for this month. The MySQL session time_zone is '+05:30', so
+      // punch_timestamp is already IST — no CONVERT_TZ (it would double-shift by +5:30).
       const [punches]: any = await pool.query(
-        `SELECT id, DATE_FORMAT(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), '%Y-%m-%d') as punchDate,
-                DATE_FORMAT(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30'), '%h:%i %p') as time,
+        `SELECT id, DATE_FORMAT(punch_timestamp, '%Y-%m-%d') as punchDate,
+                DATE_FORMAT(punch_timestamp, '%h:%i %p') as time,
                 punch_timestamp, punch_type as type, work_mode as workMode,
                 distance_from_office_meters as distanceMeters,
                 is_geofence_verified as verified,
                 device_name as device,
                 exception_reason as reason
          FROM attendance_punches
-         WHERE employee_id IN (?) AND DATE(CONVERT_TZ(punch_timestamp, '+00:00', '+05:30')) BETWEEN ? AND ?
+         WHERE employee_id IN (?) AND DATE(punch_timestamp) BETWEEN ? AND ?
          ORDER BY punch_timestamp ASC`,
         [candidateIds, startDateStr, endDateStr]
       );
