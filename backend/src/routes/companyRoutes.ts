@@ -2172,7 +2172,8 @@ companyRouter.get('/dashboard/overview/:companyId', async (req: Request, res: Re
           presentTodayCount++;
           if (isWfh) wfhTodayCount++;
 
-          const grace = Number(tier.grace_period_minutes) || 15;
+          const rawGrace = tier.grace_period_minutes ?? tier.gracePeriodMinutes;
+          const grace = rawGrace != null && !isNaN(Number(rawGrace)) ? Number(rawGrace) : 15;
           const [shH, shM] = shiftStart.split(':').map(Number);
           const shiftStartMin = shH * 60 + shM;
           

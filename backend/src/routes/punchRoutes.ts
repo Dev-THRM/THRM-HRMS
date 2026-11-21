@@ -938,7 +938,7 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
       }
 
       const [empRows]: any = await pool.query(
-        'SELECT id, name, employee_code, department, designation, company_id, email, policy_tier_code, role FROM employees WHERE id = ? OR email = ? LIMIT 1',
+        'SELECT id, name, employee_code, department, designation, company_id, email, policy_tier_code, role, shift_start FROM employees WHERE id = ? OR email = ? LIMIT 1',
         [employeeId, employeeId]
       ).catch(() => [[]]);
 
@@ -988,6 +988,34 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           String(employeeProfile.department || '').toLowerCase().includes('leadership')
         ))
       );
+
+      // Late-arrival cutoff = shift start + grace period from the employee's policy tier
+      // (company-specific tier preferred over the 'default' one, same as the director dashboard).
+      let shiftStartForLate = '10:30';
+      let graceForLate = 15;
+      if (empRows && empRows.length > 0) {
+        const tierCode = empRows[0].policy_tier_code || 'FULL_TIME';
+        const tierCompanyId = empRows[0].company_id || 'default';
+        const [tierRows]: any = await pool.query(
+          `SELECT shift_start_time, grace_period_minutes FROM company_policy_tiers
+           WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
+           ORDER BY (company_id = ?) DESC LIMIT 1`,
+          [tierCompanyId, tierCode, tierCompanyId]
+        ).catch(() => [[]]);
+        const tier = tierRows && tierRows.length > 0 ? tierRows[0] : null;
+        if (empRows[0].shift_start) shiftStartForLate = String(empRows[0].shift_start).substring(0, 5);
+        else if (tier?.shift_start_time) shiftStartForLate = String(tier.shift_start_time).substring(0, 5);
+        if (tier?.grace_period_minutes != null && !isNaN(Number(tier.grace_period_minutes))) {
+          graceForLate = Number(tier.grace_period_minutes);
+        }
+      }
+      const [lsH, lsM] = shiftStartForLate.split(':').map(Number);
+      const lateCutoffMins = (lsH || 0) * 60 + (lsM || 0) + graceForLate;
+      const lateCutoffLabel = (() => {
+        const h = Math.floor(lateCutoffMins / 60) % 24;
+        const m = lateCutoffMins % 60;
+        return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+      })();
 
       // Month boundaries
       const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
@@ -1113,25 +1141,21 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           hasPunchError = true;
         }
 
-        // Check if late (first check-in after 10:45 AM) - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
+        // Late if first check-in is after shift start + tier grace period - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
         if (!isDirectorUser && firstCheckIn) {
-          const p0 = dayPunches[0]?.punch_timestamp;
-          if (p0) {
-            // punch_timestamp is UTC — convert to IST before comparing
-            const utcDate = new Date(p0);
-            const istTotalMins = utcDate.getUTCHours() * 60 + utcDate.getUTCMinutes() + 330; // +5h30m
-            const istH = Math.floor(istTotalMins / 60) % 24;
-            const istM = istTotalMins % 60;
-            const istTimeStr = `${String(istH).padStart(2, '0')}:${String(istM).padStart(2, '0')}:00`;
-            if (istTimeStr > '10:45:00') {
-              isLate = true;
-            }
-          } else if (rec?.first_check_in) {
-            // first_check_in is a TIME field already stored in IST
-            const ciStr = String(rec.first_check_in);
-            if (ciStr > '10:45:00') {
-              isLate = true;
-            }
+          const firstInPunch = dayPunches.find((p: any) => p.type === 'IN' || p.type === 'SHOOT_START');
+          let checkInMins: number | null = null;
+          if (rec?.first_check_in) {
+            // first_check_in is a TIME field stored in IST
+            const [cH, cM] = String(rec.first_check_in).split(':').map(Number);
+            checkInMins = cH * 60 + cM;
+          } else if (firstInPunch?.punch_timestamp) {
+            // mysql2 returns a correct JS Date; convert its UTC instant to IST minutes
+            const d = new Date(firstInPunch.punch_timestamp);
+            checkInMins = (d.getUTCHours() * 60 + d.getUTCMinutes() + 330) % (24 * 60);
+          }
+          if (checkInMins !== null && checkInMins > lateCutoffMins) {
+            isLate = true;
           }
         }
 
@@ -1276,6 +1300,8 @@ punchRouter.get('/month/:employeeId', async (req: Request, res: Response) => {
           avgDailyHours,
           onTimeRate,
           pendingRegularizationCount,
+          lateCutoff: lateCutoffLabel,
+          gracePeriodMinutes: graceForLate,
         },
       });
       return;

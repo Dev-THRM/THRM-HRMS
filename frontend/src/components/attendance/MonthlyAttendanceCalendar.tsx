@@ -320,7 +320,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {isDirectorUser ? '100%' : (summary?.onTimeRate ?? '100%')}
           </p>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            {isDirectorUser ? '✨ Flexible (No Late Policy)' : 'Arrival before 10:45 AM'}
+            {isDirectorUser ? '✨ Flexible (No Late Policy)' : `Arrival by ${summary?.lateCutoff ?? '10:45 AM'}`}
           </p>
         </div>
       </div>

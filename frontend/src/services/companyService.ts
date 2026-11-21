@@ -217,6 +217,8 @@ export interface MonthlyAttendanceSummary {
   avgDailyHours: number;
   onTimeRate: string;
   pendingRegularizationCount: number;
+  lateCutoff?: string;
+  gracePeriodMinutes?: number;
 }
 
 export interface MonthlyAttendanceResponse {
