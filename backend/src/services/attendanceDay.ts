@@ -104,6 +104,67 @@ export function validateSequence(punches: TimelinePunch[]): string | null {
   return null;
 }
 
+export interface CorrectionPlan {
+  /** Error when the request cannot fit the day's timeline, otherwise null */
+  error: string | null;
+  /** New punches to insert */
+  adds: TimelinePunch[];
+  /** Existing punches whose time changes (e.g. punched in late, actually arrived earlier) */
+  moves: { id: string; type: PunchType; from: string; to: string; workMode?: TimelinePunch['workMode'] }[];
+  /** Human-readable summary, e.g. "Punch in 2:34 PM → 10:30 AM" */
+  changes: string[];
+}
+
+/**
+ * Works out how a correction request applies to a day's existing punches.
+ * A proposed punch is added when it fits. Otherwise:
+ *  - a punch-in earlier than the recorded first punch-in moves that punch-in earlier
+ *    (employee arrived on time but punched in late);
+ *  - a punch-out later than the recorded last punch-out moves that punch-out later.
+ */
+export function planCorrection(existing: TimelinePunch[], proposed: TimelinePunch[]): CorrectionPlan {
+  let working: TimelinePunch[] = existing.map((p) => ({ ...p }));
+  const adds: TimelinePunch[] = [];
+  const moves: CorrectionPlan['moves'] = [];
+  const changes: string[] = [];
+  const byTime = (list: TimelinePunch[]) => [...list].sort((a, b) => secs(a.time) - secs(b.time));
+
+  for (const p of byTime(proposed)) {
+    const withAdd = [...working, p];
+    const addError = validateSequence(withAdd);
+    if (!addError) {
+      working = withAdd;
+      adds.push(p);
+      changes.push(`Add ${PUNCH_LABELS[p.type].toLowerCase()} at ${fmt12(p.time)}`);
+      continue;
+    }
+
+    const sorted = byTime(working);
+    let target: TimelinePunch | undefined;
+    if (p.type === 'IN') {
+      const first = sorted[0];
+      if (first && first.type === 'IN' && secs(p.time) < secs(first.time)) target = first;
+    } else if (p.type === 'OUT') {
+      const last = sorted[sorted.length - 1];
+      if (last && last.type === 'OUT' && secs(p.time) > secs(last.time)) target = last;
+    }
+
+    if (target && target.id) {
+      const moved = working.map((w) => (w === target ? { ...w, time: p.time, workMode: p.type === 'IN' ? p.workMode || w.workMode : w.workMode } : w));
+      if (!validateSequence(moved)) {
+        moves.push({ id: target.id, type: target.type, from: target.time, to: p.time, workMode: p.type === 'IN' ? p.workMode : undefined });
+        changes.push(`Change ${PUNCH_LABELS[target.type].toLowerCase()} ${fmt12(target.time)} → ${fmt12(p.time)}`);
+        working = moved;
+        continue;
+      }
+    }
+
+    return { error: addError, adds: [], moves: [], changes: [] };
+  }
+
+  return { error: null, adds, moves, changes };
+}
+
 export async function loadDayPunches(employeeId: string, date: string): Promise<TimelinePunch[]> {
   const [rows]: any = await pool.query(
     `SELECT id, punch_type, work_mode, DATE_FORMAT(punch_timestamp, '%H:%i:%s') AS t, IFNULL(source, 'DEVICE') AS source,

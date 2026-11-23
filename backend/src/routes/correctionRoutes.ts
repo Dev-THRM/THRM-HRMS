@@ -11,6 +11,7 @@ import {
   TimelinePunch,
   normalizeTime,
   validateSequence,
+  planCorrection,
   loadDayPunches,
   recomputeDay,
   writeAuditLog,
@@ -135,12 +136,22 @@ export async function decideCorrection(
 
   const proposed: TimelinePunch[] = JSON.parse(c.punches_json || '[]');
   const existing = await loadDayPunches(c.employee_id, c.d);
-  const error = validateSequence([...existing, ...proposed]);
-  if (error) {
-    throw new HttpError(409, `Cannot apply this correction to the current timeline: ${error} Edit the timeline directly instead.`);
+  const plan = planCorrection(existing, proposed);
+  if (plan.error) {
+    throw new HttpError(409, `Cannot apply this correction to the current timeline: ${plan.error} Edit the timeline directly instead.`);
   }
 
-  for (const p of proposed) {
+  for (const m of plan.moves) {
+    await pool.query(
+      `UPDATE attendance_punches
+       SET punch_timestamp = ?, edited_by = ?, work_mode = IF(? IS NULL, work_mode, ?),
+           source = IF(IFNULL(source, 'DEVICE') = 'DEVICE', 'DEVICE_EDITED', source),
+           exception_reason = LEFT(CONCAT_WS(' | ', exception_reason, ?), 255)
+       WHERE id = ? AND employee_id = ?`,
+      [`${c.d} ${m.to}`, approver.name.slice(0, 150), m.workMode || null, m.workMode || null, `Correction: ${fmt12(m.from)} → ${fmt12(m.to)}`, m.id, c.employee_id]
+    );
+  }
+  for (const p of plan.adds) {
     await insertPunch(c.employee_id, c.d, p, modeAt(existing, p), 'CORRECTION', approver.name, `Correction: ${c.reason}`);
   }
   await recomputeDay(c.employee_id, c.d);
@@ -159,7 +170,7 @@ export async function decideCorrection(
     before: existing.map(({ type, time, workMode }) => ({ type, time, workMode })),
     after: (await loadDayPunches(c.employee_id, c.d)).map(({ type, time, workMode }) => ({ type, time, workMode })),
   });
-  return `Correction for ${c.emp_name} approved — ${describe(proposed)} added.`;
+  return `Correction for ${c.emp_name} approved — ${plan.changes.join('; ')}.`;
 }
 
 const handle = (fn: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response) => {
@@ -250,8 +261,8 @@ correctionRouter.post(
     }
 
     const existing = await loadDayPunches(user.id, date);
-    const error = validateSequence([...existing, ...proposed]);
-    if (error) throw new HttpError(400, error);
+    const plan = planCorrection(existing, proposed);
+    if (plan.error) throw new HttpError(400, plan.error);
 
     const [empRows]: any = await pool.query('SELECT name, employee_code, department, designation, company_id FROM employees WHERE id = ? LIMIT 1', [
       user.id,
@@ -274,11 +285,11 @@ correctionRouter.post(
       department: emp.department || '',
       designation: emp.designation || '',
       requestDate: date,
-      reason: `${describe(proposed)} — ${reason}`,
+      reason: `${plan.changes.join('; ')} — ${reason}`,
       approvalToken: token,
     });
 
-    res.status(201).json({ success: true, message: 'Correction request sent to your directors.', id });
+    res.status(201).json({ success: true, message: `Sent to your directors: ${plan.changes.join('; ')}.`, id, changes: plan.changes });
   })
 );
 
@@ -334,12 +345,29 @@ correctionRouter.get(
       };
       if (user.role === 'ADMIN' && r.status === 'PENDING') {
         const current = await loadDayPunches(r.employee_id, r.work_date);
+        const plan = planCorrection(current, proposed);
         item.currentPunches = current.map((p) => ({ type: p.type, time: p.time, label: PUNCH_LABELS[p.type], time12: fmt12(p.time) }));
-        item.conflict = validateSequence([...current, ...proposed]);
+        item.conflict = plan.error;
+        item.changes = plan.changes;
       }
       items.push(item);
     }
     res.json({ success: true, corrections: items });
+  })
+);
+
+/**
+ * Preview how a correction would change the employee's own day (no changes are saved).
+ * POST /api/attendance/corrections/preview  { date, punches }
+ */
+correctionRouter.post(
+  '/corrections/preview',
+  handle(async (req, res) => {
+    const user = req.authUser!;
+    const date = validateDate(req.body?.date);
+    const proposed = parseProposedPunches(req.body?.punches, date);
+    const plan = planCorrection(await loadDayPunches(user.id, date), proposed);
+    res.json({ success: true, error: plan.error, changes: plan.changes });
   })
 );
 

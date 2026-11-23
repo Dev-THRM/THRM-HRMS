@@ -55,6 +55,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
   const [done, setDone] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [mine, setMine] = useState<any[]>([]);
+  const [preview, setPreview] = useState<{ error: string | null; changes: string[] } | null>(null);
 
   const loadDay = useCallback(async () => {
     try {
@@ -82,6 +83,30 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
   useEffect(() => {
     void loadMine();
   }, [loadMine]);
+
+  // Live preview of what the request will do to the recorded day
+  useEffect(() => {
+    setPreview(null);
+    if (rows.length === 0 || rows.some((r) => !r.time)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/attendance/corrections/preview`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date,
+            punches: rows.map((r) => ({ type: r.type, time: r.time, workMode: r.type === 'IN' ? r.workMode : undefined })),
+          }),
+        });
+        const json = await res.json();
+        if (json.success) setPreview({ error: json.error, changes: json.changes || [] });
+        else setPreview({ error: json.message || null, changes: [] });
+      } catch {
+        // ignore — the server validates again on submit
+      }
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [rows, date]);
 
   const addRow = (type: PunchType) => {
     setRows((rs) => [...rs, { key: key(), type, time: '', workMode: 'OFFICE' }]);
@@ -184,6 +209,9 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
 
           <div>
             <p className="text-[11px] font-semibold text-slate-700 mb-1.5">What did you forget?</p>
+            <p className="text-[10px] text-slate-500 mb-1.5">
+              Punched in late but arrived earlier? Choose “Forgot to punch in” with your real arrival time — your punch-in will be moved.
+            </p>
             <div className="flex flex-wrap gap-1.5">
               {PRESETS.map((p) => (
                 <button
@@ -246,6 +274,25 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
               <button type="button" onClick={() => addRow('OUT')} className="flex items-center gap-1 text-[11px] font-semibold text-teal-700 cursor-pointer">
                 <Plus className="w-3 h-3" /> Add another
               </button>
+            </div>
+          )}
+
+          {preview && (
+            <div
+              className={`p-2.5 rounded-xl border text-xs ${
+                preview.error ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              }`}
+            >
+              {preview.error ? (
+                <p className="font-semibold">{preview.error}</p>
+              ) : (
+                <>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-0.5">If approved, this will</p>
+                  {preview.changes.map((c, i) => (
+                    <p key={i} className="font-semibold">• {c}</p>
+                  ))}
+                </>
+              )}
             </div>
           )}
 

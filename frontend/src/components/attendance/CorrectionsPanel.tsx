@@ -20,6 +20,7 @@ interface Correction {
   punches: PunchView[];
   currentPunches?: PunchView[];
   conflict?: string | null;
+  changes?: string[];
   reason: string;
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
   decidedBy: string | null;
@@ -144,12 +145,20 @@ export const CorrectionsPanel: React.FC<{ onChanged?: () => void }> = ({ onChang
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
               <div className="p-2.5 rounded-xl bg-amber-50/60 border border-amber-200">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1">Asked to add</p>
-                {c.punches.map((p, i) => (
-                  <p key={i} className="text-slate-800">
-                    {p.label} — <strong>{p.time12}</strong>
-                  </p>
-                ))}
+                <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800 mb-1">
+                  {c.changes && c.changes.length > 0 ? 'Approving will' : 'Requested'}
+                </p>
+                {c.changes && c.changes.length > 0
+                  ? c.changes.map((ch, i) => (
+                      <p key={i} className="text-slate-800 font-semibold">
+                        • {ch}
+                      </p>
+                    ))
+                  : c.punches.map((p, i) => (
+                      <p key={i} className="text-slate-800">
+                        {p.label} — <strong>{p.time12}</strong>
+                      </p>
+                    ))}
               </div>
               {c.currentPunches && (
                 <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
