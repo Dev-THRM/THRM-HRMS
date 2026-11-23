@@ -9,6 +9,7 @@ import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/r
 import { sendEmployeeOnboardingEmail } from '../utils/mailer';
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
+import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 
 export const companyRouter = Router();
@@ -1449,7 +1450,8 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
         );
 
         const requestOrigin = req.get('origin');
-        const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
+        void requestOrigin;
+        const frontendUrl = frontendBaseUrl(req);
         changePasswordUrl = `${frontendUrl}?action=reset-password&token=${setupToken}`;
         const loginUrl = frontendUrl;
 
@@ -1511,7 +1513,8 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
     const employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
     const setupToken = crypto.randomBytes(32).toString('hex');
     const requestOrigin = req.get('origin');
-    const frontendUrl = (process.env.FRONTEND_URL || requestOrigin || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
+    void requestOrigin;
+    const frontendUrl = frontendBaseUrl(req);
     const changePasswordUrl = `${frontendUrl}?action=reset-password&token=${setupToken}`;
 
     res.status(201).json({

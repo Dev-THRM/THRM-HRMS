@@ -86,6 +86,21 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN longitude DECIMAL(11, 8) NULL').catch(() => {});
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN distance_from_office_meters DECIMAL(10, 2) NULL').catch(() => {});
 
+    // Schema: record of every outgoing email (reset links, approvals, onboarding) for troubleshooting
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS email_log (
+        id VARCHAR(40) PRIMARY KEY,
+        kind VARCHAR(30) NOT NULL,
+        recipient VARCHAR(190) NOT NULL,
+        subject VARCHAR(200) NULL,
+        status VARCHAR(20) NOT NULL,
+        detail VARCHAR(500) NULL,
+        message_id VARCHAR(190) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_email_log_recipient (recipient, created_at)
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('email_log migration:', e?.message));
+
     // Schema: company holiday calendar + weekly offs (managed by directors)
     await connection.query(`
       CREATE TABLE IF NOT EXISTS company_holidays (

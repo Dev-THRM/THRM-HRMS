@@ -8,6 +8,7 @@ import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/
 import { sendPasswordResetEmail } from '../utils/mailer';
 import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
+import { createResetLink, maskEmail } from '../utils/resetLinks';
 
 export const authRouter = Router();
 
@@ -477,39 +478,39 @@ authRouter.post('/forgot-password', async (req: Request, res: Response): Promise
 
     const limiterKey = `forgot:${cleanEmail}`;
     if (lockedMinutesRemaining(limiterKey) > 0) {
-      res.json(genericResponse);
+      console.log(`[ForgotPassword] ${maskEmail(cleanEmail)}: throttled (too many requests)`);
+      res.status(429).json({
+        success: false,
+        message: 'Too many reset requests for this email. Wait 15 minutes, check your Spam/Promotions folder, or ask your director to send you a reset link.',
+      });
       return;
     }
     recordFailure(limiterKey); // throttle reset-email spam: max 5 per 15 minutes per address
 
     const [rows]: any = await pool.query(
-      "SELECT id, name, email FROM employees WHERE LOWER(email) = ? AND status = 'ACTIVE' LIMIT 1",
+      "SELECT id, name, email FROM employees WHERE LOWER(TRIM(email)) = ? AND status = 'ACTIVE' LIMIT 1",
       [cleanEmail]
     );
     if (!rows || rows.length === 0) {
+      console.log(`[ForgotPassword] ${maskEmail(cleanEmail)}: no active account with this email — nothing sent`);
       res.json(genericResponse);
       return;
     }
 
     const user = rows[0];
-    const resetToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(resetToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
-
-    await pool.query(
-      'UPDATE password_reset_tokens SET used = 1 WHERE employee_id = ? AND used = 0',
-      [user.id]
-    );
-    await pool.query(
-      'INSERT INTO password_reset_tokens (id, employee_id, token_hash, expires_at) VALUES (?, ?, ?, ?)',
-      [`prt-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`, user.id, tokenHash, expiresAt]
-    );
-
-    // Never build links from the request Origin header (attacker-controlled) — use configured URL only
-    const frontendUrl = (process.env.FRONTEND_URL || 'https://hrms.thrmuniverse.in').replace(/\/+$/, '');
-    const resetLink = `${frontendUrl}?action=reset-password&token=${resetToken}`;
-
-    await sendPasswordResetEmail(user.email, user.name, resetLink);
+    // Link points to the site the request came from (if it is ours), never to an old domain
+    const resetLink = await createResetLink(user.id, 1, req);
+    try {
+      await sendPasswordResetEmail(user.email, user.name, resetLink);
+      console.log(`[ForgotPassword] ${maskEmail(cleanEmail)}: reset email handed to the mail server`);
+    } catch (mailErr: any) {
+      console.error(`[ForgotPassword] ${maskEmail(cleanEmail)}: sending failed:`, mailErr?.message || mailErr);
+      res.status(502).json({
+        success: false,
+        message: 'We could not send the reset email right now. Please ask your company director to send you a reset link.',
+      });
+      return;
+    }
     res.json(genericResponse);
   } catch (err: any) {
     console.error('Forgot password error:', err);

@@ -41,6 +41,7 @@ import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAt
 import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
 import { CorrectionsPanel } from '../../components/attendance/CorrectionsPanel';
 import { HolidaysPanel } from '../../components/attendance/HolidaysPanel';
+import { AccountAccessCard } from '../../components/attendance/AccountAccessCard';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
@@ -2453,6 +2454,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </button>
                   )}
                 </div>
+
+                {/* Account access: password-reset link + email delivery history */}
+                <AccountAccessCard
+                  key={selectedEmployee.id}
+                  employeeId={selectedEmployee.id}
+                  employeeName={selectedEmployee.name}
+                  email={(selectedEmployee as any).email}
+                />
 
                 {/* Offboarding / Danger Zone (Fired or Resigned) */}
                 <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

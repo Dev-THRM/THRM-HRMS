@@ -1,4 +1,43 @@
 import nodemailer from 'nodemailer';
+import { pool, getDbStatus } from '../config/db';
+
+/**
+ * Sends an email and records the outcome in email_log (sent / failed + mail-server response),
+ * so directors can check whether a reset or approval email actually left the server.
+ */
+async function deliver(kind: string, transporter: ReturnType<typeof getTransporter>, mailOptions: Parameters<ReturnType<typeof getTransporter>['sendMail']>[0]): Promise<void> {
+  const to = String(mailOptions.to || '');
+  const subject = String(mailOptions.subject || '').slice(0, 200);
+  const log = async (status: string, detail: string | null, messageId: string | null) => {
+    if (!getDbStatus()) return;
+    await pool
+      .query(
+        'INSERT INTO email_log (id, kind, recipient, subject, status, detail, message_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          `mail-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          kind,
+          to.toLowerCase().slice(0, 190),
+          subject,
+          status,
+          detail ? detail.slice(0, 500) : null,
+          messageId ? messageId.slice(0, 190) : null,
+        ]
+      )
+      .catch((e) => console.warn('email_log write failed:', e?.message));
+  };
+  try {
+    const info: any = await transporter.sendMail(mailOptions);
+    const accepted = Array.isArray(info?.accepted) ? info.accepted.length : 0;
+    const rejected = Array.isArray(info?.rejected) ? info.rejected.length : 0;
+    const detail = `${info?.response || 'accepted'}${rejected ? ` · rejected: ${info.rejected.join(', ')}` : ''}`;
+    console.log(`✉️ [Mailer] ${kind} → ${to}: ${accepted ? 'accepted' : 'not accepted'} (${info?.messageId || 'no id'})`);
+    await log(accepted && !rejected ? 'SENT' : 'REJECTED', detail, info?.messageId || null);
+  } catch (err: any) {
+    console.error(`❌ [Mailer] ${kind} → ${to} failed:`, err?.message || err);
+    await log('FAILED', String(err?.response || err?.message || err), null);
+    throw err;
+  }
+}
 
 /**
  * Returns a nodemailer transporter using current environment variables.
@@ -48,6 +87,8 @@ export async function sendPasswordResetEmail(
     from: `"THRM HRMS" <${from}>`,
     to: toEmail,
     subject: 'Reset Your THRM HRMS Password',
+    // Plain-text alternative: HTML-only emails are more likely to be filtered as spam
+    text: `Hi ${employeeName},\n\nWe received a request to reset your THRM HRMS password. Open this link to choose a new password (valid for 1 hour):\n\n${resetLink}\n\nIf you did not request this, you can ignore this email.\n\nTHRM HRMS`,
     html: `
 <!DOCTYPE html>
 <html>
@@ -112,7 +153,7 @@ export async function sendPasswordResetEmail(
     `.trim(),
   };
 
-  await transporter.sendMail(mailOptions);
+  await deliver('PASSWORD_RESET', transporter, mailOptions);
 }
 
 export interface EmployeeOnboardingEmailParams {
@@ -343,7 +384,7 @@ export async function sendDirectorApprovalEmail(
       `.trim(),
     };
 
-    await transporter.sendMail(mailOptions);
+    await deliver('DIRECTOR_APPROVAL', transporter, mailOptions);
     console.log(`✅ [Mailer] Director approval email sent to ${directorEmail} for ${params.employeeName}`);
     return true;
   } catch (emailErr: any) {
@@ -490,7 +531,21 @@ export async function sendEmployeeOnboardingEmail(
     `.trim(),
   };
 
-  await transporter.sendMail(mailOptions);
+  await deliver('ONBOARDING', transporter, mailOptions);
 }
 
 
+
+/** Explains a mail-server error in plain words (e.g. wrong app password). */
+export function describeMailError(err: any): string {
+  const msg = String(err?.message || err || '');
+  const code = String(err?.code || '');
+  if (/not configured/i.test(msg)) return 'email is not set up on the server';
+  if (code === 'EAUTH' || /535|Invalid login|Username and Password not accepted/i.test(msg)) {
+    return 'the mail server rejected the login (check SMTP_USER / SMTP_PASS)';
+  }
+  if (/ETIMEDOUT|ECONNECTION|ESOCKET|ECONNREFUSED|ENOTFOUND|timeout/i.test(`${code} ${msg}`)) {
+    return 'could not connect to the mail server';
+  }
+  return msg || 'unknown email error';
+}
