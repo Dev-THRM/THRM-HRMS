@@ -896,6 +896,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
             </div>
 
+            {/* Forgot-a-punch link: inside the main card so it is visible on phones without scrolling */}
+            <button
+              type="button"
+              onClick={() => setShowCorrection(true)}
+              className="mt-4 mb-3 mx-auto flex items-center gap-1.5 px-4 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold cursor-pointer"
+            >
+              <Clock className="w-3.5 h-3.5" />
+              Forgot to punch? Request a correction
+            </button>
+
             {/* Bottom Shift Info */}
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-medium">
               <span className="flex items-center gap-1.5">
