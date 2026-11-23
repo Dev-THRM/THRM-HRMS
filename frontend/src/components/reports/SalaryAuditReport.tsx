@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Download, Search, RefreshCw, AlertTriangle, Wallet } from 'lucide-react';
 import { API_BASE } from '../../config/api';
 import { SalarySettingsPanel } from './SalarySettingsPanel';
+import { TimelineEditorModal } from '../attendance/TimelineEditorModal';
 
 interface SalaryResult {
   monthlyGross: number;
@@ -59,6 +60,7 @@ interface EmployeeReport {
     calendarDays: number;
     workingDays: number;
     weekOffs: number;
+    holidays?: number;
     presentDays: number;
     officeDays: number;
     wfhDays: number;
@@ -166,6 +168,7 @@ export const SalaryAuditReport: React.FC = () => {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [showSalarySetup, setShowSalarySetup] = useState(false);
+  const [editingDay, setEditingDay] = useState<{ employeeId: string; employeeName: string; date: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -505,6 +508,7 @@ export const SalaryAuditReport: React.FC = () => {
                                 <th className="text-right px-2 py-2 font-bold">Extra</th>
                                 <th className="text-right px-2 py-2 font-bold">Short</th>
                                 <th className="text-left px-3 py-2 font-bold">Notes</th>
+                                <th className="px-2 py-2"></th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
@@ -525,6 +529,20 @@ export const SalaryAuditReport: React.FC = () => {
                                   <td className="px-2 py-1.5 text-right tabular-nums text-teal-700">{d.extraMinutes ? hm(d.extraMinutes) : '—'}</td>
                                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{d.shortMinutes ? hm(d.shortMinutes) : '—'}</td>
                                   <td className="px-3 py-1.5 text-amber-800">{d.flags.join(' · ')}</td>
+                                  <td className="px-2 py-1.5 text-right">
+                                    {data && d.date <= data.period.today && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setEditingDay({ employeeId: r.employee.id, employeeName: r.employee.name, date: d.date });
+                                        }}
+                                        className="px-2 py-1 rounded-md border border-slate-200 text-[10px] font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                                      >
+                                        Edit
+                                      </button>
+                                    )}
+                                  </td>
                                 </tr>
                               ))}
                             </tbody>
@@ -539,6 +557,16 @@ export const SalaryAuditReport: React.FC = () => {
           </tbody>
         </table>
       </div>
+
+      {editingDay && (
+        <TimelineEditorModal
+          employeeId={editingDay.employeeId}
+          employeeName={editingDay.employeeName}
+          date={editingDay.date}
+          onClose={() => setEditingDay(null)}
+          onSaved={() => void load()}
+        />
+      )}
 
       {showSalarySetup && <SalarySettingsPanel onClose={() => setShowSalarySetup(false)} onSaved={() => void load()} />}
 

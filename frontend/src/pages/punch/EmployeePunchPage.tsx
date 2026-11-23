@@ -25,6 +25,7 @@ import { calculateDistance, getCurrentGpsPosition, formatGpsError } from '../../
 import { companyService } from '../../services/companyService';
 import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
+import { CorrectionRequestModal } from '../../components/attendance/CorrectionRequestModal';
 import { API_BASE } from '../../config/api';
 
 interface EmployeePunchPageProps {
@@ -80,6 +81,20 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const [pendingAction, setPendingAction] = useState<'PUNCH_IN' | 'SWITCH_SHOOT' | 'LEFT_GEOFENCE' | null>(null);
   const [outsideNotice, setOutsideNotice] = useState<string | null>(null);
   const [isSubmittingReason, setIsSubmittingReason] = useState<boolean>(false);
+  const [showCorrection, setShowCorrection] = useState<boolean>(false);
+  const [holidayInfo, setHolidayInfo] = useState<{
+    today: { off: boolean; kind: string; name: string | null };
+    upcoming: { id: string; date: string; name: string }[];
+  } | null>(null);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/company/holidays`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (json?.success) setHolidayInfo({ today: json.today, upcoming: json.upcoming || [] });
+      })
+      .catch(() => {});
+  }, []);
   const geofenceSnoozeUntil = useRef<number>(0);
   const outsideStreak = useRef<number>(0);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState<number>(0);
@@ -869,6 +884,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Punch In Again</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCorrection(true)}
+                    className="text-[11px] text-slate-500 hover:text-teal-700 font-semibold cursor-pointer underline"
+                  >
+                    Wrong time recorded? Request a correction
+                  </button>
                 </div>
               )}
 
@@ -1061,14 +1083,48 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               )}
             </div>
 
-            {/* Demo Reset Card */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-3 flex items-center justify-between text-xs text-slate-500">
-              <span>Attendance shown is from the server</span>
+            {/* Holidays */}
+            {holidayInfo && (holidayInfo.today.off || holidayInfo.upcoming.length > 0) && (
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2 text-xs text-slate-600">
+                {holidayInfo.today.off && (
+                  <p className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 font-semibold">
+                    🎉 Today is {holidayInfo.today.kind === 'HOLIDAY' ? `a holiday — ${holidayInfo.today.name}` : `a week off`}. No punch needed; if you work, the hours count as extra.
+                  </p>
+                )}
+                {holidayInfo.upcoming.length > 0 && (
+                  <>
+                    <p className="font-semibold text-slate-800">Upcoming holidays</p>
+                    {holidayInfo.upcoming.map((h) => (
+                      <div key={h.id} className="flex items-center justify-between">
+                        <span className="text-slate-700">{h.name}</span>
+                        <span className="text-slate-500 tabular-nums">
+                          {new Date(`${h.date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
+                        </span>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Forgot a punch? */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2 text-xs text-slate-600">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-slate-800">Forgot to punch?</span>
+                <button
+                  onClick={resetTodayForDemo}
+                  className="text-teal-600 hover:text-teal-700 font-semibold cursor-pointer hover:underline"
+                >
+                  Refresh
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500">Missed a punch-out, break resume or shoot switch? Ask your directors to fix the time.</p>
               <button
-                onClick={resetTodayForDemo}
-                className="text-teal-600 hover:text-teal-700 font-semibold cursor-pointer hover:underline"
+                type="button"
+                onClick={() => setShowCorrection(true)}
+                className="w-full py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold cursor-pointer"
               >
-                Refresh
+                Request attendance correction
               </button>
             </div>
 
@@ -1251,6 +1307,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showCorrection && (
+        <CorrectionRequestModal employeeId={authenticatedEmployee.id} onClose={() => setShowCorrection(false)} />
       )}
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}

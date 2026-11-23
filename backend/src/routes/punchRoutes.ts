@@ -5,7 +5,10 @@ import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { handlePunch } from './punchHandler';
-import { requireAdmin, requireEmployeeAccess, optionalAuth, authCompanyId } from '../middleware/auth';
+import { decideCorrection } from './correctionRoutes';
+import { PUNCH_LABELS, TimelinePunch, fmt12 } from '../services/attendanceDay';
+import { requireAdmin, requireEmployeeAccess, optionalAuth, authCompanyId, getCompanyIdOfEmployee } from '../middleware/auth';
+import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
 import { applyApprovedLeaveToAttendance } from './companyRoutes';
 
 export const punchRouter = Router();
@@ -565,6 +568,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
 
       // Month boundaries
       const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+      const workCal = await loadWorkCalendar(await getCompanyIdOfEmployee(employeeId));
       const startDateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-01`;
       const endDateStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(daysInMonth).padStart(2, '0')}`;
       const todayStr = ist.dateStr;
@@ -646,7 +650,8 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         const dayOfWeek = dateObj.getUTCDay(); // 0 = Sun, 1 = Mon, ..., 6 = Sat
         const dayNamesShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
         const dayOfWeekShort = dayNamesShort[dayOfWeek];
-        const isSunday = dayOfWeek === 0;
+        const offDay = classifyDay(workCal, dateStr);
+        const isSunday = offDay.off; // weekly off or company holiday
 
         const isToday = dateStr === todayStr;
         const isPast = dateStr < todayStr;
@@ -656,7 +661,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         const dayPunches = punchesByDate.get(dateStr) || [];
 
         // Check if on leave
-        const matchingLeave = (leaves || []).find((l: any) => dateStr >= l.startDate && dateStr <= l.endDate);
+        const matchingLeave = isSunday ? undefined : (leaves || []).find((l: any) => dateStr >= l.startDate && dateStr <= l.endDate);
 
         let status: 'PRESENT' | 'ABSENT' | 'ON_LEAVE' | 'HALF_DAY' | 'WEEK_OFF' | 'SHOOT' | 'UPCOMING' = 'UPCOMING';
         let statusBadgeLabel = 'Upcoming';
@@ -688,7 +693,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         }
 
         // Late if first check-in is after shift start + tier grace period - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
-        if (!isDirectorUser && firstCheckIn) {
+        if (!isDirectorUser && firstCheckIn && !isSunday) {
           const firstInPunch = dayPunches.find((p: any) => p.type === 'IN' || p.type === 'SHOOT_START');
           let checkInMins: number | null = null;
           if (rec?.first_check_in) {
@@ -764,7 +769,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
           }
         } else if (isSunday) {
           status = 'WEEK_OFF';
-          statusBadgeLabel = 'Week Off';
+          statusBadgeLabel = offDay.kind === 'HOLIDAY' ? `Holiday — ${offDay.name}` : 'Week Off';
           weekOffs++;
         } else if (isPast) {
           status = 'ABSENT';
@@ -904,6 +909,7 @@ const APPROVAL_TYPE_LABELS: Record<string, string> = {
   OUTSIDE_GEOFENCE: 'Punch outside office geofence',
   GPS_UNAVAILABLE: 'Punch without GPS location',
   LEAVE: 'Leave request',
+  CORRECTION: 'Attendance correction',
 };
 
 function renderApprovalPage(opts: { title: string; tone: 'ok' | 'bad' | 'neutral'; bodyHtml: string }): string {
@@ -927,7 +933,7 @@ button{flex:1;min-width:140px;border:0;border-radius:12px;padding:14px;font-size
 }
 
 interface ApprovalTarget {
-  kind: 'attendance' | 'leave';
+  kind: 'attendance' | 'leave' | 'correction';
   id: string;
   employeeId: string;
   employeeName: string;
@@ -989,10 +995,38 @@ async function findApprovalTarget(token: string): Promise<ApprovalTarget | null>
       details: `${l.is_half_day ? 'Half day' : String(l.leave_type || '').toLowerCase()} leave${l.reason ? ` — ${l.reason}` : ''}`,
     };
   }
+
+  const [corrRows]: any = await pool.query(
+    `SELECT c.id, c.employee_id, c.status, c.reason, c.punches_json, DATE_FORMAT(c.work_date, '%a, %d %b %Y') AS d,
+            e.name, e.employee_code, e.company_id
+     FROM attendance_corrections c JOIN employees e ON c.employee_id = e.id
+     WHERE c.approval_token = ? LIMIT 1`,
+    [token]
+  );
+  if (corrRows && corrRows.length > 0) {
+    const c = corrRows[0];
+    const proposed: TimelinePunch[] = JSON.parse(c.punches_json || '[]');
+    return {
+      kind: 'correction',
+      id: c.id,
+      employeeId: c.employee_id,
+      employeeName: c.name,
+      employeeCode: c.employee_code,
+      companyId: c.company_id,
+      approvalType: 'CORRECTION',
+      currentStatus: c.status || 'PENDING',
+      dateLabel: c.d,
+      details: `${proposed.map((p) => `${PUNCH_LABELS[p.type]} ${fmt12(p.time)}`).join(', ')} — ${c.reason}`,
+    };
+  }
   return null;
 }
 
-async function applyDecision(target: ApprovalTarget, approve: boolean, approverName: string): Promise<void> {
+async function applyDecision(target: ApprovalTarget, approve: boolean, approverName: string, approverId?: string | null): Promise<void> {
+  if (target.kind === 'correction') {
+    await decideCorrection(target.id, approve, { id: approverId || null, name: approverName });
+    return;
+  }
   if (target.kind === 'leave') {
     await pool.query('UPDATE employee_leaves SET status = ?, approved_by = ?, approved_at = NOW() WHERE id = ?', [
       approve ? 'APPROVED' : 'REJECTED',
@@ -1151,7 +1185,12 @@ punchRouter.post('/approval/:token', optionalAuth, async (req: Request, res: Res
     }
 
     const approverName = authUser?.name ? `Director (${authUser.name})` : 'Director (via email)';
-    await applyDecision(target, approve, approverName);
+    try {
+      await applyDecision(target, approve, approverName, authUser?.id || null);
+    } catch (e: any) {
+      if (typeof e?.status === 'number') return fail(e.status, 'Could not apply', e.message);
+      throw e;
+    }
 
     const verb = approve ? 'approved' : 'rejected';
     if (wantsHtml) {
@@ -1171,7 +1210,7 @@ punchRouter.post('/approval/:token', optionalAuth, async (req: Request, res: Res
       success: true,
       action: approve ? 'APPROVE' : 'REJECT',
       status: approve ? 'APPROVED' : 'REJECTED',
-      message: `${target.kind === 'leave' ? 'Leave request' : 'Attendance request'} ${verb}.`,
+      message: `${target.kind === 'leave' ? 'Leave request' : target.kind === 'correction' ? 'Correction' : 'Attendance request'} ${verb}.`,
     });
   } catch (err: any) {
     console.error('Post approval error:', err);
@@ -1210,11 +1249,19 @@ punchRouter.get('/pending-approvals', requireAdmin, async (req: Request, res: Re
       [companyId]
     );
 
+    const [corrCount]: any = await pool.query(
+      `SELECT COUNT(*) AS n FROM attendance_corrections c JOIN employees e ON e.id = c.employee_id
+       WHERE c.status = 'PENDING' AND e.company_id = ?`,
+      [companyId]
+    );
+    const pendingCorrections = Number(corrCount?.[0]?.n) || 0;
+
     res.json({
       success: true,
       attendance: attRows || [],
       leaves: leaveRows || [],
-      totalPending: (attRows?.length || 0) + (leaveRows?.length || 0),
+      pendingCorrections,
+      totalPending: (attRows?.length || 0) + (leaveRows?.length || 0) + pendingCorrections,
     });
   } catch (err: any) {
     console.error('Get pending approvals error:', err);

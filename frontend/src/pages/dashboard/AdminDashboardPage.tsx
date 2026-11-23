@@ -25,6 +25,8 @@ import {
   Coffee,
   Clapperboard,
   FileBarChart,
+  Wrench,
+  CalendarHeart,
 } from 'lucide-react';
 import {
   companyService,
@@ -37,6 +39,8 @@ import type { AuthenticatedEmployee } from '../../services/authService';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
 import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
+import { CorrectionsPanel } from '../../components/attendance/CorrectionsPanel';
+import { HolidaysPanel } from '../../components/attendance/HolidaysPanel';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
@@ -66,7 +70,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   });
   const [roster, setRoster] = useState<EmployeeRosterItem[]>([]);
   const [leaves, setLeaves] = useState<CompanyLeaveRecord[]>([]);
-  const [pendingApprovals, setPendingApprovals] = useState<{ attendance: any[]; leaves: any[]; totalPending: number }>({
+  const [pendingApprovals, setPendingApprovals] = useState<{ attendance: any[]; leaves: any[]; totalPending: number; pendingCorrections?: number }>({
     attendance: [],
     leaves: [],
     totalPending: 0,
@@ -75,7 +79,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'reports' | 'personal'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'corrections' | 'reports' | 'holidays' | 'personal'>('roster');
+  const [dayOff, setDayOff] = useState<{ off: boolean; kind: string; name: string | null } | null>(null);
 
   // Search & Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -166,6 +171,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       if (overviewRes.success && overviewRes.kpi && overviewRes.roster) {
         setKpi(overviewRes.kpi);
         setRoster(overviewRes.roster);
+        setDayOff((overviewRes as any).dayOff || null);
         if (overviewRes.selectedDate) {
           setSelectedDate(overviewRes.selectedDate);
         }
@@ -181,6 +187,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           attendance: pendingRes.attendance || [],
           leaves: pendingRes.leaves || [],
           totalPending: pendingRes.totalPending || 0,
+          pendingCorrections: pendingRes.pendingCorrections || 0,
         });
       }
     } catch (err) {
@@ -633,6 +640,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 w-full space-y-4 sm:space-y-6">
 
         {/* PENDING DIRECTOR APPROVALS BANNER / ACTIONS */}
+        {dayOff?.off && (
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-center gap-3 text-sm text-rose-900">
+            <CalendarHeart className="w-5 h-5 text-rose-500 shrink-0" />
+            <span>
+              <strong>{dayOff.kind === 'HOLIDAY' ? `Holiday — ${dayOff.name}` : dayOff.name || 'Week off'}.</strong> Nobody is marked absent or late on this day; anyone who
+              works gets the hours as extra.
+            </span>
+          </div>
+        )}
+
         {pendingApprovals.totalPending > 0 && (
           <div className="bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-amber-500/10 border border-amber-300 rounded-2xl p-4 sm:p-5 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
@@ -645,8 +662,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     Director Authorizations Required ({pendingApprovals.totalPending})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Out-of-office punches (Shoot / WFH) and leave requests awaiting your approval
+                    Out-of-office punches (Shoot / WFH), leave requests and attendance corrections awaiting your approval
                   </p>
+                  {(pendingApprovals.pendingCorrections || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('corrections')}
+                      className="mt-1 text-xs font-bold text-amber-800 underline cursor-pointer"
+                    >
+                      {pendingApprovals.pendingCorrections} attendance correction request(s) — review in the Corrections tab
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -1140,6 +1166,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => setActiveTab('corrections')}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'corrections'
+                    ? 'border-[#0D9488] text-teal-700 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Wrench className="w-4 h-4 text-amber-600" />
+                <span>Corrections</span>
+                {(pendingApprovals.pendingCorrections || 0) > 0 && (
+                  <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                    {pendingApprovals.pendingCorrections}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('reports')}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'reports'
@@ -1150,6 +1194,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <FileBarChart className="w-4 h-4 text-teal-600" />
                 <span className="hidden sm:inline">Salary Audit</span>
                 <span className="sm:hidden">Audit</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('holidays')}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'holidays'
+                    ? 'border-[#0D9488] text-teal-700 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <CalendarHeart className="w-4 h-4 text-rose-500" />
+                <span>Holidays</span>
               </button>
 
               <button
@@ -1994,7 +2051,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 6.5 TAB 4: MY PERSONAL ATTENDANCE CALENDAR (DIRECTOR PERSONAL VIEW) */}
+          {activeTab === 'corrections' && <CorrectionsPanel onChanged={() => loadDashboardData(false)} />}
+
           {activeTab === 'reports' && <SalaryAuditReport />}
+
+          {activeTab === 'holidays' && <HolidaysPanel />}
 
           {activeTab === 'personal' && (
             <div className="p-3 sm:p-6 bg-slate-950/5">

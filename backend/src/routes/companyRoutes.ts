@@ -3,7 +3,8 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { signAuthToken } from '../config/jwt';
-import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess } from '../middleware/auth';
+import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess, getCompanyIdOfEmployee } from '../middleware/auth';
+import { loadWorkCalendar, classifyDay, classifyCompanyDay } from '../services/workCalendar';
 import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
 import { sendEmployeeOnboardingEmail } from '../utils/mailer';
 import { notifyDirectors } from '../utils/directors';
@@ -2188,6 +2189,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       res.json({
         success: true,
         selectedDate: targetDate,
+        dayOff: await classifyCompanyDay(resolvedCompanyId, targetDate),
         isToday: isViewingToday,
         availableDates,
         kpi: {
@@ -2306,8 +2308,10 @@ export async function applyApprovedLeaveToAttendance(
   approvedBy: string
 ): Promise<void> {
   const attStatus = isHalfDay ? 'HALF_DAY' : 'ON_LEAVE';
+  const cal = await loadWorkCalendar(await getCompanyIdOfEmployee(employeeId), startDate, endDate);
   for (const day of eachDate(startDate, endDate)) {
-    if (!isHalfDay && new Date(`${day}T00:00:00Z`).getUTCDay() === 0) continue;
+    // Weekly offs and company holidays are already paid days off — leave does not use them up
+    if (classifyDay(cal, day).off) continue;
     await pool.query(
       `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
        VALUES (?, ?, ?, ?, 'APPROVED', ?, NOW())
@@ -2361,8 +2365,15 @@ companyRouter.post('/leaves/record', async (req: Request, res: Response): Promis
 
     const halfDay = Boolean(isHalfDay) || leaveType === 'HALF_DAY';
     const finalType = LEAVE_TYPES.includes(String(leaveType)) ? String(leaveType) : halfDay ? 'HALF_DAY' : 'CASUAL';
-    const calendarDays = eachDate(String(startDate), finalEndDate).length;
-    const finalDaysCount = halfDay ? 0.5 : Math.max(0.5, Number(daysCount) || calendarDays || 1);
+    // Leave only uses up working days: weekly offs and company holidays in the range are not counted
+    void daysCount;
+    const leaveCal = await loadWorkCalendar(emp.company_id || authCompanyId(req), String(startDate), finalEndDate);
+    const workingDaysInRange = eachDate(String(startDate), finalEndDate).filter((d) => !classifyDay(leaveCal, d).off).length;
+    if (workingDaysInRange === 0) {
+      res.status(400).json({ success: false, message: 'Every selected day is already a holiday or week off — no leave needed.' });
+      return;
+    }
+    const finalDaysCount = halfDay ? 0.5 : workingDaysInRange;
 
     // Only directors/admins may record a leave as already approved (and never for their own request by accident:
     // a director recording their own leave is auto-approved, which matches the director exemption policy).

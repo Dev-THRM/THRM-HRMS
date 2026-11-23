@@ -5,6 +5,7 @@ import { calculateDistanceMeters } from '../utils/geo';
 import { getEmployeePolicySettings, verifyEmployeeDevicePolicy, EffectivePolicySettings } from '../utils/policy';
 import { getISTDate } from '../utils/timeUtils';
 import { notifyDirectors } from '../utils/directors';
+import { classifyCompanyDay } from '../services/workCalendar';
 
 /**
  * POST /api/attendance/punch
@@ -25,9 +26,9 @@ const PUNCH_TYPES: PunchType[] = ['IN', 'OUT', 'BREAK_START', 'BREAK_END', 'SHOO
 const WORKING_TYPES = ['IN', 'BREAK_END', 'SHOOT_START', 'SHOOT_END'];
 
 /** First check-in at or after this time (non-directors, office/WFH) is a second-half half day. */
-const HALF_DAY_ARRIVAL_CUTOFF_MINS = 13 * 60;
+export const HALF_DAY_ARRIVAL_CUTOFF_MINS = 13 * 60;
 
-const toMins = (t: string | null | undefined): number | null => {
+export const toMins = (t: string | null | undefined): number | null => {
   if (!t) return null;
   const [h, m] = String(t).split(':').map(Number);
   if (isNaN(h) || isNaN(m)) return null;
@@ -77,7 +78,7 @@ function deriveState(punches: DayPunch[]) {
   };
 }
 
-function arrivalStatus(opts: {
+export function arrivalStatus(opts: {
   isDirector: boolean;
   hasHalfDayLeave: boolean;
   mode: 'OFFICE' | 'WFH' | 'SHOOT';
@@ -125,6 +126,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const employeeId: string = emp.id;
     const policy = await getEmployeePolicySettings(employeeId);
     const isDirector = authUser.role === 'ADMIN' || policy.isDirector;
+    const offDay = await classifyCompanyDay(emp.company_id, getISTDate().dateStr);
 
     const { dateStr, timeStr24, timeStr12 } = getISTDate();
     const nowMins = toMins(timeStr24)!;
@@ -356,7 +358,8 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       const checkInMins = isFirstInToday ? nowMins : toMins(record?.first_check_in) ?? nowMins;
       const firstMode =
         isFirstInToday ? mode : state.firstIn?.workMode === 'SHOOT' ? 'SHOOT' : state.firstIn?.workMode === 'WFH' ? 'WFH' : 'OFFICE';
-      const status = arrivalStatus({ isDirector, hasHalfDayLeave, mode: firstMode as any, checkInMins, policy });
+      // On a weekly off / company holiday there is no late or half-day rule
+      const status = arrivalStatus({ isDirector: isDirector || offDay.off, hasHalfDayLeave, mode: firstMode as any, checkInMins, policy });
       const recordMode = mode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
 
       if (isFirstInToday) {
@@ -468,7 +471,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
 
       let status = record?.status || 'PRESENT';
       const rejected = record?.approval_status === 'REJECTED';
-      if (!isDirector && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
+      if (!isDirector && !offDay.off && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
         if (totalWork < policy.minHalfDayHours * 60) status = 'ABSENT';
         else if (totalWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
       }

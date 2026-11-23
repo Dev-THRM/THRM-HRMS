@@ -3,6 +3,7 @@ import { pool, getDbStatus } from '../config/db';
 import { requireAdmin, authCompanyId, requireEmployeeAccess } from '../middleware/auth';
 import { getEmployeePolicySettings } from '../utils/policy';
 import { getISTDate } from '../utils/timeUtils';
+import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
 
 /**
  * Salary-audit attendance reports for directors / company admins.
@@ -146,6 +147,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
 
     // Salary configuration
     const payroll = await loadPayrollSettings(companyId);
+    const workCal = await loadWorkCalendar(companyId, from, to);
     const salaryByEmp = new Map<string, any>();
     if (empIds.length > 0) {
       const [salRows]: any = await pool
@@ -191,6 +193,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         calendarDays: dates.length,
         workingDays: 0,
         weekOffs: 0,
+        holidays: 0,
         presentDays: 0,
         officeDays: 0,
         wfhDays: 0,
@@ -222,7 +225,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       for (const date of dates) {
         const weekdayIdx = new Date(`${date}T00:00:00Z`).getUTCDay();
         const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekdayIdx];
-        const isSunday = weekdayIdx === 0;
+        const offDay = classifyDay(workCal, date);
+        const isOffDay = offDay.off; // any paid day off: weekly off or declared holiday
         const isFuture = date > today;
         const beforeJoining = Boolean(explicitJoin && date < explicitJoin);
         const notTrackedYet = !beforeJoining && Boolean(addedOn && date < addedOn);
@@ -264,16 +268,17 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           continue;
         }
 
-        if (isSunday && !worked) {
+        if (isOffDay && !worked) {
           day.status = 'WEEK_OFF';
-          day.label = 'Week off';
-          s.weekOffs++;
+          day.label = offDay.kind === 'HOLIDAY' ? `Holiday — ${offDay.name}` : offDay.name || 'Week off';
+          if (offDay.kind === 'HOLIDAY') s.holidays++;
+          else s.weekOffs++;
           days.push(day);
           continue;
         }
 
         // Working days run up to yesterday, plus today once the employee has punched in
-        if (!isSunday && (date < today || (date === today && worked))) s.workingDays++;
+        if (!isOffDay && (date < today || (date === today && worked))) s.workingDays++;
 
         // ── Approved full-day leave without any work ──
         if (approvedLeave && !leaveIsHalf && !worked) {
@@ -371,9 +376,9 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           else if (isField) s.fieldDays++;
           else s.officeDays++;
         }
-        if (isSunday) {
+        if (isOffDay) {
           s.weekOffWorkedDays++;
-          day.flags.push('Worked on week off');
+          day.flags.push(offDay.kind === 'HOLIDAY' ? `Worked on holiday (${offDay.name})` : 'Worked on week off');
         }
 
         const countsAsWorkDay = day.status !== 'ABSENT';
@@ -381,13 +386,13 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           s.missedPunchOuts++;
           day.flags.push('No punch-out — hours not counted');
         }
-        if (countsAsWorkDay && !isDirector && !isSunday && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && !isWfh) {
+        if (countsAsWorkDay && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && !isWfh) {
           day.lateMinutes = checkInMins - shiftStart;
           s.lateArrivals++;
           s.lateMinutes += day.lateMinutes;
           day.flags.push(`Late by ${day.lateMinutes}m`);
         }
-        if (countsAsWorkDay && !isDirector && !isSunday && day.status !== 'HALF_DAY' && finished && checkOutMins! < shiftEnd) {
+        if (countsAsWorkDay && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && finished && checkOutMins! < shiftEnd) {
           day.earlyLeaveMinutes = shiftEnd - checkOutMins!;
           s.earlyLeaves++;
           s.earlyLeaveMinutes += day.earlyLeaveMinutes;
@@ -396,7 +401,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
 
         // Extra hours: time beyond the full-day requirement on completed days (whole day on a week off)
         if (finished && countsAsWorkDay) {
-          const expected = isSunday ? 0 : day.status === 'HALF_DAY' ? halfDayMins : fullDayMins;
+          const expected = isOffDay ? 0 : day.status === 'HALF_DAY' ? halfDayMins : fullDayMins;
           s.expectedMinutes += expected;
           if (workMins > expected) {
             day.extraMinutes = workMins - expected;
@@ -432,7 +437,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         const basisDays = payroll.dayBasis === 'CALENDAR' ? dates.length : Number(payroll.dayBasis);
         const perDay = gross / basisDays;
         const perHour = perDay / (policy.minFullDayHours || 8);
-        const beforeJoining = days.filter((d) => d.label === 'Before joining' && (payroll.dayBasis !== '26' || d.weekday !== 'Sun')).length;
+        const beforeJoining = days.filter((d) => d.label === 'Before joining' && (payroll.dayBasis !== '26' || !classifyDay(workCal, d.date).off)).length;
         const latePenaltyDays =
           !isDirector && payroll.lateMarksPerHalfDay > 0 ? Math.floor(s.lateArrivals / payroll.lateMarksPerHalfDay) * 0.5 : 0;
         const unpaidDays = s.lopDays + latePenaltyDays + beforeJoining;
@@ -505,7 +510,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           payroll.lateMarksPerHalfDay > 0 ? ` (every ${payroll.lateMarksPerHalfDay} late arrivals adds a half-day cut)` : ''
         }; overtime ${payroll.overtimeEnabled ? `paid at ${payroll.overtimeMultiplier}× the hourly rate (not for directors)` : 'is not paid'}.`,
         'For the current month, pay is an estimate: only days up to today can be deducted.',
-        'Sundays are week offs. Company holidays are not configured yet, so they appear as absent days.',
+        'Weekly offs and company holidays (set by directors in Holidays) are paid days off; work on them counts entirely as extra hours.',
         'Extra hours = time worked beyond the full-day requirement on completed days (all hours on a worked week off).',
         'Payable days = days in the period up to today, minus loss-of-pay (absent, unpaid leave, half of each unpaid half day).',
         'Days with no punch-out are not counted towards hours until corrected.',

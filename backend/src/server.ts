@@ -6,6 +6,8 @@ import { authRouter } from './routes/authRoutes';
 import { punchRouter } from './routes/punchRoutes';
 import { companyRouter } from './routes/companyRoutes';
 import { reportRouter } from './routes/reportRoutes';
+import { correctionRouter } from './routes/correctionRoutes';
+import { holidayRouter } from './routes/holidayRoutes';
 import { requireAuth } from './middleware/auth';
 
 dotenv.config();
@@ -70,8 +72,10 @@ app.use('/api', (req: Request, res: Response, next: NextFunction) => {
 
 // API Routes
 app.use('/api/auth', authRouter);
+app.use('/api/attendance', correctionRouter);
 app.use('/api/attendance', punchRouter);
 app.use('/api/company/reports', reportRouter);
+app.use('/api/company/holidays', holidayRouter);
 app.use('/api/company', companyRouter);
 
 // Healthcheck Route

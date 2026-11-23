@@ -86,6 +86,66 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN longitude DECIMAL(11, 8) NULL').catch(() => {});
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN distance_from_office_meters DECIMAL(10, 2) NULL').catch(() => {});
 
+    // Schema: company holiday calendar + weekly offs (managed by directors)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS company_holidays (
+        id VARCHAR(40) PRIMARY KEY,
+        company_id VARCHAR(36) NOT NULL,
+        holiday_date DATE NOT NULL,
+        name VARCHAR(120) NOT NULL,
+        created_by VARCHAR(150) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_company_holiday (company_id, holiday_date)
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('company_holidays migration:', e?.message));
+    await connection.query("ALTER TABLE company_settings ADD COLUMN weekly_off_days VARCHAR(20) DEFAULT '0'").catch(() => {});
+    await connection.query('ALTER TABLE company_settings ADD COLUMN second_fourth_saturday_off TINYINT(1) DEFAULT 0').catch(() => {});
+
+    // Schema: attendance correction requests (missed punch-in/out, break resume, shoot switches)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS attendance_corrections (
+        id VARCHAR(40) PRIMARY KEY,
+        company_id VARCHAR(36) NULL,
+        employee_id VARCHAR(36) NOT NULL,
+        work_date DATE NOT NULL,
+        punches_json TEXT NOT NULL,
+        reason VARCHAR(500) NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+        approval_token VARCHAR(100) NULL,
+        decided_by VARCHAR(150) NULL,
+        decided_at TIMESTAMP NULL,
+        decision_note VARCHAR(500) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_corr_emp_date (employee_id, work_date),
+        INDEX idx_corr_company_status (company_id, status),
+        INDEX idx_corr_token (approval_token),
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('attendance_corrections migration:', e?.message));
+
+    // Schema: audit trail of every manual change to an employee's attendance timeline
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS attendance_audit_log (
+        id VARCHAR(40) PRIMARY KEY,
+        company_id VARCHAR(36) NULL,
+        employee_id VARCHAR(36) NOT NULL,
+        work_date DATE NOT NULL,
+        action VARCHAR(30) NOT NULL,
+        actor_id VARCHAR(36) NULL,
+        actor_name VARCHAR(150) NULL,
+        note VARCHAR(500) NULL,
+        before_json TEXT NULL,
+        after_json TEXT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_audit_emp_date (employee_id, work_date),
+        INDEX idx_audit_company (company_id)
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('attendance_audit_log migration:', e?.message));
+
+    // Schema: where a punch came from (device punch, approved correction, director edit)
+    await connection.query("ALTER TABLE attendance_punches ADD COLUMN source VARCHAR(20) DEFAULT 'DEVICE'").catch(() => {});
+    await connection.query('ALTER TABLE attendance_punches ADD COLUMN edited_by VARCHAR(150) NULL').catch(() => {});
+
     // Schema: salary configuration (directors only)
     await connection.query(`
       CREATE TABLE IF NOT EXISTS employee_salaries (
