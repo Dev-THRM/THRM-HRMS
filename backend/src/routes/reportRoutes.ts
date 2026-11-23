@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { pool, getDbStatus } from '../config/db';
-import { requireAdmin, authCompanyId } from '../middleware/auth';
+import { requireAdmin, authCompanyId, requireEmployeeAccess } from '../middleware/auth';
 import { getEmployeePolicySettings } from '../utils/policy';
 import { getISTDate } from '../utils/timeUtils';
 
@@ -106,7 +106,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
     to = dates[dates.length - 1];
 
     const [employees]: any = await pool.query(
-      `SELECT id, employee_code, name, email, department, designation, policy_tier_code, role, created_at
+      `SELECT id, employee_code, name, email, department, designation, policy_tier_code, role,
+              DATE_FORMAT(created_at, '%Y-%m-%d') AS created_on
        FROM employees
        WHERE company_id = ? AND IFNULL(status, 'ACTIVE') = 'ACTIVE'
        ORDER BY name ASC`,
@@ -143,6 +144,16 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       }
     }
 
+    // Salary configuration
+    const payroll = await loadPayrollSettings(companyId);
+    const salaryByEmp = new Map<string, any>();
+    if (empIds.length > 0) {
+      const [salRows]: any = await pool
+        .query("SELECT *, DATE_FORMAT(joining_date, '%Y-%m-%d') AS joining_on FROM employee_salaries WHERE employee_id IN (?)", [empIds])
+        .catch(() => [[]]);
+      for (const r of salRows || []) salaryByEmp.set(r.employee_id, r);
+    }
+
     const report = [];
     const totals = {
       employees: 0,
@@ -153,6 +164,11 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       lateArrivals: 0,
       extraMinutes: 0,
       lopDays: 0,
+      grossPay: 0,
+      deductions: 0,
+      overtimePay: 0,
+      netPay: 0,
+      salariedEmployees: 0,
     };
 
     for (const emp of employees || []) {
@@ -163,7 +179,10 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       const lateAfter = shiftStart + policy.gracePeriodMinutes;
       const fullDayMins = Math.round(policy.minFullDayHours * 60);
       const halfDayMins = Math.round(policy.minHalfDayHours * 60);
-      const joinedOn = emp.created_at ? new Date(emp.created_at).toISOString().slice(0, 10) : null;
+      // Explicit joining date (salary setup) decides pay; the date the account was added to the app only
+      // stops earlier days from showing as "absent" (they were not tracked) — it never cuts pay.
+      const explicitJoin: string | null = salaryByEmp.get(emp.id)?.joining_on || null;
+      const addedOn: string | null = emp.created_on || null;
 
       const recs = recordsByEmp.get(emp.id) || new Map();
       const leaves = leavesByEmp.get(emp.id) || [];
@@ -205,7 +224,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekdayIdx];
         const isSunday = weekdayIdx === 0;
         const isFuture = date > today;
-        const beforeJoining = Boolean(joinedOn && date < joinedOn);
+        const beforeJoining = Boolean(explicitJoin && date < explicitJoin);
+        const notTrackedYet = !beforeJoining && Boolean(addedOn && date < addedOn);
         const rec = recs.get(date);
         const leave = leaves.find((l: any) => date >= l.s && date <= l.e);
         const approvedLeave = leave && leave.status === 'APPROVED' ? leave : null;
@@ -237,9 +257,9 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
 
         const worked = Boolean(rec && rec.first_check_in);
 
-        if (beforeJoining && !worked) {
+        if ((beforeJoining || notTrackedYet) && !worked) {
           day.status = 'UPCOMING';
-          day.label = 'Before joining';
+          day.label = beforeJoining ? 'Before joining' : 'Not tracked yet (before added to app)';
           days.push(day);
           continue;
         }
@@ -404,7 +424,50 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       totals.extraMinutes += s.extraMinutes;
       totals.lopDays += s.lopDays;
 
+      // ── Pay for the period ──
+      const sal = salaryByEmp.get(emp.id);
+      const gross = round2(Number(sal?.monthly_gross) || 0);
+      let salary: any = null;
+      if (gross > 0) {
+        const basisDays = payroll.dayBasis === 'CALENDAR' ? dates.length : Number(payroll.dayBasis);
+        const perDay = gross / basisDays;
+        const perHour = perDay / (policy.minFullDayHours || 8);
+        const beforeJoining = days.filter((d) => d.label === 'Before joining' && (payroll.dayBasis !== '26' || d.weekday !== 'Sun')).length;
+        const latePenaltyDays =
+          !isDirector && payroll.lateMarksPerHalfDay > 0 ? Math.floor(s.lateArrivals / payroll.lateMarksPerHalfDay) * 0.5 : 0;
+        const unpaidDays = s.lopDays + latePenaltyDays + beforeJoining;
+        const lopDeduction = round2(Math.min(gross, perDay * unpaidDays));
+        const overtimeHours = round2(s.extraMinutes / 60);
+        const overtimePay = !isDirector && payroll.overtimeEnabled ? round2(overtimeHours * perHour * payroll.overtimeMultiplier) : 0;
+        const allowance = round2(Number(sal?.fixed_allowance) || 0);
+        const fixedDeduction = round2(Number(sal?.fixed_deduction) || 0);
+        const netPay = round2(Math.max(0, gross - lopDeduction + overtimePay + allowance - fixedDeduction));
+        salary = {
+          monthlyGross: gross,
+          perDayRate: round2(perDay),
+          perHourRate: round2(perHour),
+          basisDays,
+          lopDays: s.lopDays,
+          latePenaltyDays,
+          beforeJoiningDays: beforeJoining,
+          unpaidDays,
+          lopDeduction,
+          overtimeHours,
+          overtimePay,
+          fixedAllowance: allowance,
+          fixedDeduction,
+          netPay,
+          inProgress: to >= today,
+        };
+        totals.salariedEmployees++;
+        totals.grossPay += gross;
+        totals.deductions += lopDeduction + fixedDeduction;
+        totals.overtimePay += overtimePay;
+        totals.netPay += netPay;
+      }
+
       report.push({
+        salary,
         employee: {
           id: emp.id,
           code: emp.employee_code,
@@ -427,11 +490,21 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       });
     }
 
+    totals.grossPay = round2(totals.grossPay);
+    totals.deductions = round2(totals.deductions);
+    totals.overtimePay = round2(totals.overtimePay);
+    totals.netPay = round2(totals.netPay);
+
     res.json({
       success: true,
       period: { from, to, today, days: dates.length },
       totals,
+      payroll,
       notes: [
+        `Pay: daily rate = monthly gross ÷ ${payroll.dayBasis === 'CALENDAR' ? 'days in the month' : `${payroll.dayBasis} days`}; deductions = daily rate × loss-of-pay days${
+          payroll.lateMarksPerHalfDay > 0 ? ` (every ${payroll.lateMarksPerHalfDay} late arrivals adds a half-day cut)` : ''
+        }; overtime ${payroll.overtimeEnabled ? `paid at ${payroll.overtimeMultiplier}× the hourly rate (not for directors)` : 'is not paid'}.`,
+        'For the current month, pay is an estimate: only days up to today can be deducted.',
         'Sundays are week offs. Company holidays are not configured yet, so they appear as absent days.',
         'Extra hours = time worked beyond the full-day requirement on completed days (all hours on a worked week off).',
         'Payable days = days in the period up to today, minus loss-of-pay (absent, unpaid leave, half of each unpaid half day).',
@@ -442,5 +515,179 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
   } catch (err: any) {
     console.error('Attendance report error:', err);
     res.status(500).json({ success: false, message: 'Server error building the attendance report.' });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Salary configuration (directors only — every route on this router requires an admin)
+// ─────────────────────────────────────────────────────────────────────────────
+
+function round2(n: number): number {
+  return Math.round((Number(n) || 0) * 100) / 100;
+}
+
+export interface PayrollSettings {
+  /** How the daily rate is derived from the monthly gross: days in the month, or a fixed 26 / 30. */
+  dayBasis: 'CALENDAR' | '26' | '30';
+  overtimeEnabled: boolean;
+  /** Overtime hour = hourly rate × multiplier (hourly rate = daily rate ÷ full-day hours). */
+  overtimeMultiplier: number;
+  /** Every N late arrivals deducts half a day. 0 = no late penalty. */
+  lateMarksPerHalfDay: number;
+}
+
+async function loadPayrollSettings(companyId: string): Promise<PayrollSettings> {
+  const [rows]: any = await pool
+    .query(
+      `SELECT payroll_day_basis, overtime_enabled, overtime_multiplier, late_marks_per_half_day
+       FROM company_settings WHERE company_id = ? LIMIT 1`,
+      [companyId]
+    )
+    .catch(() => [[]]);
+  const r = rows?.[0] || {};
+  const basis = String(r.payroll_day_basis || 'CALENDAR');
+  return {
+    dayBasis: basis === '26' || basis === '30' ? basis : 'CALENDAR',
+    overtimeEnabled: Boolean(Number(r.overtime_enabled)),
+    overtimeMultiplier: Number(r.overtime_multiplier) > 0 ? Number(r.overtime_multiplier) : 1,
+    lateMarksPerHalfDay: Math.max(0, Math.floor(Number(r.late_marks_per_half_day) || 0)),
+  };
+}
+
+const MONEY_MAX = 100000000; // ₹10 crore sanity cap
+
+function parseMoney(v: any, field: string): number {
+  if (v === undefined || v === null || v === '') return 0;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0 || n > MONEY_MAX) throw new Error(`${field} must be a number between 0 and ${MONEY_MAX}.`);
+  return round2(n);
+}
+
+/**
+ * Salary setup for the admin's company: pay rules + every employee's salary.
+ * GET /api/company/reports/salary-config
+ */
+reportRouter.get('/salary-config', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const companyId = authCompanyId(req);
+    const settings = await loadPayrollSettings(companyId);
+    const [rows]: any = await pool.query(
+      `SELECT e.id, e.employee_code, e.name, e.department, e.designation, e.policy_tier_code,
+              s.monthly_gross, s.fixed_allowance, s.fixed_deduction, s.notes, s.updated_by,
+              DATE_FORMAT(s.joining_date, '%Y-%m-%d') AS joining_on,
+              DATE_FORMAT(s.updated_at, '%d %b %Y') AS updated_on
+       FROM employees e
+       LEFT JOIN employee_salaries s ON s.employee_id = e.id
+       WHERE e.company_id = ? AND IFNULL(e.status, 'ACTIVE') = 'ACTIVE'
+       ORDER BY e.name ASC`,
+      [companyId]
+    );
+    res.json({
+      success: true,
+      settings,
+      employees: (rows || []).map((r: any) => ({
+        id: r.id,
+        code: r.employee_code,
+        name: r.name,
+        department: r.department,
+        designation: r.designation,
+        tier: r.policy_tier_code,
+        monthlyGross: Number(r.monthly_gross) || 0,
+        fixedAllowance: Number(r.fixed_allowance) || 0,
+        fixedDeduction: Number(r.fixed_deduction) || 0,
+        notes: r.notes || '',
+        joiningDate: r.joining_on || '',
+        updatedBy: r.updated_by || null,
+        updatedOn: r.updated_on || null,
+      })),
+    });
+  } catch (err: any) {
+    console.error('Salary config error:', err);
+    res.status(500).json({ success: false, message: 'Server error loading salary configuration.' });
+  }
+});
+
+/**
+ * Update the company's pay rules.
+ * PUT /api/company/reports/salary-config/settings
+ */
+reportRouter.put('/salary-config/settings', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const companyId = authCompanyId(req);
+    const b = req.body || {};
+    const dayBasis = ['CALENDAR', '26', '30'].includes(String(b.dayBasis)) ? String(b.dayBasis) : 'CALENDAR';
+    const overtimeMultiplier = Number(b.overtimeMultiplier);
+    if (b.overtimeMultiplier !== undefined && (!isFinite(overtimeMultiplier) || overtimeMultiplier <= 0 || overtimeMultiplier > 5)) {
+      res.status(400).json({ success: false, message: 'Overtime multiplier must be between 0.1 and 5.' });
+      return;
+    }
+    const lateMarks = Math.floor(Number(b.lateMarksPerHalfDay) || 0);
+    if (lateMarks < 0 || lateMarks > 31) {
+      res.status(400).json({ success: false, message: 'Late arrivals per half-day cut must be between 0 (off) and 31.' });
+      return;
+    }
+
+    const [existing]: any = await pool.query('SELECT id FROM company_settings WHERE company_id = ? LIMIT 1', [companyId]);
+    if (!existing || existing.length === 0) {
+      await pool.query('INSERT INTO company_settings (id, company_id, office_name) VALUES (?, ?, ?)', [`set-${companyId}`, companyId, 'Main Office']);
+    }
+    await pool.query(
+      `UPDATE company_settings
+       SET payroll_day_basis = ?, overtime_enabled = ?, overtime_multiplier = ?, late_marks_per_half_day = ?
+       WHERE company_id = ?`,
+      [dayBasis, b.overtimeEnabled ? 1 : 0, isFinite(overtimeMultiplier) && overtimeMultiplier > 0 ? round2(overtimeMultiplier) : 1, lateMarks, companyId]
+    );
+    res.json({ success: true, message: 'Pay rules saved.', settings: await loadPayrollSettings(companyId) });
+  } catch (err: any) {
+    console.error('Save payroll settings error:', err);
+    res.status(500).json({ success: false, message: 'Server error saving pay rules.' });
+  }
+});
+
+/**
+ * Set one employee's salary.
+ * PUT /api/company/reports/salary-config/employee/:employeeId
+ * Body: { monthlyGross, fixedAllowance?, fixedDeduction?, notes? }
+ */
+reportRouter.put('/salary-config/employee/:employeeId', requireEmployeeAccess, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { employeeId } = req.params;
+    const b = req.body || {};
+    let monthlyGross: number;
+    let fixedAllowance: number;
+    let fixedDeduction: number;
+    try {
+      monthlyGross = parseMoney(b.monthlyGross, 'Monthly gross salary');
+      fixedAllowance = parseMoney(b.fixedAllowance, 'Fixed allowance');
+      fixedDeduction = parseMoney(b.fixedDeduction, 'Fixed deduction');
+    } catch (e: any) {
+      res.status(400).json({ success: false, message: e.message });
+      return;
+    }
+    const notes = String(b.notes || '').trim().slice(0, 255) || null;
+    const joiningDate = b.joiningDate ? String(b.joiningDate) : null;
+    if (joiningDate && !DATE_RE.test(joiningDate)) {
+      res.status(400).json({ success: false, message: 'Joining date must be in YYYY-MM-DD format.' });
+      return;
+    }
+
+    const [empRows]: any = await pool.query('SELECT id FROM employees WHERE id = ? LIMIT 1', [employeeId]);
+    if (!empRows || empRows.length === 0) {
+      res.status(404).json({ success: false, message: 'Employee not found.' });
+      return;
+    }
+
+    await pool.query(
+      `INSERT INTO employee_salaries (employee_id, monthly_gross, fixed_allowance, fixed_deduction, notes, joining_date, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE monthly_gross = VALUES(monthly_gross), fixed_allowance = VALUES(fixed_allowance),
+         fixed_deduction = VALUES(fixed_deduction), notes = VALUES(notes), joining_date = VALUES(joining_date),
+         updated_by = VALUES(updated_by)`,
+      [employeeId, monthlyGross, fixedAllowance, fixedDeduction, notes, joiningDate, req.authUser?.name || 'Director']
+    );
+    res.json({ success: true, message: 'Salary saved.', salary: { monthlyGross, fixedAllowance, fixedDeduction, notes: notes || '', joiningDate: joiningDate || '' } });
+  } catch (err: any) {
+    console.error('Save salary error:', err);
+    res.status(500).json({ success: false, message: 'Server error saving salary.' });
   }
 });

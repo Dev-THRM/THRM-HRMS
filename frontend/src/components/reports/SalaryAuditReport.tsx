@@ -1,6 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Download, Search, RefreshCw, AlertTriangle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Download, Search, RefreshCw, AlertTriangle, Wallet } from 'lucide-react';
 import { API_BASE } from '../../config/api';
+import { SalarySettingsPanel } from './SalarySettingsPanel';
+
+interface SalaryResult {
+  monthlyGross: number;
+  perDayRate: number;
+  perHourRate: number;
+  basisDays: number;
+  lopDays: number;
+  latePenaltyDays: number;
+  beforeJoiningDays: number;
+  unpaidDays: number;
+  lopDeduction: number;
+  overtimeHours: number;
+  overtimePay: number;
+  fixedAllowance: number;
+  fixedDeduction: number;
+  netPay: number;
+  inProgress: boolean;
+}
+
+const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
 interface DayRow {
   date: string;
@@ -22,6 +43,7 @@ interface DayRow {
 }
 
 interface EmployeeReport {
+  salary: SalaryResult | null;
   employee: {
     id: string;
     code: string;
@@ -70,7 +92,21 @@ interface ReportResponse {
   success: boolean;
   message?: string;
   period: { from: string; to: string; today: string; days: number };
-  totals: { employees: number; workingDays: number; presentDays: number; absentDays: number; leaveDays: number; lateArrivals: number; extraMinutes: number; lopDays: number };
+  totals: {
+    employees: number;
+    workingDays: number;
+    presentDays: number;
+    absentDays: number;
+    leaveDays: number;
+    lateArrivals: number;
+    extraMinutes: number;
+    lopDays: number;
+    grossPay: number;
+    deductions: number;
+    overtimePay: number;
+    netPay: number;
+    salariedEmployees: number;
+  };
   notes: string[];
   employees: EmployeeReport[];
 }
@@ -129,6 +165,7 @@ export const SalaryAuditReport: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [showSalarySetup, setShowSalarySetup] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -185,6 +222,8 @@ export const SalaryAuditReport: React.FC = () => {
       'Late arrivals', 'Late minutes', 'Early leaves', 'Early leave minutes', 'On-time %',
       'Hours worked', 'Expected hours', 'Extra hours', 'Short hours', 'Break hours', 'Break overuse days',
       'Missed punch-outs', 'Pending approvals', 'Rejected days', 'LOP days', 'Payable days',
+      'Monthly gross', 'Daily rate', 'Late-penalty days', 'Unpaid days', 'LOP deduction', 'Overtime hours', 'Overtime pay',
+      'Fixed allowance', 'Fixed deduction', 'Net pay',
     ];
     const body = rows.map((r) => {
       const s = r.summary;
@@ -196,6 +235,12 @@ export const SalaryAuditReport: React.FC = () => {
         (s.workMinutes / 60).toFixed(2), (s.expectedMinutes / 60).toFixed(2), (s.extraMinutes / 60).toFixed(2), (s.shortMinutes / 60).toFixed(2),
         (s.breakMinutes / 60).toFixed(2), s.breakOveruseDays,
         s.missedPunchOuts, s.pendingApprovals, s.rejectedDays, s.lopDays, s.payableDays,
+        ...(r.salary
+          ? [
+              r.salary.monthlyGross, r.salary.perDayRate, r.salary.latePenaltyDays, r.salary.unpaidDays, r.salary.lopDeduction,
+              r.salary.overtimeHours, r.salary.overtimePay, r.salary.fixedAllowance, r.salary.fixedDeduction, r.salary.netPay,
+            ]
+          : ['', '', '', '', '', '', '', '', '', '']),
       ];
     });
     downloadCsv(`salary-audit-${year}-${String(month).padStart(2, '0')}.csv`, [header, ...body]);
@@ -212,6 +257,8 @@ export const SalaryAuditReport: React.FC = () => {
   };
 
   const totals = data?.totals;
+  const hasSalary = Boolean(totals && totals.salariedEmployees > 0);
+  const colCount = hasSalary ? 21 : 17;
 
   return (
     <div className="p-3 sm:p-5 space-y-4">
@@ -242,6 +289,14 @@ export const SalaryAuditReport: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setShowSalarySetup(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 bg-teal-50 text-xs font-bold text-teal-800 hover:bg-teal-100 cursor-pointer"
+          >
+            <Wallet className="w-3.5 h-3.5" />
+            Salary setup
+          </button>
+          <button
+            type="button"
             onClick={exportSummary}
             disabled={!data || rows.length === 0}
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0D9488] hover:bg-teal-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
@@ -254,7 +309,7 @@ export const SalaryAuditReport: React.FC = () => {
 
       {/* Totals */}
       {totals && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-2">
           {[
             { label: 'Employees', value: totals.employees },
             { label: 'Present days', value: num(totals.presentDays) },
@@ -263,12 +318,27 @@ export const SalaryAuditReport: React.FC = () => {
             { label: 'Late arrivals', value: totals.lateArrivals, tone: totals.lateArrivals ? 'text-amber-700' : '' },
             { label: 'Extra hours', value: hm(totals.extraMinutes), tone: 'text-teal-700' },
             { label: 'Loss-of-pay days', value: num(totals.lopDays), tone: totals.lopDays ? 'text-rose-700' : '' },
+            ...(totals.salariedEmployees > 0
+              ? [
+                  { label: 'Gross payroll', value: inr(totals.grossPay) },
+                  { label: 'Deductions', value: inr(totals.deductions), tone: totals.deductions ? 'text-rose-700' : '' },
+                  { label: 'Overtime pay', value: inr(totals.overtimePay), tone: 'text-teal-700' },
+                  { label: 'Net payroll', value: inr(totals.netPay), tone: 'text-slate-900' },
+                ]
+              : []),
           ].map((k) => (
             <div key={k.label} className="bg-slate-50 border border-slate-200/80 rounded-xl px-3 py-2">
               <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">{k.label}</p>
               <p className={`text-lg font-black text-slate-900 ${k.tone || ''}`}>{k.value}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {totals && totals.salariedEmployees === 0 && (
+        <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 flex flex-wrap items-center gap-2">
+          <Wallet className="w-4 h-4 text-teal-700" />
+          <span>Add monthly salaries in <strong>Salary setup</strong> to see each employee's deductions, overtime pay and net pay here.</span>
         </div>
       )}
 
@@ -292,7 +362,7 @@ export const SalaryAuditReport: React.FC = () => {
 
       {/* Summary table */}
       <div className="border border-slate-200 rounded-2xl overflow-x-auto bg-white">
-        <table className="min-w-[1180px] w-full text-xs">
+        <table className={`${hasSalary ? 'min-w-[1480px]' : 'min-w-[1180px]'} w-full text-xs`}>
           <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
             <tr>
               <th className="sticky left-0 z-10 bg-slate-50 text-left font-bold px-3 py-2.5 min-w-[190px]">Employee</th>
@@ -311,18 +381,26 @@ export const SalaryAuditReport: React.FC = () => {
               <th className="px-2 py-2.5 font-bold text-right">Short</th>
               <th className="px-2 py-2.5 font-bold text-right">LOP</th>
               <th className="px-2 py-2.5 font-bold text-right">Payable</th>
+              {hasSalary && (
+                <>
+                  <th className="px-2 py-2.5 font-bold text-right">Gross</th>
+                  <th className="px-2 py-2.5 font-bold text-right" title="Loss-of-pay deduction + fixed deduction">Deductions</th>
+                  <th className="px-2 py-2.5 font-bold text-right">OT pay</th>
+                  <th className="px-2 py-2.5 font-bold text-right">Net pay</th>
+                </>
+              )}
               <th className="px-3 py-2.5 font-bold text-left">Needs attention</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {loading && !data && (
               <tr>
-                <td colSpan={17} className="px-3 py-8 text-center text-slate-400">Loading report…</td>
+                <td colSpan={colCount} className="px-3 py-8 text-center text-slate-400">Loading report…</td>
               </tr>
             )}
             {!loading && data && rows.length === 0 && (
               <tr>
-                <td colSpan={17} className="px-3 py-8 text-center text-slate-400">No employees match.</td>
+                <td colSpan={colCount} className="px-3 py-8 text-center text-slate-400">No employees match.</td>
               </tr>
             )}
             {rows.map((r) => {
@@ -372,12 +450,22 @@ export const SalaryAuditReport: React.FC = () => {
                     <td className="px-2 py-2.5 text-right tabular-nums text-slate-500">{hm(s.shortMinutes)}</td>
                     <td className={`px-2 py-2.5 text-right tabular-nums ${s.lopDays ? 'text-rose-700 font-bold' : ''}`}>{num(s.lopDays)}</td>
                     <td className="px-2 py-2.5 text-right tabular-nums font-bold text-slate-900">{num(s.payableDays)}</td>
+                    {hasSalary && (
+                      <>
+                        <td className="px-2 py-2.5 text-right tabular-nums">{r.salary ? inr(r.salary.monthlyGross) : <span className="text-slate-300">not set</span>}</td>
+                        <td className={`px-2 py-2.5 text-right tabular-nums ${r.salary && r.salary.lopDeduction + r.salary.fixedDeduction > 0 ? 'text-rose-700' : ''}`}>
+                          {r.salary ? inr(r.salary.lopDeduction + r.salary.fixedDeduction) : '—'}
+                        </td>
+                        <td className="px-2 py-2.5 text-right tabular-nums text-teal-700">{r.salary ? inr(r.salary.overtimePay) : '—'}</td>
+                        <td className="px-2 py-2.5 text-right tabular-nums font-black text-slate-900">{r.salary ? inr(r.salary.netPay) : '—'}</td>
+                      </>
+                    )}
                     <td className="px-3 py-2.5 text-[11px] text-amber-800">{attention.length ? attention.join(' · ') : <span className="text-slate-300">—</span>}</td>
                   </tr>
 
                   {isOpen && (
                     <tr>
-                      <td colSpan={17} className="bg-slate-50/70 px-3 py-3">
+                      <td colSpan={colCount} className="bg-slate-50/70 px-3 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                           <p className="text-[11px] text-slate-600">
                             Shift <strong>{r.policy.shift}</strong> · grace {r.policy.gracePeriodMinutes}m · full day {r.policy.fullDayHours}h · half day{' '}
@@ -392,6 +480,18 @@ export const SalaryAuditReport: React.FC = () => {
                             Day-by-day CSV
                           </button>
                         </div>
+                        {r.salary && (
+                          <div className="mb-2 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-700 leading-relaxed">
+                            <strong>Pay:</strong> gross {inr(r.salary.monthlyGross)} · daily rate {inr(r.salary.perDayRate)} (÷{r.salary.basisDays}) ·
+                            unpaid {num(r.salary.unpaidDays)} day(s)
+                            {r.salary.latePenaltyDays ? ` incl. ${num(r.salary.latePenaltyDays)} for late arrivals` : ''}
+                            {r.salary.beforeJoiningDays ? ` incl. ${r.salary.beforeJoiningDays} before joining` : ''} → −{inr(r.salary.lopDeduction)}
+                            {r.salary.overtimePay ? ` · overtime ${r.salary.overtimeHours}h → +${inr(r.salary.overtimePay)}` : ''}
+                            {r.salary.fixedAllowance ? ` · allowance +${inr(r.salary.fixedAllowance)}` : ''}
+                            {r.salary.fixedDeduction ? ` · fixed deduction −${inr(r.salary.fixedDeduction)}` : ''} → <strong>net {inr(r.salary.netPay)}</strong>
+                            {r.salary.inProgress ? <span className="text-amber-700"> (month in progress — estimate)</span> : null}
+                          </div>
+                        )}
                         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                           <table className="min-w-[860px] w-full text-[11px]">
                             <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
@@ -439,6 +539,8 @@ export const SalaryAuditReport: React.FC = () => {
           </tbody>
         </table>
       </div>
+
+      {showSalarySetup && <SalarySettingsPanel onClose={() => setShowSalarySetup(false)} onSaved={() => void load()} />}
 
       {data?.notes && (
         <ul className="text-[11px] text-slate-500 space-y-0.5 list-disc pl-4">

@@ -86,6 +86,26 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN longitude DECIMAL(11, 8) NULL').catch(() => {});
     await connection.query('ALTER TABLE attendance_punches MODIFY COLUMN distance_from_office_meters DECIMAL(10, 2) NULL').catch(() => {});
 
+    // Schema: salary configuration (directors only)
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS employee_salaries (
+        employee_id VARCHAR(36) PRIMARY KEY,
+        monthly_gross DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        fixed_allowance DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        fixed_deduction DECIMAL(12, 2) NOT NULL DEFAULT 0,
+        notes VARCHAR(255) NULL,
+        joining_date DATE NULL,
+        updated_by VARCHAR(150) NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('employee_salaries migration:', e?.message));
+    await connection.query('ALTER TABLE employee_salaries ADD COLUMN joining_date DATE NULL').catch(() => {});
+    await connection.query("ALTER TABLE company_settings ADD COLUMN payroll_day_basis VARCHAR(10) DEFAULT 'CALENDAR'").catch(() => {});
+    await connection.query('ALTER TABLE company_settings ADD COLUMN overtime_enabled TINYINT(1) DEFAULT 0').catch(() => {});
+    await connection.query('ALTER TABLE company_settings ADD COLUMN overtime_multiplier DECIMAL(4, 2) DEFAULT 1.00').catch(() => {});
+    await connection.query('ALTER TABLE company_settings ADD COLUMN late_marks_per_half_day INT DEFAULT 0').catch(() => {});
+
     // Schema: approver names are longer than 36 characters
     await connection.query('ALTER TABLE employee_leaves MODIFY COLUMN approved_by VARCHAR(150) NULL').catch(() => {});
 
