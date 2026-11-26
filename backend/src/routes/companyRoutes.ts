@@ -1946,7 +1946,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               if (diff < 0) diff += 24 * 60;
               if (mode === 'SHOOT') {
                 calculatedOutOfOffice += diff;
-              } else if (mode === 'OFFICE') {
+              } else if (mode === 'OFFICE' || mode === 'BREAK') {
                 calculatedInOffice += diff;
               }
             }
@@ -1972,20 +1972,21 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             }
           }
 
-          if (isViewingToday && mode !== 'OUT' && segStartMins !== null && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+          if (isViewingToday && mode !== 'OUT' && segStartMins !== null && latestPunch?.punch_type !== 'OUT') {
             const [nowH, nowM] = String(timeStr24).split(':').map(Number);
             let liveDiff = (nowH * 60 + nowM) - segStartMins;
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (mode === 'SHOOT') {
               calculatedOutOfOffice += liveDiff;
-            } else if (mode === 'OFFICE') {
+            } else {
               calculatedInOffice += liveDiff;
             }
           }
 
-          inOfficeMins = Math.max(inOfficeMins, calculatedInOffice);
+          const totalBreakMins = Number(todayRec?.total_break_minutes) || 0;
+          inOfficeMins = Math.max(inOfficeMins + totalBreakMins, calculatedInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calculatedOutOfOffice);
-        } else if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT' && latestPunch?.punch_type !== 'BREAK_START') {
+        } else if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT') {
           const refTime = todayRec?.last_mode_switch_time || todayRec?.first_check_in;
           if (refTime) {
             const [rH, rM] = String(refTime).split(':').map(Number);
@@ -1998,6 +1999,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               inOfficeMins += liveSeg;
             }
           }
+          const totalBreakMins = Number(todayRec?.total_break_minutes) || 0;
+          inOfficeMins += totalBreakMins;
         }
 
         const totalActiveMinutes = inOfficeMins + outOfOfficeMins;

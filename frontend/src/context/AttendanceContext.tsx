@@ -233,7 +233,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         else setInOfficeMinutes((prev) => prev + 1 / 60);
       }, 1000);
     } else if (punchState === 'ON_BREAK') {
-      timer = setInterval(() => setBreakSeconds((prev) => prev + 1), 1000);
+      timer = setInterval(() => {
+        setBreakSeconds((prev) => prev + 1);
+        // Include break time in the live stopwatch so shift timings reflect 8-hour progress
+        setElapsedSeconds((prev) => prev + 1);
+        setInOfficeMinutes((prev) => prev + 1 / 60);
+      }, 1000);
     }
     return () => {
       if (timer) clearInterval(timer);

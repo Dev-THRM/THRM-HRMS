@@ -192,12 +192,13 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
         approvedAt = r.approved_at || null;
         inOfficeMins = Number(r.in_office_minutes) || 0;
         outOfOfficeMins = Number(r.out_of_office_minutes) || 0;
+        let totalBreakMins = Number(r.total_break_minutes) || 0;
         currentWorkMode = r.current_work_mode || 'OFFICE';
         const hasClockedIn = Boolean(r.first_check_in);
         const hasClockedOut = Boolean(r.last_check_out);
 
         const latestPunch = rows && rows.length > 0 ? rows[0] : null;
-        if (hasClockedIn && !hasClockedOut && latestPunch?.type !== 'BREAK_START' && latestPunch?.type !== 'OUT') {
+        if (hasClockedIn && !hasClockedOut && latestPunch?.type !== 'OUT') {
           isClockedIn = true;
           const refTime = r.last_mode_switch_time || r.first_check_in;
           if (refTime) {
@@ -205,7 +206,9 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             const [nH, nM] = String(timeStr24).split(':').map(Number);
             let segMins = (nH * 60 + nM) - (rH * 60 + rM);
             if (segMins < 0) segMins += 24 * 60;
-            if (currentWorkMode === 'SHOOT') {
+            if (latestPunch?.type === 'BREAK_START') {
+              totalBreakMins += segMins;
+            } else if (currentWorkMode === 'SHOOT') {
               outOfOfficeMins += segMins;
             } else {
               inOfficeMins += segMins;
@@ -236,7 +239,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
               if (diff < 0) diff += 24 * 60;
               if (pMode === 'SHOOT') {
                 calcOutOfOffice += diff;
-              } else if (pMode === 'OFFICE') {
+              } else if (pMode === 'OFFICE' || pMode === 'BREAK') {
                 calcInOffice += diff;
               }
             }
@@ -262,19 +265,21 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             }
           }
 
-          if (latestPunch && latestPunch.type !== 'OUT' && latestPunch.type !== 'BREAK_START' && segStartMins !== null) {
+          if (latestPunch && latestPunch.type !== 'OUT' && segStartMins !== null) {
             const [nowH, nowM] = String(timeStr24).split(':').map(Number);
             let liveDiff = (nowH * 60 + nowM) - segStartMins;
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (pMode === 'SHOOT') {
               calcOutOfOffice += liveDiff;
-            } else if (pMode === 'OFFICE') {
+            } else {
               calcInOffice += liveDiff;
             }
           }
 
-          inOfficeMins = Math.max(inOfficeMins, calcInOffice);
+          inOfficeMins = Math.max(inOfficeMins + totalBreakMins, calcInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calcOutOfOffice);
+        } else {
+          inOfficeMins += totalBreakMins;
         }
 
         // If explicitly rejected by Director, hours are not counted and clocked in state is cancelled

@@ -469,14 +469,15 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       }
       const totalWork = inOffice + outOffice; // break time is never added to work segments
 
+      // If the policy counts breaks toward the minimum (e.g. "8 hours including lunch"),
+      // add the allowed break time back so employees aren't penalised for taking their entitled breaks.
+      const allowedBreakMins = policy.breakIncludedInMinHours ? Math.min(totalBreak, policy.maxBreakMinutesTotal) : 0;
+      const effectiveWork = totalWork + allowedBreakMins;
+      const effectiveInOffice = inOffice + allowedBreakMins;
+
       let status = record?.status || 'PRESENT';
       const rejected = record?.approval_status === 'REJECTED';
       if (!isDirector && !offDay.off && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
-        // If the policy counts breaks toward the minimum (e.g. "8 hours including lunch"),
-        // add the allowed break time back so employees aren't penalised for taking
-        // their entitled breaks.
-        const allowedBreakMins = policy.breakIncludedInMinHours ? Math.min(totalBreak, policy.maxBreakMinutesTotal) : 0;
-        const effectiveWork = totalWork + allowedBreakMins;
         if (effectiveWork < policy.minHalfDayHours * 60) status = 'ABSENT';
         else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
       }
@@ -486,11 +487,11 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
            last_check_out = ?, in_office_minutes = ?, out_of_office_minutes = ?, total_break_minutes = ?,
            total_work_minutes = ?, status = ?, last_mode_switch_time = ?
          WHERE employee_id = ? AND work_date = ?`,
-        [timeStr24, inOffice, outOffice, totalBreak, rejected ? 0 : totalWork, status, timeStr24, employeeId, dateStr]
+        [timeStr24, effectiveInOffice, outOffice, totalBreak, rejected ? 0 : effectiveWork, status, timeStr24, employeeId, dateStr]
       );
 
-      const h = Math.floor(totalWork / 60);
-      const m = totalWork % 60;
+      const h = Math.floor(effectiveWork / 60);
+      const m = effectiveWork % 60;
       infoNote = `Worked ${h}h ${m}m today${status === 'HALF_DAY' ? ' — counted as a half day' : status === 'ABSENT' ? ` — below the ${policy.minHalfDayHours}h minimum for a half day` : ''}.`;
     }
 
