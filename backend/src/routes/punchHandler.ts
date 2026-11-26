@@ -472,8 +472,13 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       let status = record?.status || 'PRESENT';
       const rejected = record?.approval_status === 'REJECTED';
       if (!isDirector && !offDay.off && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
-        if (totalWork < policy.minHalfDayHours * 60) status = 'ABSENT';
-        else if (totalWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
+        // If the policy counts breaks toward the minimum (e.g. "8 hours including lunch"),
+        // add the allowed break time back so employees aren't penalised for taking
+        // their entitled breaks.
+        const allowedBreakMins = policy.breakIncludedInMinHours ? Math.min(totalBreak, policy.maxBreakMinutesTotal) : 0;
+        const effectiveWork = totalWork + allowedBreakMins;
+        if (effectiveWork < policy.minHalfDayHours * 60) status = 'ABSENT';
+        else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
       }
 
       await pool.query(

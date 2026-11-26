@@ -2047,6 +2047,15 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           // Afternoon / 2nd-Half Arrival threshold: 1:00 PM (13:00 / 780 mins)
           const afternoonHalfDayCutoff = 13 * 60; // 1:00 PM
           const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
+          // Credit back allowed break time when evaluating full-day threshold
+          // (break_included_in_min_hours = true means "8 hours including lunch break")
+          const tierBreakCredit = tier.break_included_in_min_hours !== undefined
+            ? Number(tier.break_included_in_min_hours) !== 0
+            : true; // default: breaks count toward minimum
+          const breakCreditForHalfDay = tierBreakCredit
+            ? Math.min(Number(todayRec?.total_break_minutes) || 0, (Number(tier.max_break_minutes_total) || 90))
+            : 0;
+          const effectiveTodayWork = (Number(todayRec?.total_work_minutes) || 0) + breakCreditForHalfDay;
 
           // Determine Half Day vs Late:
           // A. If employee has an active half-day leave for today -> HALF_DAY
@@ -2062,7 +2071,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             hasHalfDayLeave ||
             (!isDirector && todayRec?.status === 'HALF_DAY' && !isPendingApproval) ||
             (!isDirector && !isPendingApproval && checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
-            (!isDirector && isFinishedShift && todayRec?.total_work_minutes > 0 && todayRec.total_work_minutes < minFullMin)
+            (!isDirector && isFinishedShift && effectiveTodayWork > 0 && effectiveTodayWork < minFullMin)
           ) {
             isHalfDay = true;
             isLate = false; // Half Day is NOT late arrival

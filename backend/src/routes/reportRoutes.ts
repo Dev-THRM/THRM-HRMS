@@ -181,6 +181,10 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       const lateAfter = shiftStart + policy.gracePeriodMinutes;
       const fullDayMins = Math.round(policy.minFullDayHours * 60);
       const halfDayMins = Math.round(policy.minHalfDayHours * 60);
+      // If breaks are included in the minimum-hours target (the default), we add back
+      // the allowed break time when comparing against the threshold, so taking lunch
+      // doesn't eat into your required hours.
+      const breakCreditMins = policy.breakIncludedInMinHours ? policy.maxBreakMinutesTotal : 0;
       // Explicit joining date (salary setup) decides pay; the date the account was added to the app only
       // stops earlier days from showing as "absent" (they were not tracked) — it never cuts pay.
       const explicitJoin: string | null = salaryByEmp.get(emp.id)?.joining_on || null;
@@ -322,9 +326,15 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
 
         let workMins = Number(rec.total_work_minutes) || 0;
         if (!finished && date === today && checkInMins !== null) {
-          // live day: worked so far
+          // live day: net work so far (gross elapsed − break taken so far)
           workMins = Math.max(0, (toMins(ist.timeStr24) ?? 0) - checkInMins - (Number(rec.total_break_minutes) || 0));
         }
+        // For short/extra comparisons, credit back up to the allowed break time
+        // so that "8 hours including lunch" is evaluated correctly.
+        const allowedBreakCredit = policy.breakIncludedInMinHours
+          ? Math.min(Number(rec?.total_break_minutes) || (finished ? 0 : 0), breakCreditMins)
+          : 0;
+        const effectiveWorkMins = workMins + allowedBreakCredit;
         day.workMinutes = workMins;
         s.workMinutes += workMins;
         s.breakMinutes += day.breakMinutes;
@@ -403,11 +413,11 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         if (finished && countsAsWorkDay) {
           const expected = isOffDay ? 0 : day.status === 'HALF_DAY' ? halfDayMins : fullDayMins;
           s.expectedMinutes += expected;
-          if (workMins > expected) {
-            day.extraMinutes = workMins - expected;
+          if (effectiveWorkMins > expected) {
+            day.extraMinutes = effectiveWorkMins - expected;
             s.extraMinutes += day.extraMinutes;
-          } else if (workMins < expected) {
-            day.shortMinutes = expected - workMins;
+          } else if (effectiveWorkMins < expected) {
+            day.shortMinutes = expected - effectiveWorkMins;
             s.shortMinutes += day.shortMinutes;
           }
         }

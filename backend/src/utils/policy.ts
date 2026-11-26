@@ -28,6 +28,13 @@ export interface EffectivePolicySettings {
   gracePeriodMinutes: number;
   minHalfDayHours: number;
   minFullDayHours: number;
+  /**
+   * When true, the minFullDayHours / minHalfDayHours thresholds are GROSS (check-in → check-out,
+   * including break time).  Break minutes (up to maxBreakMinutesTotal) are added back to net
+   * work time before the comparison.  Defaults to true so that "8 hours including lunch" works
+   * out of the box.
+   */
+  breakIncludedInMinHours: boolean;
 }
 
 const DEFAULT_POLICY: EffectivePolicySettings = {
@@ -55,6 +62,7 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   gracePeriodMinutes: 15,
   minHalfDayHours: 4,
   minFullDayHours: 8,
+  breakIncludedInMinHours: true,
 };
 
 const hhmm = (v: any): string | null => (v ? String(v).substring(0, 5) : null);
@@ -143,6 +151,10 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     gracePeriodMinutes: num(t.grace_period_minutes) ?? num(s.grace_period_minutes) ?? DEFAULT_POLICY.gracePeriodMinutes,
     minHalfDayHours: num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours,
     minFullDayHours: num(t.min_full_day_hours) ?? num(s.min_full_day_hours) ?? DEFAULT_POLICY.minFullDayHours,
+    // Break-inclusive hours: read from DB if present, otherwise default true
+    breakIncludedInMinHours: (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours)) !== null
+      ? (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours))!
+      : DEFAULT_POLICY.breakIncludedInMinHours,
   };
 }
 
