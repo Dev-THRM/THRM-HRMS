@@ -9,6 +9,7 @@ import {
   PUNCH_LABELS,
   PunchType,
   TimelinePunch,
+  DayStatusOverride,
   normalizeTime,
   validateSequence,
   planCorrection,
@@ -26,6 +27,8 @@ export const correctionRouter = Router();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_DAYS_BACK = 45;
+const ADMIN_MAX_DAYS_BACK = 365;
+const VALID_STATUS_OVERRIDES = ['AUTO', 'PRESENT', 'HALF_DAY', 'WFH', 'ABSENT', 'ON_LEAVE'] as const;
 
 class HttpError extends Error {
   constructor(public status: number, message: string) {
@@ -58,12 +61,12 @@ function parseProposedPunches(raw: any, date: string): TimelinePunch[] {
   });
 }
 
-function validateDate(date: any): string {
+function validateDate(date: any, maxDaysBack: number = MAX_DAYS_BACK): string {
   const d = String(date || '');
   if (!DATE_RE.test(d)) throw new HttpError(400, 'A valid date (YYYY-MM-DD) is required.');
   const today = getISTDate().dateStr;
   if (d > today) throw new HttpError(400, 'You cannot correct a future date.');
-  if (daysBetween(d, today) > MAX_DAYS_BACK) throw new HttpError(400, `Corrections are allowed for the last ${MAX_DAYS_BACK} days only.`);
+  if (daysBetween(d, today) > maxDaysBack) throw new HttpError(400, `Corrections are allowed for the last ${maxDaysBack} days only.`);
   return d;
 }
 
@@ -428,9 +431,15 @@ correctionRouter.put(
   requireEmployeeAccess,
   handle(async (req, res) => {
     const { employeeId } = req.params;
-    const date = validateDate(req.params.date);
+    const date = validateDate(req.params.date, ADMIN_MAX_DAYS_BACK);
     const note = String(req.body?.note || '').trim();
     if (note.length < 3) throw new HttpError(400, 'Add a short note explaining the change (kept in the audit log).');
+
+    const rawStatus = req.body?.statusOverride ? String(req.body.statusOverride).toUpperCase() : 'AUTO';
+    if (!VALID_STATUS_OVERRIDES.includes(rawStatus as any)) {
+      throw new HttpError(400, 'Invalid day status override.');
+    }
+    const statusOverride = rawStatus as DayStatusOverride;
 
     const raw = Array.isArray(req.body?.punches) ? req.body.punches : [];
     const desired: TimelinePunch[] = raw.length === 0 ? [] : parseProposedPunches(raw, date);
@@ -472,14 +481,16 @@ correctionRouter.put(
       }
     }
 
-    if (changes === 0) {
+    const hasStatusOverride = statusOverride !== 'AUTO';
+    if (changes === 0 && !hasStatusOverride) {
       res.json({ success: true, message: 'No changes to save.' });
       return;
     }
 
-    await recomputeDay(employeeId, date);
+    await recomputeDay(employeeId, date, statusOverride);
     const after = await loadDayPunches(employeeId, date);
     const [empRows]: any = await pool.query('SELECT company_id FROM employees WHERE id = ? LIMIT 1', [employeeId]);
+    const auditNote = hasStatusOverride ? `[Status → ${statusOverride}] ${note}` : note;
     await writeAuditLog({
       companyId: empRows?.[0]?.company_id || authCompanyId(req),
       employeeId,
@@ -487,11 +498,16 @@ correctionRouter.put(
       action: 'TIMELINE_EDITED',
       actorId: req.authUser!.id,
       actorName: editor,
-      note,
+      note: auditNote,
       before: existing.map(({ type, time, workMode }) => ({ type, time, workMode })),
       after: after.map(({ type, time, workMode }) => ({ type, time, workMode })),
     });
 
-    res.json({ success: true, message: `Timeline updated (${changes} change${changes === 1 ? '' : 's'}). Hours and status recalculated.` });
+    res.json({
+      success: true,
+      message: hasStatusOverride
+        ? `Updated (${changes} punch change${changes === 1 ? '' : 's'}, status set to ${statusOverride.replace('_', ' ')}).`
+        : `Timeline updated (${changes} change${changes === 1 ? '' : 's'}). Hours and status recalculated.`,
+    });
   })
 );

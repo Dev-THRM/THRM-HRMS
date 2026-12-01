@@ -160,7 +160,7 @@ export interface RecordLeavePayload {
   isHalfDay?: boolean;
   halfDaySession?: 'FIRST_HALF' | 'SECOND_HALF';
   reason?: string;
-  status?: 'APPROVED' | 'PENDING';
+  status?: 'APPROVED' | 'PENDING' | 'REJECTED';
 }
 
 export interface AdminDashboardOverview {
@@ -703,6 +703,25 @@ export const companyService = {
       return res;
     } catch {
       return { success: false, message: 'Could not record employee leave.' };
+    }
+  },
+
+  /**
+   * Update an existing Leave / Half-Day record (Directors/Admin only)
+   */
+  async updateCompanyLeave(
+    leaveId: string,
+    data: Partial<RecordLeavePayload>
+  ): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/leaves/${encodeURIComponent(leaveId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      return await response.json();
+    } catch {
+      return { success: false, message: 'Could not update leave record.' };
     }
   },
 

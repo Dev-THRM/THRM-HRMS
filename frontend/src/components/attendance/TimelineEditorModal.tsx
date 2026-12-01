@@ -67,6 +67,7 @@ export const TimelineEditorModal: React.FC<{
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [record, setRecord] = useState<any>(null);
+  const [statusOverride, setStatusOverride] = useState<'AUTO' | 'PRESENT' | 'HALF_DAY' | 'WFH' | 'ABSENT'>('AUTO');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -88,6 +89,7 @@ export const TimelineEditorModal: React.FC<{
       );
       setHistory(json.history || []);
       setRecord(json.record);
+      setStatusOverride('AUTO');
     } catch (e: any) {
       setError(e?.message || 'Could not load this day.');
     } finally {
@@ -129,6 +131,7 @@ export const TimelineEditorModal: React.FC<{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           note: note.trim(),
+          statusOverride,
           punches: rows.map((r) => ({ id: r.id, type: r.type, time: r.time, workMode: r.type === 'IN' ? r.workMode : undefined })),
         }),
       });
@@ -226,8 +229,67 @@ export const TimelineEditorModal: React.FC<{
                 </button>
               </div>
 
-              <label className="block">
-                <span className="text-[11px] font-semibold text-slate-700">Reason for the change *</span>
+              {/* Quick Day Status Override (Half-Day / Present / WFH / Absent) */}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-slate-700">Day Status</span>
+                  <span className="text-[10px] text-slate-400">Keep Auto to calculate from punches, or force a status</span>
+                </div>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {(
+                    [
+                      { value: 'AUTO', label: 'Auto' },
+                      { value: 'PRESENT', label: 'Present' },
+                      { value: 'HALF_DAY', label: 'Half-Day' },
+                      { value: 'WFH', label: 'WFH' },
+                      { value: 'ABSENT', label: 'Absent' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => {
+                        setStatusOverride(opt.value);
+                        setError(null);
+                        setMessage(null);
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        statusOverride === opt.value
+                          ? opt.value === 'HALF_DAY'
+                            ? 'bg-purple-600 text-white border-purple-600'
+                            : opt.value === 'ABSENT'
+                            ? 'bg-rose-600 text-white border-rose-600'
+                            : opt.value === 'WFH'
+                            ? 'bg-sky-600 text-white border-sky-600'
+                            : 'bg-[#0D9488] text-white border-[#0D9488]'
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label className="block space-y-1.5">
+                <span className="text-[11px] font-semibold text-slate-700 block">Reason for the change *</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    'Forgot to punch in / out',
+                    'Marked Half-Day by director',
+                    'Converted Half-Day to Present',
+                    'Approved WFH / field adjustment',
+                  ].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setNote(preset)}
+                      className="px-2 py-0.5 rounded-full bg-slate-100 hover:bg-teal-50 hover:text-teal-800 text-[10px] font-medium text-slate-600 border border-slate-200 cursor-pointer transition-colors"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
                 <input
                   value={note}
                   onChange={(e) => setNote(e.target.value)}

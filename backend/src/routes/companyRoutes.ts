@@ -5,6 +5,7 @@ import { pool, getDbStatus } from '../config/db';
 import { signAuthToken } from '../config/jwt';
 import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess, getCompanyIdOfEmployee } from '../middleware/auth';
 import { loadWorkCalendar, classifyDay, classifyCompanyDay } from '../services/workCalendar';
+import { recomputeDay } from '../services/attendanceDay';
 import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
 import { sendEmployeeOnboardingEmail } from '../utils/mailer';
 import { notifyDirectors } from '../utils/directors';
@@ -2504,6 +2505,116 @@ companyRouter.delete('/leaves/:leaveId', async (req: Request, res: Response): Pr
     res.json({ success: true, message: 'Leave record removed successfully.' });
   } catch (err: any) {
     console.error('Delete leave error:', err);
-    res.status(500).json({ success: false, message: 'Server error removing leave.' });
+    res.status(500).json({ success: false, message: 'Server error deleting leave.' });
+  }
+});
+
+/**
+ * 7.5 Edit / Update an existing Leave or Half-Day record (Directors/Admin only)
+ * PUT /api/company/leaves/:leaveId
+ */
+companyRouter.put('/leaves/:leaveId', requireAdmin, async (req: Request, res: Response): Promise<void> => {
+  try {
+    const authUser = req.authUser!;
+    const { leaveId } = req.params;
+    const { leaveType, startDate, endDate, isHalfDay, halfDaySession, reason, status } = req.body || {};
+
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
+      return;
+    }
+
+    const [rows]: any = await pool.query(
+      `SELECT l.id, l.employee_id, l.status, l.leave_type, l.is_half_day,
+              DATE_FORMAT(l.start_date, '%Y-%m-%d') as start_date,
+              DATE_FORMAT(l.end_date, '%Y-%m-%d') as end_date, e.company_id
+       FROM employee_leaves l JOIN employees e ON e.id = l.employee_id
+       WHERE l.id = ? LIMIT 1`,
+      [leaveId]
+    );
+    if (!rows || rows.length === 0) {
+      res.status(404).json({ success: false, message: 'Leave record not found.' });
+      return;
+    }
+    const existing = rows[0];
+    if (existing.company_id !== authUser.companyId) {
+      res.status(403).json({ success: false, message: 'You can only edit leaves in your own company.' });
+      return;
+    }
+
+    const nextStart = String(startDate || existing.start_date);
+    const halfDay = isHalfDay !== undefined ? Boolean(isHalfDay) || leaveType === 'HALF_DAY' : Boolean(existing.is_half_day);
+    const nextEnd = halfDay ? nextStart : String(endDate || existing.end_date || nextStart);
+
+    if (!DATE_PATTERN.test(nextStart) || !DATE_PATTERN.test(nextEnd)) {
+      res.status(400).json({ success: false, message: 'Valid start and end dates (YYYY-MM-DD) are required.' });
+      return;
+    }
+    if (nextEnd < nextStart) {
+      res.status(400).json({ success: false, message: 'End date cannot be before start date.' });
+      return;
+    }
+
+    const nextType = LEAVE_TYPES.includes(String(leaveType))
+      ? String(leaveType)
+      : halfDay
+      ? 'HALF_DAY'
+      : existing.leave_type || 'CASUAL';
+    const nextStatus = ['APPROVED', 'PENDING', 'REJECTED'].includes(String(status || '').toUpperCase())
+      ? String(status).toUpperCase()
+      : existing.status || 'APPROVED';
+
+    const cal = await loadWorkCalendar(existing.company_id || authCompanyId(req), nextStart, nextEnd);
+    const workingDaysInRange = eachDate(nextStart, nextEnd).filter((d) => !classifyDay(cal, d).off).length;
+    if (workingDaysInRange === 0) {
+      res.status(400).json({ success: false, message: 'Every selected day is already a holiday or week off.' });
+      return;
+    }
+    const finalDaysCount = halfDay ? 0.5 : workingDaysInRange;
+    const nextSession = halfDay ? halfDaySession || 'FIRST_HALF' : null;
+    const nextReason = String(reason ?? '').trim() || (halfDay ? `Half-Day (${nextSession}) updated by Director` : `${nextType} Leave updated by Director`);
+    const approvedBy = nextStatus === 'APPROVED' ? authUser.name || 'Director' : null;
+
+    await pool.query(
+      `UPDATE employee_leaves
+       SET leave_type = ?, start_date = ?, end_date = ?, days_count = ?, is_half_day = ?,
+           half_day_session = ?, reason = ?, status = ?, approved_by = ?, approved_at = ?
+       WHERE id = ?`,
+      [
+        nextType,
+        nextStart,
+        nextEnd,
+        finalDaysCount,
+        halfDay ? 1 : 0,
+        nextSession,
+        nextReason,
+        nextStatus,
+        approvedBy,
+        nextStatus === 'APPROVED' ? new Date() : null,
+        leaveId,
+      ]
+    );
+
+    // Undo old empty ON_LEAVE/HALF_DAY rows on previous date range and recompute punched days
+    if (existing.status === 'APPROVED') {
+      await pool.query(
+        `DELETE ar FROM attendance_records ar
+         WHERE ar.employee_id = ? AND ar.work_date BETWEEN ? AND ?
+           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.first_check_in IS NULL`,
+        [existing.employee_id, existing.start_date, existing.end_date]
+      );
+      for (const d of eachDate(existing.start_date, existing.end_date)) {
+        await recomputeDay(existing.employee_id, d);
+      }
+    }
+
+    if (nextStatus === 'APPROVED') {
+      await applyApprovedLeaveToAttendance(existing.employee_id, nextStart, nextEnd, halfDay, approvedBy || 'Director');
+    }
+
+    res.json({ success: true, message: 'Leave / Half-Day updated successfully!' });
+  } catch (err: any) {
+    console.error('Edit leave error:', err);
+    res.status(500).json({ success: false, message: 'Server error updating leave.' });
   }
 });

@@ -27,6 +27,7 @@ import {
   FileBarChart,
   Wrench,
   CalendarHeart,
+  Pencil,
 } from 'lucide-react';
 import {
   companyService,
@@ -38,6 +39,7 @@ import {
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
+import { TimelineEditorModal } from '../../components/attendance/TimelineEditorModal';
 import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
 import { CorrectionsPanel } from '../../components/attendance/CorrectionsPanel';
 import { HolidaysPanel } from '../../components/attendance/HolidaysPanel';
@@ -98,8 +100,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRosterItem | null>(null);
   const [modalTab, setModalTab] = useState<'snapshot' | 'calendar'>('snapshot');
 
-  // Record Leave Modal State
+  // Record / Edit Leave Modal State
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [editingLeaveId, setEditingLeaveId] = useState<string | null>(null);
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
   const [leaveForm, setLeaveForm] = useState<{
     employeeId: string;
@@ -107,13 +110,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     startDate: string;
     endDate: string;
     reason: string;
+    status: 'APPROVED' | 'PENDING' | 'REJECTED';
   }>({
     employeeId: '',
     leaveCategory: 'CASUAL',
     startDate: getTodayISTString(),
     endDate: getTodayISTString(),
     reason: '',
+    status: 'APPROVED',
   });
+
+  // Quick Punch / Half-Day Timeline Editor State
+  const [editingTimeline, setEditingTimeline] = useState<{
+    employeeId: string;
+    employeeName: string;
+    date: string;
+  } | null>(null);
 
   // Notification Toast
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
@@ -314,7 +326,40 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     }
   };
 
-  // Handle Record Leave / Half-Day
+  const openCreateLeaveModal = (employeeId = '') => {
+    setEditingLeaveId(null);
+    setLeaveForm({
+      employeeId,
+      leaveCategory: 'CASUAL',
+      startDate: getTodayISTString(),
+      endDate: getTodayISTString(),
+      reason: '',
+      status: 'APPROVED',
+    });
+    setIsLeaveModalOpen(true);
+  };
+
+  const openEditLeaveModal = (item: CompanyLeaveRecord) => {
+    let cat: 'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY_1' | 'HALF_DAY_2' | 'UNPAID' = 'CASUAL';
+    if (item.is_half_day || item.leave_type === 'HALF_DAY') {
+      cat = item.half_day_session === 'SECOND_HALF' ? 'HALF_DAY_2' : 'HALF_DAY_1';
+    } else if (item.leave_type === 'SICK') cat = 'SICK';
+    else if (item.leave_type === 'PAID') cat = 'PAID';
+    else if (item.leave_type === 'UNPAID') cat = 'UNPAID';
+
+    setEditingLeaveId(item.id);
+    setLeaveForm({
+      employeeId: item.employee_id,
+      leaveCategory: cat,
+      startDate: item.start_date,
+      endDate: item.end_date || item.start_date,
+      reason: item.reason || '',
+      status: (item.status as 'APPROVED' | 'PENDING' | 'REJECTED') || 'APPROVED',
+    });
+    setIsLeaveModalOpen(true);
+  };
+
+  // Handle Record or Edit Leave / Half-Day
   const handleRecordLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leaveForm.employeeId) {
@@ -343,27 +388,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         isHalfDay,
         halfDaySession,
         reason: leaveForm.reason || (isHalfDay ? `Half-Day (${halfDaySession}) recorded by Admin` : `${actualLeaveType} Leave logged by Admin`),
-        status: 'APPROVED',
+        status: editingLeaveId ? leaveForm.status : 'APPROVED',
       };
 
-      const res = await companyService.recordCompanyLeave(payload);
+      const res = editingLeaveId
+        ? await companyService.updateCompanyLeave(editingLeaveId, payload)
+        : await companyService.recordCompanyLeave(payload);
+
       if (res.success) {
-        showToast(res.message || 'Leave / Half-Day recorded successfully!');
+        showToast(res.message || (editingLeaveId ? 'Leave updated successfully!' : 'Leave / Half-Day recorded successfully!'));
         setIsLeaveModalOpen(false);
+        setEditingLeaveId(null);
         setLeaveForm({
           employeeId: '',
           leaveCategory: 'CASUAL',
           startDate: getTodayISTString(),
           endDate: getTodayISTString(),
           reason: '',
+          status: 'APPROVED',
         });
-        // Reload fresh data
         loadDashboardData(false);
       } else {
-        showToast(res.message || 'Failed to record leave.', 'error');
+        showToast(res.message || 'Failed to save leave.', 'error');
       }
     } catch {
-      showToast('Could not record leave.', 'error');
+      showToast('Could not save leave.', 'error');
     } finally {
       setLeaveSubmitting(false);
     }
@@ -574,7 +623,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             {/* Record Leave / Half-Day Trigger */}
             <button
               type="button"
-              onClick={() => setIsLeaveModalOpen(true)}
+              onClick={() => openCreateLeaveModal('')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer shadow-2xs"
             >
               <PlusCircle className="w-3.5 h-3.5 text-teal-600" />
@@ -1586,13 +1635,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setLeaveForm((prev) => ({
-                                        ...prev,
+                                    title="Edit Punch-In / Out / Break / Half-Day"
+                                    onClick={() =>
+                                      setEditingTimeline({
                                         employeeId: emp.id,
-                                      }));
-                                      setIsLeaveModalOpen(true);
-                                    }}
+                                        employeeName: emp.name,
+                                        date: selectedDate,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                    <span>Edit</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openCreateLeaveModal(emp.id)}
                                     className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 border border-teal-200/80 hover:bg-teal-100 transition-colors cursor-pointer"
                                   >
                                     + Leave
@@ -1697,16 +1755,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <span className="font-semibold text-slate-700">{metrics.leaveBalance.total}d left</span>
                             </div>
 
-                            <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setLeaveForm((prev) => ({
-                                    ...prev,
+                                onClick={() =>
+                                  setEditingTimeline({
                                     employeeId: emp.id,
-                                  }));
-                                  setIsLeaveModalOpen(true);
-                                }}
+                                    employeeName: emp.name,
+                                    date: selectedDate,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200 transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openCreateLeaveModal(emp.id)}
                                 className="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer"
                               >
                                 + Leave
@@ -1831,7 +1897,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsLeaveModalOpen(true)}
+                  onClick={() => openCreateLeaveModal('')}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#0D9488] text-white hover:bg-teal-700 transition-all cursor-pointer shadow-2xs"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
@@ -1944,15 +2010,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </span>
                               )}
                             </td>
-                            <td className="py-3 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteLeave(item.id, item.employee_name)}
-                                title="Revoke / Delete Leave"
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditLeaveModal(item)}
+                                  title="Edit Leave / Half-Day"
+                                  className="p-1.5 text-slate-500 hover:text-teal-700 hover:bg-teal-50 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLeave(item.id, item.employee_name)}
+                                  title="Revoke / Delete Leave"
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -2035,13 +2111,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               Approved
                             </span>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLeave(item.id, item.employee_name)}
-                            className="font-bold text-rose-600 hover:text-rose-700 px-2 py-1 cursor-pointer"
-                          >
-                            Revoke
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openEditLeaveModal(item)}
+                              className="inline-flex items-center gap-1 font-bold text-teal-700 hover:text-teal-800 px-2 py-1 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLeave(item.id, item.employee_name)}
+                              className="font-bold text-rose-600 hover:text-rose-700 px-2 py-1 cursor-pointer"
+                            >
+                              Revoke
+                            </button>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -2083,13 +2169,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <CalendarDays className="w-4 h-4 text-teal-700" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Record Leave or Half-Day</h3>
-                  <p className="text-xs text-slate-500">Grant paid leave or record half-day schedule</p>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {editingLeaveId ? 'Edit Leave or Half-Day' : 'Record Leave or Half-Day'}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {editingLeaveId ? 'Update leave dates, category, status or remarks' : 'Grant paid leave or record half-day schedule'}
+                  </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setIsLeaveModalOpen(false)}
+                onClick={() => {
+                  setIsLeaveModalOpen(false);
+                  setEditingLeaveId(null);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -2106,9 +2199,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </label>
                 <select
                   required
+                  disabled={Boolean(editingLeaveId)}
                   value={leaveForm.employeeId}
                   onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">-- Choose an employee --</option>
                   {roster.map((emp) => (
@@ -2119,23 +2213,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </select>
               </div>
 
-              {/* Leave Type / Category */}
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Category / Schedule <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  value={leaveForm.leaveCategory}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, leaveCategory: e.target.value as any })}
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
-                >
-                  <option value="CASUAL">Casual Leave (CL) — 100% Paid</option>
-                  <option value="SICK">Sick Leave (SL) — 100% Paid</option>
-                  <option value="PAID">Paid Annual Leave (PL) — 100% Paid</option>
-                  <option value="HALF_DAY_1">Half-Day (1st Half Session)</option>
-                  <option value="HALF_DAY_2">Half-Day (2nd Half Session)</option>
-                  <option value="UNPAID">Unpaid Leave (Loss of Pay / LOP)</option>
-                </select>
+              {/* Leave Type / Category & (when editing) Status */}
+              <div className={editingLeaveId ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Category / Schedule <span className="text-rose-500">*</span>
+                  </label>
+                  <select
+                    value={leaveForm.leaveCategory}
+                    onChange={(e) => setLeaveForm({ ...leaveForm, leaveCategory: e.target.value as any })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                  >
+                    <option value="CASUAL">Casual Leave (CL) — 100% Paid</option>
+                    <option value="SICK">Sick Leave (SL) — 100% Paid</option>
+                    <option value="PAID">Paid Annual Leave (PL) — 100% Paid</option>
+                    <option value="HALF_DAY_1">Half-Day (1st Half Session)</option>
+                    <option value="HALF_DAY_2">Half-Day (2nd Half Session)</option>
+                    <option value="UNPAID">Unpaid Leave (Loss of Pay / LOP)</option>
+                  </select>
+                </div>
+
+                {editingLeaveId && (
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Approval Status <span className="text-rose-500">*</span>
+                    </label>
+                    <select
+                      value={leaveForm.status}
+                      onChange={(e) => setLeaveForm({ ...leaveForm, status: e.target.value as any })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    >
+                      <option value="APPROVED">Approved</option>
+                      <option value="PENDING">Pending</option>
+                      <option value="REJECTED">Rejected</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Dates */}
@@ -2192,7 +2305,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setIsLeaveModalOpen(false)}
+                  onClick={() => {
+                    setIsLeaveModalOpen(false);
+                    setEditingLeaveId(null);
+                  }}
                   className="px-4 py-2 text-xs font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
                 >
                   Cancel
@@ -2202,7 +2318,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   disabled={leaveSubmitting}
                   className="px-5 py-2 text-xs font-bold rounded-xl bg-[#0D9488] text-white hover:bg-teal-700 shadow-sm transition-all cursor-pointer disabled:opacity-50"
                 >
-                  {leaveSubmitting ? 'Recording...' : 'Grant & Record Leave'}
+                  {leaveSubmitting ? 'Saving...' : editingLeaveId ? 'Save Leave Changes' : 'Grant & Record Leave'}
                 </button>
               </div>
             </form>
@@ -2342,7 +2458,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <Calendar className="w-4 h-4 text-teal-600" />
                       <span>Attendance Snapshot • {isToday ? 'Today' : formatDateOption(selectedDate)}</span>
                     </h4>
-                    {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate, isDirector(selectedEmployee))}
+                    <div className="flex items-center gap-2">
+                      {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate, isDirector(selectedEmployee))}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingTimeline({
+                            employeeId: selectedEmployee.id,
+                            employeeName: selectedEmployee.name,
+                            date: selectedDate,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3 text-teal-600" />
+                        <span>Edit</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-4 gap-2 pt-1">
@@ -2651,6 +2783,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {editingTimeline && (
+        <TimelineEditorModal
+          employeeId={editingTimeline.employeeId}
+          employeeName={editingTimeline.employeeName}
+          date={editingTimeline.date}
+          onClose={() => setEditingTimeline(null)}
+          onSaved={() => void loadDashboardData(false)}
+        />
       )}
 
       {/* FOOTER */}

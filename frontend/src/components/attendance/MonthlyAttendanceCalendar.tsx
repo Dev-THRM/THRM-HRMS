@@ -9,7 +9,8 @@ import {
   Clapperboard,
   Building2,
   RefreshCw,
-  Crown
+  Crown,
+  Pencil
 } from 'lucide-react';
 import {
   companyService,
@@ -17,6 +18,7 @@ import {
   type MonthlyAttendanceResponse
 } from '../../services/companyService';
 import { API_BASE } from '../../config/api';
+import { TimelineEditorModal } from './TimelineEditorModal';
 
 interface MonthlyAttendanceCalendarProps {
   employeeId: string;
@@ -41,8 +43,9 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   const [monthData, setMonthData] = useState<MonthlyAttendanceResponse | null>(null);
   const [selectedDay, setSelectedDay] = useState<MonthDayAttendance | null>(null);
 
-  // Approval action in progress
+  // Approval action & Timeline Editor in progress
   const [isApproving, setIsApproving] = useState<boolean>(false);
+  const [editingDate, setEditingDate] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -51,20 +54,25 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   };
 
   // Fetch monthly attendance data
-  const loadMonthData = async (y: number, m: number) => {
+  const loadMonthData = async (y: number, m: number, keepDate?: string) => {
     setIsLoading(true);
     try {
       const res = await companyService.getMonthlyAttendance(employeeId, y, m);
       if (res.success) {
         setMonthData(res);
-        // Default selected day: today if in this month, or the latest past day with data, or day 1
-        const todayDay = res.days.find((d) => d.isToday);
-        if (todayDay) {
-          setSelectedDay(todayDay);
-        } else if (res.days.length > 0) {
-          // Find latest past day
-          const pastDays = res.days.filter((d) => d.isPast || d.status !== 'UPCOMING');
-          setSelectedDay(pastDays.length > 0 ? pastDays[pastDays.length - 1] : res.days[0]);
+        const kept = keepDate ? res.days.find((d) => d.date === keepDate) : null;
+        if (kept) {
+          setSelectedDay(kept);
+        } else {
+          // Default selected day: today if in this month, or the latest past day with data, or day 1
+          const todayDay = res.days.find((d) => d.isToday);
+          if (todayDay) {
+            setSelectedDay(todayDay);
+          } else if (res.days.length > 0) {
+            // Find latest past day
+            const pastDays = res.days.filter((d) => d.isPast || d.status !== 'UPCOMING');
+            setSelectedDay(pastDays.length > 0 ? pastDays[pastDays.length - 1] : res.days[0]);
+          }
         }
       }
     } catch (e) {
@@ -453,24 +461,37 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                   <p className="text-xs text-slate-400 mt-0.5">Daily Attendance Snapshot</p>
                 </div>
 
-                {/* Status Badge */}
-                <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                  (selectedDay.status === 'PRESENT' || (isDirectorUser && (selectedDay.status as string) === 'LATE'))
-                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50'
-                    : selectedDay.status === 'SHOOT'
-                    ? 'bg-indigo-950 text-indigo-300 border border-indigo-500/60'
-                    : selectedDay.status === 'ABSENT'
-                    ? 'bg-rose-950 text-rose-300 border border-rose-800/60'
-                    : selectedDay.status === 'ON_LEAVE'
-                    ? 'bg-purple-950 text-purple-300 border border-purple-600/60'
-                    : selectedDay.status === 'HALF_DAY'
-                    ? 'bg-amber-950 text-amber-300 border border-amber-600/60'
-                    : selectedDay.status === 'WEEK_OFF'
-                    ? 'bg-slate-800 text-slate-400 border border-slate-700'
-                    : 'bg-slate-800 text-slate-500'
-                }`}>
-                  {isDirectorUser && (selectedDay.status as string) === 'LATE' ? 'Present' : selectedDay.statusBadgeLabel}
-                </span>
+                {/* Status Badge & Director Edit Button */}
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
+                    (selectedDay.status === 'PRESENT' || (isDirectorUser && (selectedDay.status as string) === 'LATE'))
+                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50'
+                      : selectedDay.status === 'SHOOT'
+                      ? 'bg-indigo-950 text-indigo-300 border border-indigo-500/60'
+                      : selectedDay.status === 'ABSENT'
+                      ? 'bg-rose-950 text-rose-300 border border-rose-800/60'
+                      : selectedDay.status === 'ON_LEAVE'
+                      ? 'bg-purple-950 text-purple-300 border border-purple-600/60'
+                      : selectedDay.status === 'HALF_DAY'
+                      ? 'bg-amber-950 text-amber-300 border border-amber-600/60'
+                      : selectedDay.status === 'WEEK_OFF'
+                      ? 'bg-slate-800 text-slate-400 border border-slate-700'
+                      : 'bg-slate-800 text-slate-500'
+                  }`}>
+                    {isDirectorUser && (selectedDay.status as string) === 'LATE' ? 'Present' : selectedDay.statusBadgeLabel}
+                  </span>
+                  {isDirectorView && (selectedDay.isToday || selectedDay.isPast) && (
+                    <button
+                      type="button"
+                      onClick={() => setEditingDate(selectedDay.date)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
+                      title="Edit punches or mark Half-Day / Present / Absent"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Working Hours Breakdown */}
@@ -628,6 +649,19 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
         </div>
 
       </div>
+
+      {editingDate && (
+        <TimelineEditorModal
+          employeeId={employeeId}
+          employeeName={monthData?.employee?.name || employeeName || 'Employee'}
+          date={editingDate}
+          onClose={() => setEditingDate(null)}
+          onSaved={() => {
+            void loadMonthData(currentYear, currentMonth, editingDate);
+            onRefreshParent?.();
+          }}
+        />
+      )}
 
     </div>
   );
