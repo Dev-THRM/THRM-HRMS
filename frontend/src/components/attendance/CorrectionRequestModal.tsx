@@ -165,8 +165,8 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs" role="dialog" aria-modal="true">
-      <div className="bg-white rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/60 backdrop-blur-xs text-slate-900" role="dialog" aria-modal="true">
+      <div className="bg-white text-slate-900 rounded-t-3xl sm:rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl border border-slate-200">
         <div className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3 border-b border-slate-100">
           <div>
             <h3 className="text-base font-extrabold text-slate-900">Request attendance correction</h3>
@@ -233,11 +233,11 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
                   <select
                     value={r.type}
                     onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, type: e.target.value as PunchType } : x)))}
-                    className="flex-1 min-w-[150px] px-2 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                    className="flex-1 min-w-[150px] px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium"
                     aria-label="Punch type"
                   >
                     {PUNCH_TYPE_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
+                      <option key={o.value} value={o.value} className="bg-white text-slate-900">
                         {o.label}
                       </option>
                     ))}
@@ -246,19 +246,19 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
                     type="time"
                     value={r.time}
                     onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, time: e.target.value } : x)))}
-                    className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                    className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium"
                     aria-label="Actual time"
                   />
                   {r.type === 'IN' && (
                     <select
                       value={r.workMode}
                       onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, workMode: e.target.value as Row['workMode'] } : x)))}
-                      className="w-32 px-2 py-2 rounded-lg border border-slate-200 bg-white text-xs"
+                      className="w-32 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium"
                       aria-label="Work mode"
                     >
-                      <option value="OFFICE">In office</option>
-                      <option value="WFH">Work from home</option>
-                      <option value="SHOOT">Shoot / field</option>
+                      <option value="OFFICE" className="bg-white text-slate-900">In office</option>
+                      <option value="WFH" className="bg-white text-slate-900">Work from home</option>
+                      <option value="SHOOT" className="bg-white text-slate-900">Shoot / field</option>
                     </select>
                   )}
                   <button
