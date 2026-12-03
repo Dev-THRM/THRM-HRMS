@@ -1209,7 +1209,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({
                               }}
                               className="text-xs text-teal-700 font-semibold hover:underline block mx-auto cursor-pointer"
                             >
-                              ← Unlock with 4-Digit PIN instead
+                              Unlock with 4-Digit PIN instead
                             </button>
                           )}
                         <p className="text-[11px] text-slate-400">
