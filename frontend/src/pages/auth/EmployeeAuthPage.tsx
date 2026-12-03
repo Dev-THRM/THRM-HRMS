@@ -466,7 +466,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                       : 'border-transparent text-slate-400 hover:text-slate-700'
                   }`}
                 >
-                  Company Auth
+                  Admin Portal
                 </button>
               </div>
             )}
