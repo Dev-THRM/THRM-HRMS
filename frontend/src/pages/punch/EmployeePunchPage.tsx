@@ -1064,7 +1064,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <Clock className="w-3.5 h-3.5 text-slate-400" />
               </div>
 
-              {todayPunches.length === 0 ? (
+              {/* {todayPunches.length === 0 ? (
                 <p className="text-xs text-slate-400 py-3 text-center">No punches recorded today</p>
               ) : (
                 <div className="space-y-2">
@@ -1091,7 +1091,39 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   ))}
                 </div>
               )}
-            </div>
+            </div> */}
+            {todayPunches.length === 0 ? (
+  <p className="text-xs text-slate-400 py-3 text-center">
+    No punches recorded today
+  </p>
+) : (
+  <div className="space-y-2 max-h-30 overflow-y-auto pr-2">
+    {todayPunches.map((p) => (
+      <div key={p.id} className="flex items-center justify-between text-xs">
+        <div className="flex items-center gap-2">
+          <span
+            className={`w-2 h-2 rounded-full ${
+              p.workMode === 'SHOOT' || p.type === 'SHOOT_START'
+                ? 'bg-indigo-600'
+                : p.type === 'SHOOT_END'
+                ? 'bg-teal-600'
+                : p.type === 'IN'
+                ? 'bg-emerald-500'
+                : p.type === 'OUT'
+                ? 'bg-rose-500'
+                : 'bg-amber-500'
+            }`}
+          />
+          <span className="text-slate-800 font-medium">{p.label}</span>
+        </div>
+        <span className="font-mono text-slate-600 font-bold">
+          {p.time}
+        </span>
+      </div>
+    ))}
+  </div>
+)}
+</div>
 
             {/* Holidays */}
             {holidayInfo && (holidayInfo.today.off || holidayInfo.upcoming.length > 0) && (
