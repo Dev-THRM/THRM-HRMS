@@ -420,7 +420,6 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                 <Building2 className="w-3.5 h-3.5" />
                 Multi-Policy HRMS
               </span>
-              <span className="text-emerald-600 font-medium">● MySQL Connected</span>
             </div>
           </div>
 
