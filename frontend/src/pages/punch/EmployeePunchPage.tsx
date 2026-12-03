@@ -1118,17 +1118,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             )}
 
             {/* Forgot a punch? */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2 text-xs text-slate-600">
+            <div className="bg-white flex flex-col rounded-2xl border border-slate-200/80 p-7 shadow-md space-y-3 text-base text-slate-600">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-slate-800">Forgot to punch?</span>
-                <button
-                  onClick={resetTodayForDemo}
-                  className="text-teal-600 hover:text-teal-700 font-semibold cursor-pointer hover:underline"
-                >
-                  Refresh
-                </button>
+                
               </div>
-              <p className="text-[11px] text-slate-500">Missed a punch-out, break resume or shoot switch? Ask your directors to fix the time.</p>
+              <p className="text-[12px] text-slate-500">Missed a punch-out, break resume or shoot switch? Ask your directors to fix the time.</p>
               <button
                 type="button"
                 onClick={() => setShowCorrection(true)}
