@@ -19,6 +19,8 @@ import {
   AlertCircle,
   CircleX,
   House,
+  Soup,
+  Utensils
 } from "lucide-react";
 import { useAttendance } from "../../context/useAttendance";
 import type { AuthenticatedEmployee } from "../../services/authService";
@@ -943,12 +945,15 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                           <span className="flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Approved by your director
-                          </span> 
+                          </span>
                         </div>
                       )}
                     {approvalStatus === "REJECTED" && (
                       <div className="mt-2 py-1.5 px-3 rounded-xl bg-rose-50 border border-rose-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-rose-800 shadow-2xs">
-                        <span>❌ Disapproved by Director (Marked Absent)</span>
+                        <span className="flex items-center gap-1">
+                          <CircleX className="w-3.5 h-3.5" />
+                          Disapproved by Director (Marked Absent)
+                        </span>
                       </div>
                     )}
                   </div>
@@ -956,8 +961,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Hours Bento Tile */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                        🏢 In-Office
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        <Building2 className="w-3 h-3" />
+                        In-Office
                       </span>
                       <span className="text-sm font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h{" "}
@@ -965,8 +971,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       </span>
                     </div>
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">
-                        🎬 Shoot / Field
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider flex items-center gap-1">
+                        <Clapperboard size={13} strokeWidth={2.5} />
+                        Shoot / Field
                       </span>
                       <span className="text-sm font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h{" "}
@@ -983,7 +990,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Clapperboard className="w-4 h-4 text-indigo-600" />
-                      <span>🎬 Head Out to Shoot / Field</span>
+                      <span> Head Out to Shoot / Field</span>
                     </button>
                   ) : (
                     <button
@@ -993,7 +1000,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       className="w-full py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Building2 className="w-4 h-4 text-teal-600" />
-                      <span>🏢 Return to Office Base</span>
+                      <span>Return to Office Base</span>
                     </button>
                   )}
 
@@ -1014,7 +1021,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         onClick={() => runAction(() => startBreak("Lunch"))}
                         className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <span>🍱 Lunch Break</span>
+                        <Utensils size={13} /><span> Lunch Break</span>
                       </button>
 
                       <button
@@ -1076,8 +1083,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Summary */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
-                        🏢 In-Office
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider flex items-center gap-1">
+                        <Building2 size={12} />
+                        In-Office
                       </span>
                       <span className="text-xs font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h{" "}
@@ -1085,8 +1093,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       </span>
                     </div>
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">
-                        🎬 Out of Office (Shoot)
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider flex items-center gap-1">
+                        <Clapperboard size={12} />
+                        Out of Office (Shoot)
                       </span>
                       <span className="text-xs font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h{" "}
@@ -1271,8 +1280,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               {effectivePolicy?.breakType === "FIXED" ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">
-                      🍱 Lunch Break
+                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1">
+                      <Utensils size={13} />
+                      Lunch Break
                     </span>
                     <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                       {format12Hour(
@@ -1287,8 +1297,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">
-                      ☕ Tea / Short Break
+                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider flex items-center gap-1">
+                      <Coffee size={13} />
+                      Tea / Short Break
                     </span>
                     <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                       {format12Hour(effectivePolicy?.teaBreakStart || "16:30")}{" "}
@@ -1303,8 +1314,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <div className="space-y-2 pt-1">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">
-                        🍱 Lunch Break
+                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider flex items-center gap-1">
+                        <Soup size={13} />
+                        Lunch Break
                       </span>
                       <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                         Flexible
@@ -1315,8 +1327,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     </div>
 
                     <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">
-                        ☕ Tea / Coffee
+                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider flex items-center gap-1">
+                        <Coffee size={13} />
+                        Tea / Coffee
                       </span>
                       <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                         Flexible

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from "react";
 import {
   Users,
   Clock,
@@ -28,30 +28,34 @@ import {
   Wrench,
   CalendarHeart,
   Pencil,
-} from 'lucide-react';
+  Utensils,
+} from "lucide-react";
 import {
   companyService,
   type DashboardKPI,
   type EmployeeRosterItem,
   type CompanyLeaveRecord,
-  type RecordLeavePayload
-} from '../../services/companyService';
-import type { AuthenticatedEmployee } from '../../services/authService';
-import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
-import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
-import { TimelineEditorModal } from '../../components/attendance/TimelineEditorModal';
-import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
-import { CorrectionsPanel } from '../../components/attendance/CorrectionsPanel';
-import { HolidaysPanel } from '../../components/attendance/HolidaysPanel';
-import { AccountAccessCard } from '../../components/attendance/AccountAccessCard';
-import { API_BASE } from '../../config/api';
-import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
+  type RecordLeavePayload,
+} from "../../services/companyService";
+import type { AuthenticatedEmployee } from "../../services/authService";
+import {
+  DesktopNavTabs,
+  MobileBottomNav,
+} from "../../components/navigation/NavigationTabs";
+import { MonthlyAttendanceCalendar } from "../../components/attendance/MonthlyAttendanceCalendar";
+import { TimelineEditorModal } from "../../components/attendance/TimelineEditorModal";
+import { SalaryAuditReport } from "../../components/reports/SalaryAuditReport";
+import { CorrectionsPanel } from "../../components/attendance/CorrectionsPanel";
+import { HolidaysPanel } from "../../components/attendance/HolidaysPanel";
+import { AccountAccessCard } from "../../components/attendance/AccountAccessCard";
+import { API_BASE } from "../../config/api";
+import { format12Hour, getTodayISTString } from "../../utils/timeUtils";
 
 interface AdminDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
   onLogout: () => void;
-  currentView: 'punch' | 'dashboard' | 'config';
-  onNavigate: (view: 'punch' | 'dashboard' | 'config') => void;
+  currentView: "punch" | "dashboard" | "config";
+  onNavigate: (view: "punch" | "dashboard" | "config") => void;
 }
 
 export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
@@ -69,11 +73,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     onLeaveToday: 0,
     wfhToday: 0,
     absentToday: 0,
-    onTimeRate: '100%',
+    onTimeRate: "100%",
   });
   const [roster, setRoster] = useState<EmployeeRosterItem[]>([]);
   const [leaves, setLeaves] = useState<CompanyLeaveRecord[]>([]);
-  const [pendingApprovals, setPendingApprovals] = useState<{ attendance: any[]; leaves: any[]; totalPending: number; pendingCorrections?: number }>({
+  const [pendingApprovals, setPendingApprovals] = useState<{
+    attendance: any[];
+    leaves: any[];
+    totalPending: number;
+    pendingCorrections?: number;
+  }>({
     attendance: [],
     leaves: [],
     totalPending: 0,
@@ -82,23 +91,38 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'corrections' | 'reports' | 'holidays' | 'personal'>('roster');
-  const [dayOff, setDayOff] = useState<{ off: boolean; kind: string; name: string | null } | null>(null);
+  const [activeTab, setActiveTab] = useState<
+    | "roster"
+    | "live"
+    | "leaves"
+    | "corrections"
+    | "reports"
+    | "holidays"
+    | "personal"
+  >("roster");
+  const [dayOff, setDayOff] = useState<{
+    off: boolean;
+    kind: string;
+    name: string | null;
+  } | null>(null);
 
   // Search & Filters
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDepartment, setSelectedDepartment] = useState('ALL');
-  const [selectedTier, setSelectedTier] = useState('ALL');
-  const [selectedStatus, setSelectedStatus] = useState('ALL');
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedDepartment, setSelectedDepartment] = useState("ALL");
+  const [selectedTier, setSelectedTier] = useState("ALL");
+  const [selectedStatus, setSelectedStatus] = useState("ALL");
 
   // Selected Attendance Date
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISTString());
-  const [availableDates, setAvailableDates] = useState<string[]>([getTodayISTString()]);
+  const [availableDates, setAvailableDates] = useState<string[]>([
+    getTodayISTString(),
+  ]);
   const isToday = selectedDate === getTodayISTString();
 
   // Detail Modal State
-  const [selectedEmployee, setSelectedEmployee] = useState<EmployeeRosterItem | null>(null);
-  const [modalTab, setModalTab] = useState<'snapshot' | 'calendar'>('snapshot');
+  const [selectedEmployee, setSelectedEmployee] =
+    useState<EmployeeRosterItem | null>(null);
+  const [modalTab, setModalTab] = useState<"snapshot" | "calendar">("snapshot");
 
   // Record / Edit Leave Modal State
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
@@ -106,18 +130,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [leaveSubmitting, setLeaveSubmitting] = useState(false);
   const [leaveForm, setLeaveForm] = useState<{
     employeeId: string;
-    leaveCategory: 'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY_1' | 'HALF_DAY_2' | 'UNPAID';
+    leaveCategory:
+      | "CASUAL"
+      | "SICK"
+      | "PAID"
+      | "HALF_DAY_1"
+      | "HALF_DAY_2"
+      | "UNPAID";
     startDate: string;
     endDate: string;
     reason: string;
-    status: 'APPROVED' | 'PENDING' | 'REJECTED';
+    status: "APPROVED" | "PENDING" | "REJECTED";
   }>({
-    employeeId: '',
-    leaveCategory: 'CASUAL',
+    employeeId: "",
+    leaveCategory: "CASUAL",
     startDate: getTodayISTString(),
     endDate: getTodayISTString(),
-    reason: '',
-    status: 'APPROVED',
+    reason: "",
+    status: "APPROVED",
   });
 
   // Quick Punch / Half-Day Timeline Editor State
@@ -128,34 +158,56 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   } | null>(null);
 
   // Notification Toast
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    type: "success" | "error";
+  } | null>(null);
 
   // Delete & Offboarding Modal State (Fired or Resigned Employees)
-  const [employeeToDelete, setEmployeeToDelete] = useState<EmployeeRosterItem | null>(null);
-  const [deleteReason, setDeleteReason] = useState<'RESIGNED' | 'FIRED' | 'ACCIDENTAL' | 'OTHER'>('RESIGNED');
-  const [deleteNotes, setDeleteNotes] = useState<string>('');
+  const [employeeToDelete, setEmployeeToDelete] =
+    useState<EmployeeRosterItem | null>(null);
+  const [deleteReason, setDeleteReason] = useState<
+    "RESIGNED" | "FIRED" | "ACCIDENTAL" | "OTHER"
+  >("RESIGNED");
+  const [deleteNotes, setDeleteNotes] = useState<string>("");
   const [isDeletingEmployee, setIsDeletingEmployee] = useState<boolean>(false);
 
-  const showToast = (message: string, type: 'success' | 'error' = 'success') => {
+  const showToast = (
+    message: string,
+    type: "success" | "error" = "success",
+  ) => {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   };
 
   const formatDateOption = (dateStr: string) => {
-    if (!dateStr) return '';
+    if (!dateStr) return "";
     const today = getTodayISTString();
     if (dateStr === today) {
-      return `Today (${new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short' }).format(new Date())})`;
+      return `Today (${new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" }).format(new Date())})`;
     }
 
     const yDate = new Date();
     yDate.setDate(yDate.getDate() - 1);
-    const yStr = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(yDate);
+    const yStr = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(yDate);
 
-    const [y, m, d] = dateStr.split('-').map(Number);
+    const [y, m, d] = dateStr.split("-").map(Number);
     const dateObj = new Date(Date.UTC(y, m - 1, d));
-    const formatted = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(dateObj);
-    const weekday = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short' }).format(dateObj);
+    const formatted = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "UTC",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    }).format(dateObj);
+    const weekday = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "UTC",
+      weekday: "short",
+    }).format(dateObj);
 
     if (dateStr === yStr) {
       return `Yesterday (${formatted})`;
@@ -165,20 +217,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   // Load Overview Data
-  const loadDashboardData = async (showLoadingSpinner = true, targetDate?: string) => {
+  const loadDashboardData = async (
+    showLoadingSpinner = true,
+    targetDate?: string,
+  ) => {
     if (showLoadingSpinner) setIsLoading(true);
     else setIsRefreshing(true);
 
     const dateToQuery = targetDate !== undefined ? targetDate : selectedDate;
 
     try {
-      const companyId = authenticatedEmployee.companyId || 'default';
+      const companyId = authenticatedEmployee.companyId || "default";
       const [overviewRes, leavesRes, pendingRes] = await Promise.all([
         companyService.getCompanyDashboardOverview(companyId, dateToQuery),
         companyService.getCompanyLeaves(companyId),
         fetch(`${API_BASE}/attendance/pending-approvals`)
           .then((r) => r.json())
-          .catch(() => ({ success: false, attendance: [], leaves: [], totalPending: 0 })),
+          .catch(() => ({
+            success: false,
+            attendance: [],
+            leaves: [],
+            totalPending: 0,
+          })),
       ]);
 
       if (overviewRes.success && overviewRes.kpi && overviewRes.roster) {
@@ -188,7 +248,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         if (overviewRes.selectedDate) {
           setSelectedDate(overviewRes.selectedDate);
         }
-        if (overviewRes.availableDates && overviewRes.availableDates.length > 0) {
+        if (
+          overviewRes.availableDates &&
+          overviewRes.availableDates.length > 0
+        ) {
           setAvailableDates(overviewRes.availableDates);
         }
       }
@@ -204,8 +267,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         });
       }
     } catch (err) {
-      console.error('Error fetching admin dashboard data:', err);
-      showToast('Failed to load company metrics.', 'error');
+      console.error("Error fetching admin dashboard data:", err);
+      showToast("Failed to load company metrics.", "error");
     } finally {
       setIsLoading(false);
       setIsRefreshing(false);
@@ -218,22 +281,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     loadDashboardData(true, newDate);
   };
 
-  const handleApprovalAction = async (token: string, action: 'approve' | 'reject') => {
+  const handleApprovalAction = async (
+    token: string,
+    action: "approve" | "reject",
+  ) => {
     try {
       const res = await fetch(`${API_BASE}/attendance/approval/${token}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
       const data = await res.json();
       if (data.success) {
-        showToast(`Request ${action === 'approve' ? 'approved' : 'rejected'} successfully!`);
+        showToast(
+          `Request ${action === "approve" ? "approved" : "rejected"} successfully!`,
+        );
         await loadDashboardData(false);
       } else {
-        showToast(data.message || 'Failed to update approval status.', 'error');
+        showToast(data.message || "Failed to update approval status.", "error");
       }
     } catch {
-      showToast('Error communicating with approval server.', 'error');
+      showToast("Error communicating with approval server.", "error");
     }
   };
 
@@ -247,8 +315,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   }, [authenticatedEmployee.companyId]);
 
   // Handle Reset Device Binding
-  const handleResetDevice = async (employeeId: string, employeeName: string) => {
-    if (!window.confirm(`Reset device authorization for ${employeeName}?\nThey will be able to register a new mobile phone or PC on their next login.`)) {
+  const handleResetDevice = async (
+    employeeId: string,
+    employeeName: string,
+  ) => {
+    if (
+      !window.confirm(
+        `Reset device authorization for ${employeeName}?\nThey will be able to register a new mobile phone or PC on their next login.`,
+      )
+    ) {
       return;
     }
 
@@ -260,92 +335,117 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           prev.map((emp) =>
             emp.id === employeeId
               ? { ...emp, registeredDeviceName: null, registeredDeviceId: null }
-              : emp
-          )
+              : emp,
+          ),
         );
         if (selectedEmployee && selectedEmployee.id === employeeId) {
           setSelectedEmployee((prev) =>
-            prev ? { ...prev, registeredDeviceName: null, registeredDeviceId: null } : null
+            prev
+              ? {
+                  ...prev,
+                  registeredDeviceName: null,
+                  registeredDeviceId: null,
+                }
+              : null,
           );
         }
       } else {
-        showToast(res.message || 'Failed to reset device.', 'error');
+        showToast(res.message || "Failed to reset device.", "error");
       }
     } catch {
-      showToast('Could not reset device binding.', 'error');
+      showToast("Could not reset device binding.", "error");
     }
   };
 
   const handleOpenEmployeeDetails = (emp: EmployeeRosterItem) => {
     setSelectedEmployee(emp);
-    setModalTab('snapshot');
+    setModalTab("snapshot");
   };
 
   // Handle Prompt Delete Employee
   const handlePromptDeleteEmployee = (emp: EmployeeRosterItem) => {
-    if (emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    if (emp.email.toLowerCase().trim() === "snehadewani07@gmail.com") {
+      showToast("Cannot delete Company Owner / Founder account.", "error");
       return;
     }
     setEmployeeToDelete(emp);
-    setDeleteReason('RESIGNED');
-    setDeleteNotes('');
+    setDeleteReason("RESIGNED");
+    setDeleteNotes("");
   };
 
   // Handle Confirm Delete Employee
   const handleConfirmDeleteEmployee = async () => {
     if (!employeeToDelete) return;
 
-    if (employeeToDelete.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    if (
+      employeeToDelete.email.toLowerCase().trim() === "snehadewani07@gmail.com"
+    ) {
+      showToast("Cannot delete Company Owner / Founder account.", "error");
       setEmployeeToDelete(null);
       return;
     }
 
     setIsDeletingEmployee(true);
     try {
-      const res = await companyService.deleteEmployee(employeeToDelete.id, deleteReason, deleteNotes);
+      const res = await companyService.deleteEmployee(
+        employeeToDelete.id,
+        deleteReason,
+        deleteNotes,
+      );
       if (res.success) {
-        showToast(res.message || `Employee ${employeeToDelete.name} has been deleted.`);
+        showToast(
+          res.message || `Employee ${employeeToDelete.name} has been deleted.`,
+        );
         setRoster((prev) => prev.filter((e) => e.id !== employeeToDelete.id));
         if (selectedEmployee?.id === employeeToDelete.id) {
           setSelectedEmployee(null);
         }
-        setKpi((prev) => (prev ? { ...prev, totalEmployees: Math.max(0, prev.totalEmployees - 1) } : prev));
+        setKpi((prev) =>
+          prev
+            ? { ...prev, totalEmployees: Math.max(0, prev.totalEmployees - 1) }
+            : prev,
+        );
         setEmployeeToDelete(null);
-        setDeleteNotes('');
-        setDeleteReason('RESIGNED');
+        setDeleteNotes("");
+        setDeleteReason("RESIGNED");
         loadDashboardData(false);
       } else {
-        showToast(res.message || 'Failed to delete employee.', 'error');
+        showToast(res.message || "Failed to delete employee.", "error");
       }
     } catch {
-      showToast('Could not delete employee. Please try again.', 'error');
+      showToast("Could not delete employee. Please try again.", "error");
     } finally {
       setIsDeletingEmployee(false);
     }
   };
 
-  const openCreateLeaveModal = (employeeId = '') => {
+  const openCreateLeaveModal = (employeeId = "") => {
     setEditingLeaveId(null);
     setLeaveForm({
       employeeId,
-      leaveCategory: 'CASUAL',
+      leaveCategory: "CASUAL",
       startDate: getTodayISTString(),
       endDate: getTodayISTString(),
-      reason: '',
-      status: 'APPROVED',
+      reason: "",
+      status: "APPROVED",
     });
     setIsLeaveModalOpen(true);
   };
 
   const openEditLeaveModal = (item: CompanyLeaveRecord) => {
-    let cat: 'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY_1' | 'HALF_DAY_2' | 'UNPAID' = 'CASUAL';
-    if (item.is_half_day || item.leave_type === 'HALF_DAY') {
-      cat = item.half_day_session === 'SECOND_HALF' ? 'HALF_DAY_2' : 'HALF_DAY_1';
-    } else if (item.leave_type === 'SICK') cat = 'SICK';
-    else if (item.leave_type === 'PAID') cat = 'PAID';
-    else if (item.leave_type === 'UNPAID') cat = 'UNPAID';
+    let cat:
+      | "CASUAL"
+      | "SICK"
+      | "PAID"
+      | "HALF_DAY_1"
+      | "HALF_DAY_2"
+      | "UNPAID" = "CASUAL";
+    if (item.is_half_day || item.leave_type === "HALF_DAY") {
+      cat =
+        item.half_day_session === "SECOND_HALF" ? "HALF_DAY_2" : "HALF_DAY_1";
+    } else if (item.leave_type === "SICK") cat = "SICK";
+    else if (item.leave_type === "PAID") cat = "PAID";
+    else if (item.leave_type === "UNPAID") cat = "UNPAID";
 
     setEditingLeaveId(item.id);
     setLeaveForm({
@@ -353,8 +453,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       leaveCategory: cat,
       startDate: item.start_date,
       endDate: item.end_date || item.start_date,
-      reason: item.reason || '',
-      status: (item.status as 'APPROVED' | 'PENDING' | 'REJECTED') || 'APPROVED',
+      reason: item.reason || "",
+      status:
+        (item.status as "APPROVED" | "PENDING" | "REJECTED") || "APPROVED",
     });
     setIsLeaveModalOpen(true);
   };
@@ -363,23 +464,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const handleRecordLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!leaveForm.employeeId) {
-      showToast('Please select an employee.', 'error');
+      showToast("Please select an employee.", "error");
       return;
     }
 
     setLeaveSubmitting(true);
     try {
-      const isHalfDay = leaveForm.leaveCategory === 'HALF_DAY_1' || leaveForm.leaveCategory === 'HALF_DAY_2';
-      const halfDaySession = leaveForm.leaveCategory === 'HALF_DAY_1' ? 'FIRST_HALF' : leaveForm.leaveCategory === 'HALF_DAY_2' ? 'SECOND_HALF' : undefined;
-      let actualLeaveType: 'CASUAL' | 'SICK' | 'PAID' | 'UNPAID' | 'HALF_DAY' = 'CASUAL';
+      const isHalfDay =
+        leaveForm.leaveCategory === "HALF_DAY_1" ||
+        leaveForm.leaveCategory === "HALF_DAY_2";
+      const halfDaySession =
+        leaveForm.leaveCategory === "HALF_DAY_1"
+          ? "FIRST_HALF"
+          : leaveForm.leaveCategory === "HALF_DAY_2"
+            ? "SECOND_HALF"
+            : undefined;
+      let actualLeaveType: "CASUAL" | "SICK" | "PAID" | "UNPAID" | "HALF_DAY" =
+        "CASUAL";
 
-      if (isHalfDay) actualLeaveType = 'HALF_DAY';
-      else if (leaveForm.leaveCategory === 'SICK') actualLeaveType = 'SICK';
-      else if (leaveForm.leaveCategory === 'PAID') actualLeaveType = 'PAID';
-      else if (leaveForm.leaveCategory === 'UNPAID') actualLeaveType = 'UNPAID';
+      if (isHalfDay) actualLeaveType = "HALF_DAY";
+      else if (leaveForm.leaveCategory === "SICK") actualLeaveType = "SICK";
+      else if (leaveForm.leaveCategory === "PAID") actualLeaveType = "PAID";
+      else if (leaveForm.leaveCategory === "UNPAID") actualLeaveType = "UNPAID";
 
       const payload: RecordLeavePayload = {
-        companyId: authenticatedEmployee.companyId || 'default',
+        companyId: authenticatedEmployee.companyId || "default",
         employeeId: leaveForm.employeeId,
         leaveType: actualLeaveType,
         startDate: leaveForm.startDate,
@@ -387,8 +496,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         daysCount: isHalfDay ? 0.5 : 1.0,
         isHalfDay,
         halfDaySession,
-        reason: leaveForm.reason || (isHalfDay ? `Half-Day (${halfDaySession}) recorded by Admin` : `${actualLeaveType} Leave logged by Admin`),
-        status: editingLeaveId ? leaveForm.status : 'APPROVED',
+        reason:
+          leaveForm.reason ||
+          (isHalfDay
+            ? `Half-Day (${halfDaySession}) recorded by Admin`
+            : `${actualLeaveType} Leave logged by Admin`),
+        status: editingLeaveId ? leaveForm.status : "APPROVED",
       };
 
       const res = editingLeaveId
@@ -396,23 +509,28 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         : await companyService.recordCompanyLeave(payload);
 
       if (res.success) {
-        showToast(res.message || (editingLeaveId ? 'Leave updated successfully!' : 'Leave / Half-Day recorded successfully!'));
+        showToast(
+          res.message ||
+            (editingLeaveId
+              ? "Leave updated successfully!"
+              : "Leave / Half-Day recorded successfully!"),
+        );
         setIsLeaveModalOpen(false);
         setEditingLeaveId(null);
         setLeaveForm({
-          employeeId: '',
-          leaveCategory: 'CASUAL',
+          employeeId: "",
+          leaveCategory: "CASUAL",
           startDate: getTodayISTString(),
           endDate: getTodayISTString(),
-          reason: '',
-          status: 'APPROVED',
+          reason: "",
+          status: "APPROVED",
         });
         loadDashboardData(false);
       } else {
-        showToast(res.message || 'Failed to save leave.', 'error');
+        showToast(res.message || "Failed to save leave.", "error");
       }
     } catch {
-      showToast('Could not save leave.', 'error');
+      showToast("Could not save leave.", "error");
     } finally {
       setLeaveSubmitting(false);
     }
@@ -420,21 +538,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Handle Delete Leave
   const handleDeleteLeave = async (leaveId: string, employeeName: string) => {
-    if (!window.confirm(`Revoke and delete this leave record for ${employeeName}?`)) {
+    if (
+      !window.confirm(
+        `Revoke and delete this leave record for ${employeeName}?`,
+      )
+    ) {
       return;
     }
 
     try {
       const res = await companyService.deleteCompanyLeave(leaveId);
       if (res.success) {
-        showToast('Leave record removed.');
+        showToast("Leave record removed.");
         setLeaves((prev) => prev.filter((l) => l.id !== leaveId));
         loadDashboardData(false);
       } else {
-        showToast(res.message || 'Failed to remove leave.', 'error');
+        showToast(res.message || "Failed to remove leave.", "error");
       }
     } catch {
-      showToast('Could not delete leave record.', 'error');
+      showToast("Could not delete leave record.", "error");
     }
   };
 
@@ -452,82 +574,92 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     return roster.filter((emp) => {
       // Search
       const matchSearch =
-        searchQuery === '' ||
+        searchQuery === "" ||
         emp.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
         emp.employeeCode.toLowerCase().includes(searchQuery.toLowerCase()) ||
         emp.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
         emp.designation.toLowerCase().includes(searchQuery.toLowerCase());
 
       // Department
-      const matchDept = selectedDepartment === 'ALL' || emp.department === selectedDepartment;
+      const matchDept =
+        selectedDepartment === "ALL" || emp.department === selectedDepartment;
 
       // Policy Tier
-      const matchTier = selectedTier === 'ALL' || emp.policyTierCode === selectedTier;
+      const matchTier =
+        selectedTier === "ALL" || emp.policyTierCode === selectedTier;
 
       // Status
-      const matchStatus = selectedStatus === 'ALL' || emp.todayAttendance.status === selectedStatus;
+      const matchStatus =
+        selectedStatus === "ALL" ||
+        emp.todayAttendance.status === selectedStatus;
 
       return matchSearch && matchDept && matchTier && matchStatus;
     });
   }, [roster, searchQuery, selectedDepartment, selectedTier, selectedStatus]);
 
-  const isDirector = (emp: any) => Boolean(
-    emp?.policyTierCode === 'DIRECTOR' ||
-    emp?.policy_tier_code === 'DIRECTOR' ||
-    emp?.role === 'ADMIN' ||
-    emp?.role === 'DIRECTOR' ||
-    emp?.designation?.toLowerCase().includes('director') ||
-    emp?.designation?.toLowerCase().includes('founder') ||
-    emp?.designation?.toLowerCase().includes('partner')
-  );
+  const isDirector = (emp: any) =>
+    Boolean(
+      emp?.policyTierCode === "DIRECTOR" ||
+      emp?.policy_tier_code === "DIRECTOR" ||
+      emp?.role === "ADMIN" ||
+      emp?.role === "DIRECTOR" ||
+      emp?.designation?.toLowerCase().includes("director") ||
+      emp?.designation?.toLowerCase().includes("founder") ||
+      emp?.designation?.toLowerCase().includes("partner"),
+    );
 
   // Helper for status badge
-  const renderStatusBadge = (status: string, isLate = false, isDirectorEmp = false) => {
-    const effectiveStatus = (isDirectorEmp && (status === 'LATE' || isLate)) ? 'PRESENT' : status;
+  const renderStatusBadge = (
+    status: string,
+    isLate = false,
+    isDirectorEmp = false,
+  ) => {
+    const effectiveStatus =
+      isDirectorEmp && (status === "LATE" || isLate) ? "PRESENT" : status;
     switch (effectiveStatus) {
-      case 'PRESENT':
+      case "PRESENT":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
             Present
           </span>
         );
-      case 'ON_SHOOT':
+      case "ON_SHOOT":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
             <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
             🎬 On Shoot / Field
           </span>
         );
-      case 'ON_BREAK':
+      case "ON_BREAK":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-300">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span>
             ☕ On Break
           </span>
         );
-      case 'LATE':
+      case "LATE":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
             Late Arrival
           </span>
         );
-      case 'HALF_DAY':
+      case "HALF_DAY":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
             <span className="w-1.5 h-1.5 rounded-full bg-purple-500"></span>
             Half Day
           </span>
         );
-      case 'WFH':
+      case "WFH":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
             <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
             Work From Home
           </span>
         );
-      case 'ON_LEAVE':
+      case "ON_LEAVE":
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200">
             <span className="w-1.5 h-1.5 rounded-full bg-blue-500"></span>
@@ -547,14 +679,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   // Helper for Policy Tier Badge
   const renderTierBadge = (tierCode: string) => {
     switch (tierCode) {
-      case 'DIRECTOR':
+      case "DIRECTOR":
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
             <Crown className="w-3 h-3 text-amber-600" />
             Director
           </span>
         );
-      case 'INTERN':
+      case "INTERN":
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
             <GraduationCap className="w-3 h-3 text-indigo-600" />
@@ -573,14 +705,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-between font-sans text-slate-900 selection:bg-teal-500 selection:text-white pb-20 md:pb-0">
-      
       {/* IFRAME DOMAIN MASKING DETECTED BANNER */}
-      {typeof window !== 'undefined' && window.self !== window.top && (
+      {typeof window !== "undefined" && window.self !== window.top && (
         <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
           <div className="flex items-center gap-2">
             <span className="text-base">📍</span>
             <span>
-              <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS inside embedded domain masking frames. Open directly at <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
+              <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS
+              inside embedded domain masking frames. Open directly at{" "}
+              <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
             </span>
           </div>
           <a
@@ -596,7 +729,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {/* 1. TOP NAVIGATION HEADER */}
       <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
-          
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
@@ -604,7 +736,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight">
+                  THRM
+                </span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-md border border-teal-200">
                   Company Owner & Admin Dashboard
                 </span>
@@ -616,14 +750,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
 
           {/* Navigation View Switcher (Consistent across Dashboard, Punch Clock & Config) */}
-          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovals.totalPending} />
+          <DesktopNavTabs
+            currentView={currentView}
+            onNavigate={onNavigate}
+            showConfig={true}
+            pendingApprovalsCount={pendingApprovals.totalPending}
+          />
 
           {/* Quick Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Record Leave / Half-Day Trigger */}
             <button
               type="button"
-              onClick={() => openCreateLeaveModal('')}
+              onClick={() => openCreateLeaveModal("")}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 transition-colors cursor-pointer shadow-2xs"
             >
               <PlusCircle className="w-3.5 h-3.5 text-teal-600" />
@@ -639,17 +778,23 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               title="Refresh Live Data"
               className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin text-teal-600' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${isRefreshing ? "animate-spin text-teal-600" : ""}`}
+              />
             </button>
 
             {/* Admin User Badge */}
             <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-slate-200">
               <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
-                {authenticatedEmployee.avatarText || 'AD'}
+                {authenticatedEmployee.avatarText || "AD"}
               </div>
               <div className="text-left">
-                <p className="text-xs font-bold text-slate-800 leading-none">{authenticatedEmployee.name}</p>
-                <span className="text-[10px] font-semibold text-teal-700">Company Administrator</span>
+                <p className="text-xs font-bold text-slate-800 leading-none">
+                  {authenticatedEmployee.name}
+                </p>
+                <span className="text-[10px] font-semibold text-teal-700">
+                  Company Administrator
+                </span>
               </div>
             </div>
 
@@ -671,12 +816,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 animate-bounce">
           <div
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold shadow-md border ${
-              toast.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
+              toast.type === "success"
+                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                : "bg-rose-50 text-rose-800 border-rose-200"
             }`}
           >
-            {toast.type === 'success' ? (
+            {toast.type === "success" ? (
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
             ) : (
               <AlertCircle className="w-4 h-4 text-rose-600" />
@@ -688,14 +833,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       {/* MAIN CONTENT AREA */}
       <main className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 w-full space-y-4 sm:space-y-6">
-
         {/* PENDING DIRECTOR APPROVALS BANNER / ACTIONS */}
         {dayOff?.off && (
           <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-center gap-3 text-sm text-rose-900">
             <CalendarHeart className="w-5 h-5 text-rose-500 shrink-0" />
             <span>
-              <strong>{dayOff.kind === 'HOLIDAY' ? `Holiday — ${dayOff.name}` : dayOff.name || 'Week off'}.</strong> Nobody is marked absent or late on this day; anyone who
-              works gets the hours as extra.
+              <strong>
+                {dayOff.kind === "HOLIDAY"
+                  ? `Holiday — ${dayOff.name}`
+                  : dayOff.name || "Week off"}
+                .
+              </strong>{" "}
+              Nobody is marked absent or late on this day; anyone who works gets
+              the hours as extra.
             </span>
           </div>
         )}
@@ -709,18 +859,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
-                    Director Authorizations Required ({pendingApprovals.totalPending})
+                    Director Authorizations Required (
+                    {pendingApprovals.totalPending})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Out-of-office punches (Shoot / WFH), leave requests and attendance corrections awaiting your approval
+                    Out-of-office punches (Shoot / WFH), leave requests and
+                    attendance corrections awaiting your approval
                   </p>
                   {(pendingApprovals.pendingCorrections || 0) > 0 && (
                     <button
                       type="button"
-                      onClick={() => setActiveTab('corrections')}
+                      onClick={() => setActiveTab("corrections")}
                       className="mt-1 text-xs font-bold text-amber-800 underline cursor-pointer"
                     >
-                      {pendingApprovals.pendingCorrections} attendance correction request(s) — review in the Corrections tab
+                      {pendingApprovals.pendingCorrections} attendance
+                      correction request(s) — review in the Corrections tab
                     </button>
                   )}
                 </div>
@@ -730,53 +883,90 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {pendingApprovals.attendance.map((att: any) => {
                 const typeBadge =
-                  att.approval_type === 'SHOOT'
-                    ? { label: '🎬 SHOOT PUNCH', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
-                    : att.approval_type === 'MEETING'
-                    ? { label: '💼 CLIENT MEETING', bg: 'bg-blue-100 text-blue-800 border-blue-200' }
-                    : att.approval_type === 'WFH'
-                    ? { label: '🏠 WFH PUNCH', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
-                    : att.approval_type === 'GPS_ISSUE' || att.approval_type === 'GPS_UNAVAILABLE'
-                    ? { label: '📍 GPS OFFLINE', bg: 'bg-amber-100 text-amber-800 border-amber-200' }
-                    : { label: '🚗 FIELD WORK', bg: 'bg-orange-100 text-orange-800 border-orange-200' };
+                  att.approval_type === "SHOOT"
+                    ? {
+                        label: "🎬 SHOOT PUNCH",
+                        bg: "bg-indigo-100 text-indigo-800 border-indigo-200",
+                      }
+                    : att.approval_type === "MEETING"
+                      ? {
+                          label: "💼 CLIENT MEETING",
+                          bg: "bg-blue-100 text-blue-800 border-blue-200",
+                        }
+                      : att.approval_type === "WFH"
+                        ? {
+                            label: "🏠 WFH PUNCH",
+                            bg: "bg-emerald-100 text-emerald-800 border-emerald-200",
+                          }
+                        : att.approval_type === "GPS_ISSUE" ||
+                            att.approval_type === "GPS_UNAVAILABLE"
+                          ? {
+                              label: "📍 GPS OFFLINE",
+                              bg: "bg-amber-100 text-amber-800 border-amber-200",
+                            }
+                          : {
+                              label: "🚗 FIELD WORK",
+                              bg: "bg-orange-100 text-orange-800 border-orange-200",
+                            };
 
                 return (
-                  <div key={att.id} className="bg-white border border-amber-200/90 rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-xs">
+                  <div
+                    key={att.id}
+                    className="bg-white border border-amber-200/90 rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-xs"
+                  >
                     <div>
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-black text-slate-900">{att.employee_name}</span>
-                          <span className="text-[11px] text-slate-400 font-medium">({att.employee_code || att.department})</span>
+                          <span className="text-xs font-black text-slate-900">
+                            {att.employee_name}
+                          </span>
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            ({att.employee_code || att.department})
+                          </span>
                         </div>
-                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-md border font-bold ${typeBadge.bg}`}>
+                        <span
+                          className={`text-[10px] font-mono px-2 py-0.5 rounded-md border font-bold ${typeBadge.bg}`}
+                        >
                           {typeBadge.label}
                         </span>
                       </div>
-                      
+
                       {/* Submitted Employee Reason Prompt Box */}
                       <div className="mt-2.5 p-2.5 bg-amber-50/80 border border-amber-200/80 rounded-xl text-xs text-amber-950 font-medium">
-                        <span className="text-[10px] uppercase font-bold text-amber-700 block mb-0.5">Submitted Reason:</span>
+                        <span className="text-[10px] uppercase font-bold text-amber-700 block mb-0.5">
+                          Submitted Reason:
+                        </span>
                         <p className="italic font-bold text-slate-800 leading-snug">
-                          "{att.approval_notes || 'Out-of-office attendance'}"
+                          "{att.approval_notes || "Out-of-office attendance"}"
                         </p>
                       </div>
 
                       <p className="text-[11px] text-slate-500 mt-2">
-                        {att.designation} • Check-in: <strong className="text-slate-800">{att.first_check_in || 'Active'}</strong> • {att.work_date}
+                        {att.designation} • Check-in:{" "}
+                        <strong className="text-slate-800">
+                          {att.first_check_in || "Active"}
+                        </strong>{" "}
+                        • {att.work_date}
                       </p>
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                       <button
                         type="button"
-                        onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'reject')}
+                        onClick={() =>
+                          att.approval_token &&
+                          handleApprovalAction(att.approval_token, "reject")
+                        }
                         className="px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-rose-50 text-rose-700 hover:text-rose-800 border border-slate-200 hover:border-rose-300 rounded-xl shadow-2xs cursor-pointer transition-all active:scale-95"
                       >
                         ✕ Reject
                       </button>
                       <button
                         type="button"
-                        onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'approve')}
+                        onClick={() =>
+                          att.approval_token &&
+                          handleApprovalAction(att.approval_token, "approve")
+                        }
                         className="px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-xs cursor-pointer transition-all active:scale-95 flex items-center gap-1"
                       >
                         ✓ Authorize Punch
@@ -787,29 +977,41 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               })}
 
               {pendingApprovals.leaves.map((l: any) => (
-                <div key={l.id} className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs">
+                <div
+                  key={l.id}
+                  className="bg-white border border-amber-200/80 rounded-xl p-3 flex items-center justify-between gap-3 shadow-2xs"
+                >
                   <div>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-slate-900">{l.employee_name}</span>
+                      <span className="text-xs font-bold text-slate-900">
+                        {l.employee_name}
+                      </span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
-                        {l.is_half_day ? '☕ HALF DAY' : `📅 ${l.leave_type}`}
+                        {l.is_half_day ? "☕ HALF DAY" : `📅 ${l.leave_type}`}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      {l.days_count}d ({l.start_date}) • "{l.reason || 'Personal'}"
+                      {l.days_count}d ({l.start_date}) • "
+                      {l.reason || "Personal"}"
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       type="button"
-                      onClick={() => l.approval_token && handleApprovalAction(l.approval_token, 'approve')}
+                      onClick={() =>
+                        l.approval_token &&
+                        handleApprovalAction(l.approval_token, "approve")
+                      }
                       className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
                     >
                       Approve
                     </button>
                     <button
                       type="button"
-                      onClick={() => l.approval_token && handleApprovalAction(l.approval_token, 'reject')}
+                      onClick={() =>
+                        l.approval_token &&
+                        handleApprovalAction(l.approval_token, "reject")
+                      }
                       className="px-2.5 py-1.5 text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-2xs cursor-pointer transition-colors"
                     >
                       Reject
@@ -820,7 +1022,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
           </div>
         )}
-        
+
         {/* MOBILE EXECUTIVE SUMMARY HERO (md:hidden) */}
         <div className="md:hidden bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 rounded-2xl p-4 text-white shadow-md relative overflow-hidden">
           {/* Ambient Glow */}
@@ -832,12 +1034,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {isToday ? (
                 <>
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">Live Attendance</span>
+                  <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">
+                    Live Attendance
+                  </span>
                 </>
               ) : (
                 <>
                   <Calendar className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">Date: {selectedDate}</span>
+                  <span className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                    Date: {selectedDate}
+                  </span>
                 </>
               )}
             </div>
@@ -867,7 +1073,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               type="date"
               value={selectedDate}
               max={getTodayISTString()}
-              onChange={(e) => e.target.value && handleDateChange(e.target.value)}
+              onChange={(e) =>
+                e.target.value && handleDateChange(e.target.value)
+              }
               className="bg-slate-900 text-white text-[11px] rounded-lg px-1.5 py-1 border border-slate-700 shrink-0 cursor-pointer"
             />
             {!isToday && (
@@ -885,11 +1093,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <div className="mt-3 relative z-10 flex items-end justify-between gap-2">
             <div>
               <div className="flex items-baseline gap-1.5">
-                <span className="text-3xl font-black text-white tracking-tight">{kpi.presentToday}</span>
-                <span className="text-sm font-medium text-slate-400">/ {kpi.totalEmployees} Present</span>
+                <span className="text-3xl font-black text-white tracking-tight">
+                  {kpi.presentToday}
+                </span>
+                <span className="text-sm font-medium text-slate-400">
+                  / {kpi.totalEmployees} Present
+                </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5 font-medium">
-                {kpi.absentToday > 0 ? `${kpi.absentToday} staff not clocked in yet today` : 'All registered staff clocked in'}
+                {kpi.absentToday > 0
+                  ? `${kpi.absentToday} staff not clocked in yet today`
+                  : "All registered staff clocked in"}
               </p>
             </div>
 
@@ -907,67 +1121,105 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <div className="mt-3.5 pt-3 border-t border-slate-700/60 grid grid-cols-5 gap-1.5 relative z-10 text-center">
             <button
               type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
+              onClick={() =>
+                setSelectedStatus(
+                  selectedStatus === "PRESENT" ? "ALL" : "PRESENT",
+                )
+              }
               className={`p-1.5 rounded-xl transition-all cursor-pointer ${
-                selectedStatus === 'PRESENT'
-                  ? 'bg-emerald-500/30 border border-emerald-400/60 text-white'
-                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+                selectedStatus === "PRESENT"
+                  ? "bg-emerald-500/30 border border-emerald-400/60 text-white"
+                  : "bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800"
               }`}
             >
-              <span className="text-[9px] text-slate-400 block font-medium">Present</span>
-              <span className="text-xs sm:text-sm font-black text-emerald-400">{kpi.presentToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">
+                Present
+              </span>
+              <span className="text-xs sm:text-sm font-black text-emerald-400">
+                {kpi.presentToday}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
+              onClick={() =>
+                setSelectedStatus(
+                  selectedStatus === "ON_SHOOT" ? "ALL" : "ON_SHOOT",
+                )
+              }
               className={`p-1.5 rounded-xl transition-all cursor-pointer ${
-                selectedStatus === 'ON_SHOOT'
-                  ? 'bg-indigo-500/30 border border-indigo-400/60 text-white'
-                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+                selectedStatus === "ON_SHOOT"
+                  ? "bg-indigo-500/30 border border-indigo-400/60 text-white"
+                  : "bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800"
               }`}
             >
-              <span className="text-[9px] text-indigo-300 block font-medium">🎬 Shoot</span>
-              <span className="text-xs sm:text-sm font-black text-indigo-300">{kpi.onShootToday || 0}</span>
+              <span className="text-[9px] text-indigo-300 block font-medium">
+                🎬 Shoot
+              </span>
+              <span className="text-xs sm:text-sm font-black text-indigo-300">
+                {kpi.onShootToday || 0}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'LATE' ? 'ALL' : 'LATE')}
+              onClick={() =>
+                setSelectedStatus(selectedStatus === "LATE" ? "ALL" : "LATE")
+              }
               className={`p-1.5 rounded-xl transition-all cursor-pointer ${
-                selectedStatus === 'LATE'
-                  ? 'bg-amber-500/30 border border-amber-400/60 text-white'
-                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+                selectedStatus === "LATE"
+                  ? "bg-amber-500/30 border border-amber-400/60 text-white"
+                  : "bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800"
               }`}
             >
-              <span className="text-[9px] text-slate-400 block font-medium">Late</span>
-              <span className="text-xs sm:text-sm font-black text-amber-400">{kpi.lateToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">
+                Late
+              </span>
+              <span className="text-xs sm:text-sm font-black text-amber-400">
+                {kpi.lateToday}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'HALF_DAY' ? 'ALL' : 'HALF_DAY')}
+              onClick={() =>
+                setSelectedStatus(
+                  selectedStatus === "HALF_DAY" ? "ALL" : "HALF_DAY",
+                )
+              }
               className={`p-1.5 rounded-xl transition-all cursor-pointer ${
-                selectedStatus === 'HALF_DAY'
-                  ? 'bg-purple-500/30 border border-purple-400/60 text-white'
-                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+                selectedStatus === "HALF_DAY"
+                  ? "bg-purple-500/30 border border-purple-400/60 text-white"
+                  : "bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800"
               }`}
             >
-              <span className="text-[9px] text-slate-400 block font-medium">Half-Day</span>
-              <span className="text-xs sm:text-sm font-black text-purple-300">{kpi.halfDaysToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">
+                Half-Day
+              </span>
+              <span className="text-xs sm:text-sm font-black text-purple-300">
+                {kpi.halfDaysToday}
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setSelectedStatus(selectedStatus === 'ON_LEAVE' ? 'ALL' : 'ON_LEAVE')}
+              onClick={() =>
+                setSelectedStatus(
+                  selectedStatus === "ON_LEAVE" ? "ALL" : "ON_LEAVE",
+                )
+              }
               className={`p-1.5 rounded-xl transition-all cursor-pointer ${
-                selectedStatus === 'ON_LEAVE'
-                  ? 'bg-blue-500/30 border border-blue-400/60 text-white'
-                  : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
+                selectedStatus === "ON_LEAVE"
+                  ? "bg-blue-500/30 border border-blue-400/60 text-white"
+                  : "bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800"
               }`}
             >
-              <span className="text-[9px] text-slate-400 block font-medium">Leave</span>
-              <span className="text-xs sm:text-sm font-black text-blue-300">{kpi.onLeaveToday}</span>
+              <span className="text-[9px] text-slate-400 block font-medium">
+                Leave
+              </span>
+              <span className="text-xs sm:text-sm font-black text-blue-300">
+                {kpi.onLeaveToday}
+              </span>
             </button>
           </div>
 
@@ -975,9 +1227,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <div className="mt-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] text-slate-400 relative z-10">
             <span className="flex items-center gap-1.5 truncate">
               <Laptop className="w-3 h-3 text-slate-400 shrink-0" />
-              <span className="truncate">Policy rules & geofencing configured on desktop view</span>
+              <span className="truncate">
+                Policy rules & geofencing configured on desktop view
+              </span>
             </span>
-            <span className="font-semibold text-teal-400 shrink-0 ml-1">Desktop Setup</span>
+            <span className="font-semibold text-teal-400 shrink-0 ml-1">
+              Desktop Setup
+            </span>
           </div>
         </div>
 
@@ -1002,7 +1258,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {isToday
-                ? 'Complete visibility into live employee attendance, schedules, working hours, and leave balances.'
+                ? "Complete visibility into live employee attendance, schedules, working hours, and leave balances."
                 : `Viewing recorded historical attendance data for ${formatDateOption(selectedDate)}.`}
             </p>
           </div>
@@ -1012,7 +1268,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 shadow-2xs">
               <Calendar className="w-4 h-4 text-teal-600 shrink-0 ml-1" />
               <div className="flex flex-col">
-                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-none">Attendance Date</span>
+                <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider leading-none">
+                  Attendance Date
+                </span>
                 <select
                   value={selectedDate}
                   onChange={(e) => handleDateChange(e.target.value)}
@@ -1029,7 +1287,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 type="date"
                 value={selectedDate}
                 max={getTodayISTString()}
-                onChange={(e) => e.target.value && handleDateChange(e.target.value)}
+                onChange={(e) =>
+                  e.target.value && handleDateChange(e.target.value)
+                }
                 title="Select any custom calendar date"
                 className="bg-white border border-slate-200 rounded-lg px-2 py-1 text-xs font-semibold text-slate-700 focus:outline-none focus:border-teal-500 cursor-pointer shadow-2xs self-end"
               />
@@ -1047,7 +1307,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
             <button
               type="button"
-              onClick={() => onNavigate('config')}
+              onClick={() => onNavigate("config")}
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
             >
               <Sliders className="w-3.5 h-3.5 text-slate-500" />
@@ -1069,107 +1329,160 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           {/* 1. Total Employees */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider">Total Staff</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider">
+                Total Staff
+              </span>
               <Users className="w-3.5 h-3.5 text-slate-400" />
             </div>
-            <div className="text-xl font-black text-slate-900">{kpi.totalEmployees}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Registered Team</p>
+            <div className="text-xl font-black text-slate-900">
+              {kpi.totalEmployees}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Registered Team
+            </p>
           </div>
 
           {/* 2. Present Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-emerald-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Present</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Present
+              </span>
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
             </div>
-            <div className="text-xl font-black text-emerald-600">{kpi.presentToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Clocked in today</p>
+            <div className="text-xl font-black text-emerald-600">
+              {kpi.presentToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Clocked in today
+            </p>
           </div>
 
           {/* 3. On Shoot Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-indigo-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">On Shoot</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">
+                On Shoot
+              </span>
               <Clapperboard className="w-3.5 h-3.5 text-indigo-500" />
             </div>
-            <div className="text-xl font-black text-indigo-600">{kpi.onShootToday || 0}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Field / On-Location</p>
+            <div className="text-xl font-black text-indigo-600">
+              {kpi.onShootToday || 0}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Field / On-Location
+            </p>
           </div>
 
           {/* 4. On-Time Rate */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-teal-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">On Time</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                On Time
+              </span>
               <TrendingUp className="w-3.5 h-3.5 text-teal-500" />
             </div>
-            <div className="text-xl font-black text-slate-900">{kpi.onTimeRate}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Punctuality rate</p>
+            <div className="text-xl font-black text-slate-900">
+              {kpi.onTimeRate}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Punctuality rate
+            </p>
           </div>
 
           {/* 5. Late Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-amber-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Late</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Late
+              </span>
               <Clock className="w-3.5 h-3.5 text-amber-500" />
             </div>
-            <div className="text-xl font-black text-amber-600">{kpi.lateToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Past grace period</p>
+            <div className="text-xl font-black text-amber-600">
+              {kpi.lateToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Past grace period
+            </p>
           </div>
 
           {/* 6. Half-Days Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-purple-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Half-Days</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Half-Days
+              </span>
               <Coffee className="w-3.5 h-3.5 text-purple-500" />
             </div>
-            <div className="text-xl font-black text-purple-600">{kpi.halfDaysToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Under full hours</p>
+            <div className="text-xl font-black text-purple-600">
+              {kpi.halfDaysToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Under full hours
+            </p>
           </div>
 
           {/* 7. On Leave Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-blue-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">On Leave</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                On Leave
+              </span>
               <Calendar className="w-3.5 h-3.5 text-blue-500" />
             </div>
-            <div className="text-xl font-black text-blue-600">{kpi.onLeaveToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">CL / SL / PL</p>
+            <div className="text-xl font-black text-blue-600">
+              {kpi.onLeaveToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              CL / SL / PL
+            </p>
           </div>
 
           {/* 8. WFH Today */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-sky-600 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">WFH</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                WFH
+              </span>
               <Laptop className="w-3.5 h-3.5 text-sky-500" />
             </div>
-            <div className="text-xl font-black text-sky-600">{kpi.wfhToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Remote punches</p>
+            <div className="text-xl font-black text-sky-600">
+              {kpi.wfhToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Remote punches
+            </p>
           </div>
 
           {/* 9. Absent / Not In */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Not In</span>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Not In
+              </span>
               <AlertTriangle className="w-3.5 h-3.5 text-slate-400" />
             </div>
-            <div className="text-xl font-black text-slate-600">{kpi.absentToday}</div>
-            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Unaccounted</p>
+            <div className="text-xl font-black text-slate-600">
+              {kpi.absentToday}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+              Unaccounted
+            </p>
           </div>
         </div>
 
         {/* 3. TABS SWITCHER & SEARCH CONTROLS */}
         <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
-          
           {/* Sub-Tabs Bar */}
           <div className="border-b border-slate-200 px-3 sm:px-6 pt-3 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1 sm:gap-2">
               <button
                 type="button"
-                onClick={() => setActiveTab('roster')}
+                onClick={() => setActiveTab("roster")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'roster'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "roster"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <Users className="w-4 h-4" />
@@ -1182,11 +1495,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('live')}
+                onClick={() => setActiveTab("live")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'live'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "live"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <Clock className="w-4 h-4" />
@@ -1199,11 +1512,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('leaves')}
+                onClick={() => setActiveTab("leaves")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'leaves'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "leaves"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <CalendarDays className="w-4 h-4" />
@@ -1216,11 +1529,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('corrections')}
+                onClick={() => setActiveTab("corrections")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'corrections'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "corrections"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <Wrench className="w-4 h-4 text-amber-600" />
@@ -1234,11 +1547,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('reports')}
+                onClick={() => setActiveTab("reports")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'reports'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "reports"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <FileBarChart className="w-4 h-4 text-teal-600" />
@@ -1248,11 +1561,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('holidays')}
+                onClick={() => setActiveTab("holidays")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'holidays'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "holidays"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <CalendarHeart className="w-4 h-4 text-rose-500" />
@@ -1261,11 +1574,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
-                onClick={() => setActiveTab('personal')}
+                onClick={() => setActiveTab("personal")}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
-                  activeTab === 'personal'
-                    ? 'border-[#0D9488] text-teal-700 font-bold'
-                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                  activeTab === "personal"
+                    ? "border-[#0D9488] text-teal-700 font-bold"
+                    : "border-transparent text-slate-500 hover:text-slate-900"
                 }`}
               >
                 <Calendar className="w-4 h-4 text-cyan-600" />
@@ -1279,9 +1592,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
 
           {/* Search & Filter Bar (shown on roster & live tabs) */}
-          {(activeTab === 'roster' || activeTab === 'live') && (
+          {(activeTab === "roster" || activeTab === "live") && (
             <div className="p-3 sm:p-4 bg-slate-50/60 border-b border-slate-200/70 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 sm:gap-3">
-              
               {/* Search Bar */}
               <div className="relative flex-1 max-w-md">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1295,7 +1607,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 {searchQuery && (
                   <button
                     type="button"
-                    onClick={() => setSearchQuery('')}
+                    onClick={() => setSearchQuery("")}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                   >
                     <X className="w-3.5 h-3.5" />
@@ -1307,87 +1619,119 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <div className="md:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus('ALL')}
+                  onClick={() => setSelectedStatus("ALL")}
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'ALL'
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "ALL"
+                      ? "bg-slate-900 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
                   All ({roster.length})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
+                  onClick={() =>
+                    setSelectedStatus(
+                      selectedStatus === "PRESENT" ? "ALL" : "PRESENT",
+                    )
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'PRESENT'
-                      ? 'bg-emerald-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "PRESENT"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
                   Present ({kpi.presentToday})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
+                  onClick={() =>
+                    setSelectedStatus(
+                      selectedStatus === "ON_SHOOT" ? "ALL" : "ON_SHOOT",
+                    )
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'ON_SHOOT'
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "ON_SHOOT"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
-                  🎬 Shoot ({kpi.onShootToday ?? roster.filter(r => r.todayAttendance.status === 'ON_SHOOT').length})
+                  🎬 Shoot (
+                  {kpi.onShootToday ??
+                    roster.filter(
+                      (r) => r.todayAttendance.status === "ON_SHOOT",
+                    ).length}
+                  )
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'ON_BREAK' ? 'ALL' : 'ON_BREAK')}
+                  onClick={() =>
+                    setSelectedStatus(
+                      selectedStatus === "ON_BREAK" ? "ALL" : "ON_BREAK",
+                    )
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'ON_BREAK'
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "ON_BREAK"
+                      ? "bg-amber-600 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
-                  ☕ On Break ({kpi.onBreakToday ?? roster.filter(r => r.todayAttendance.status === 'ON_BREAK').length})
+                  ☕ On Break (
+                  {kpi.onBreakToday ??
+                    roster.filter(
+                      (r) => r.todayAttendance.status === "ON_BREAK",
+                    ).length}
+                  )
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'LATE' ? 'ALL' : 'LATE')}
+                  onClick={() =>
+                    setSelectedStatus(
+                      selectedStatus === "LATE" ? "ALL" : "LATE",
+                    )
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'LATE'
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "LATE"
+                      ? "bg-amber-600 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
                   Late ({kpi.lateToday})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'WFH' ? 'ALL' : 'WFH')}
+                  onClick={() =>
+                    setSelectedStatus(selectedStatus === "WFH" ? "ALL" : "WFH")
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'WFH'
-                      ? 'bg-sky-600 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "WFH"
+                      ? "bg-sky-600 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
                   WFH ({kpi.wfhToday})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedStatus(selectedStatus === 'NOT_IN' ? 'ALL' : 'NOT_IN')}
+                  onClick={() =>
+                    setSelectedStatus(
+                      selectedStatus === "NOT_IN" ? "ALL" : "NOT_IN",
+                    )
+                  }
                   className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0 cursor-pointer transition-colors ${
-                    selectedStatus === 'NOT_IN'
-                      ? 'bg-slate-700 text-white'
-                      : 'bg-white border border-slate-200 text-slate-600'
+                    selectedStatus === "NOT_IN"
+                      ? "bg-slate-700 text-white"
+                      : "bg-white border border-slate-200 text-slate-600"
                   }`}
                 >
                   Not In ({kpi.absentToday})
                 </button>
-                {(searchQuery || selectedStatus !== 'ALL') && (
+                {(searchQuery || selectedStatus !== "ALL") && (
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchQuery('');
-                      setSelectedStatus('ALL');
+                      setSearchQuery("");
+                      setSelectedStatus("ALL");
                     }}
                     className="text-[11px] font-bold text-rose-600 px-1.5 py-1 shrink-0 cursor-pointer"
                   >
@@ -1416,7 +1760,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     type="date"
                     value={selectedDate}
                     max={getTodayISTString()}
-                    onChange={(e) => e.target.value && handleDateChange(e.target.value)}
+                    onChange={(e) =>
+                      e.target.value && handleDateChange(e.target.value)
+                    }
                     className="text-[11px] bg-white border border-slate-200 rounded px-1.5 py-0.5 text-slate-700 font-medium focus:outline-none cursor-pointer"
                     title="Select custom attendance date"
                   />
@@ -1466,8 +1812,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="PRESENT">Present</option>
-                  <option value="ON_SHOOT">🎬 On Shoot / Field</option>
-                  <option value="ON_BREAK">☕ On Break</option>
+                  <option value="ON_SHOOT"> On Shoot / Field</option>
+                  <option value="ON_BREAK"> On Break</option>
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
                   <option value="WFH">WFH</option>
@@ -1475,14 +1821,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <option value="NOT_IN">Not In Yet</option>
                 </select>
 
-                {(searchQuery || selectedDepartment !== 'ALL' || selectedTier !== 'ALL' || selectedStatus !== 'ALL') && (
+                {(searchQuery ||
+                  selectedDepartment !== "ALL" ||
+                  selectedTier !== "ALL" ||
+                  selectedStatus !== "ALL") && (
                   <button
                     type="button"
                     onClick={() => {
-                      setSearchQuery('');
-                      setSelectedDepartment('ALL');
-                      setSelectedTier('ALL');
-                      setSelectedStatus('ALL');
+                      setSearchQuery("");
+                      setSelectedDepartment("ALL");
+                      setSelectedTier("ALL");
+                      setSelectedStatus("ALL");
                     }}
                     className="text-xs text-rose-600 hover:text-rose-700 font-semibold px-2 py-1 cursor-pointer"
                   >
@@ -1494,18 +1843,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 4. TAB 1: ALL EMPLOYEES MASTER ROSTER */}
-          {activeTab === 'roster' && (
+          {activeTab === "roster" && (
             <div>
               {isLoading ? (
                 <div className="p-12 text-center text-slate-400">
                   <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-teal-600" />
-                  <p className="text-xs font-medium">Loading employee list...</p>
+                  <p className="text-xs font-medium">
+                    Loading employee list...
+                  </p>
                 </div>
               ) : filteredRoster.length === 0 ? (
                 <div className="p-12 text-center text-slate-400">
                   <Users className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                  <p className="text-sm font-semibold text-slate-600">No employees match this filter</p>
-                  <p className="text-xs text-slate-400 mt-1">Try modifying your search or filters.</p>
+                  <p className="text-sm font-semibold text-slate-600">
+                    No employees match this filter
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Try modifying your search or filters.
+                  </p>
                 </div>
               ) : (
                 <>
@@ -1515,7 +1870,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <div className="flex items-center gap-2">
                         <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
                         <span>
-                          Viewing <strong>Historical Attendance Archive</strong> for <strong>{formatDateOption(selectedDate)}</strong> ({selectedDate}).
+                          Viewing <strong>Historical Attendance Archive</strong>{" "}
+                          for <strong>{formatDateOption(selectedDate)}</strong>{" "}
+                          ({selectedDate}).
                         </span>
                       </div>
                       <button
@@ -1535,7 +1892,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         <tr className="bg-slate-50/70 border-b border-slate-200/80 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                           <th className="py-3 px-4">Employee</th>
                           <th className="py-3 px-4">Shift Timings</th>
-                          <th className="py-3 px-4">{isToday ? 'Today' : `Date (${formatDateOption(selectedDate)})`}</th>
+                          <th className="py-3 px-4">
+                            {isToday
+                              ? "Today"
+                              : `Date (${formatDateOption(selectedDate)})`}
+                          </th>
                           <th className="py-3 px-4 text-center">Half Days</th>
                           <th className="py-3 px-4">Leaves Remaining</th>
                           <th className="py-3 px-4 text-right">Actions</th>
@@ -1557,10 +1918,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <div className="flex items-center gap-3">
                                   <div className="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
                                     {emp.name
-                                      .split(' ')
+                                      .split(" ")
                                       .map((n) => n[0])
                                       .slice(0, 2)
-                                      .join('')
+                                      .join("")
                                       .toUpperCase()}
                                   </div>
                                   <div>
@@ -1577,7 +1938,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               {/* 2. Shift Timings */}
                               <td className="py-3.5 px-4">
                                 <div className="font-medium text-slate-800">
-                                  {format12Hour(emp.shiftStart)} – {format12Hour(emp.shiftEnd)}
+                                  {format12Hour(emp.shiftStart)} –{" "}
+                                  {format12Hour(emp.shiftEnd)}
                                 </div>
                                 <div className="mt-0.5">
                                   {renderTierBadge(emp.policyTierCode)}
@@ -1586,23 +1948,43 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                               {/* 3. Today's Status */}
                               <td className="py-3.5 px-4">
-                                {today.status === 'NOT_IN' ? (
-                                  <span className="text-xs text-slate-400 font-normal">Not In Yet</span>
+                                {today.status === "NOT_IN" ? (
+                                  <span className="text-xs text-slate-400 font-normal">
+                                    Not In Yet
+                                  </span>
                                 ) : (
                                   <div className="space-y-1">
                                     <div className="flex items-center gap-2">
-                                      {renderStatusBadge(today.status, today.isLate, isDirector(emp))}
+                                      {renderStatusBadge(
+                                        today.status,
+                                        today.isLate,
+                                        isDirector(emp),
+                                      )}
                                       {today.checkIn && (
                                         <span className="text-xs font-mono text-slate-600">
                                           {format12Hour(today.checkIn)}
                                         </span>
                                       )}
                                     </div>
-                                    {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
-                                      <div className="text-[10px] text-slate-500 font-mono">
-                                        <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
-                                        <span className="mx-1 text-slate-300">•</span>
-                                        <span className="text-indigo-600 font-bold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                    {today.outOfOfficeMinutes &&
+                                    today.outOfOfficeMinutes > 0 ? (
+                                      <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1 whitespace-nowrap">
+                                        <Building2 size={10} />
+                                        <span>
+                                          {today.inOfficeHours || "0h 00m"}
+                                        </span>
+
+                                        <span className="text-slate-300">
+                                          •
+                                        </span>
+
+                                        <Clapperboard
+                                          size={11}
+                                          className="text-indigo-600"
+                                        />
+                                        <span className="text-indigo-600 font-bold">
+                                          {today.outOfOfficeHours || "0h 00m"}
+                                        </span>
                                       </div>
                                     ) : null}
                                   </div>
@@ -1613,10 +1995,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <td className="py-3.5 px-4 text-center">
                                 {metrics.halfDaysCount > 0 ? (
                                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-purple-700 border border-purple-200">
-                                    {metrics.halfDaysCount} Half-Day{metrics.halfDaysCount === 1 ? '' : 's'}
+                                    {metrics.halfDaysCount} Half-Day
+                                    {metrics.halfDaysCount === 1 ? "" : "s"}
                                   </span>
                                 ) : (
-                                  <span className="text-xs text-slate-400">0</span>
+                                  <span className="text-xs text-slate-400">
+                                    0
+                                  </span>
                                 )}
                               </td>
 
@@ -1626,12 +2011,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   {metrics.leaveBalance.total} Days Left
                                 </div>
                                 <div className="text-[11px] text-slate-400">
-                                  {metrics.leaveBalance.casual} CL · {metrics.leaveBalance.sick} SL · {metrics.leaveBalance.paid} PL
+                                  {metrics.leaveBalance.casual} CL ·{" "}
+                                  {metrics.leaveBalance.sick} SL ·{" "}
+                                  {metrics.leaveBalance.paid} PL
                                 </div>
                               </td>
 
                               {/* 6. Action Buttons */}
-                              <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                              <td
+                                className="py-3.5 px-4 text-right"
+                                onClick={(e) => e.stopPropagation()}
+                              >
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -1657,7 +2047,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleOpenEmployeeDetails(emp)}
+                                    onClick={() =>
+                                      handleOpenEmployeeDetails(emp)
+                                    }
                                     className="px-2.5 py-1 text-xs font-medium rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
                                   >
                                     Details
@@ -1665,7 +2057,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <button
                                     type="button"
                                     title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
-                                    onClick={() => handlePromptDeleteEmployee(emp)}
+                                    onClick={() =>
+                                      handlePromptDeleteEmployee(emp)
+                                    }
                                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1696,10 +2090,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             <div className="flex items-center gap-2.5">
                               <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-800 font-bold text-xs flex items-center justify-center shrink-0 border border-slate-200">
                                 {emp.name
-                                  .split(' ')
+                                  .split(" ")
                                   .map((n) => n[0])
                                   .slice(0, 2)
-                                  .join('')
+                                  .join("")
                                   .toUpperCase()}
                               </div>
                               <div>
@@ -1713,33 +2107,48 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             </div>
 
                             <div className="shrink-0 text-right">
-                              {renderStatusBadge(today.status, today.isLate, isDirector(emp))}
+                              {renderStatusBadge(
+                                today.status,
+                                today.isLate,
+                                isDirector(emp),
+                              )}
                             </div>
                           </div>
 
                           {/* Card Middle: Key Timing & Work Info */}
                           <div className="mt-2.5 pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
                             <div>
-                              <span className="text-[10px] text-slate-400 font-medium block">Check-In</span>
+                              <span className="text-[10px] text-slate-400 font-medium block">
+                                Check-In
+                              </span>
                               <span className="font-mono font-bold text-teal-800">
-                                {today.checkIn ? format12Hour(today.checkIn) : '— Not Clocked In —'}
+                                {today.checkIn
+                                  ? format12Hour(today.checkIn)
+                                  : "— Not Clocked In —"}
                               </span>
                             </div>
                             <div>
-                              <span className="text-[10px] text-slate-400 font-medium block">Work Logged</span>
+                              <span className="text-[10px] text-slate-400 font-medium block">
+                                Work Logged
+                              </span>
                               <span className="font-semibold text-slate-800">
-                                {today.hoursWorked || '0h 00m'}
+                                {today.hoursWorked || "0h 00m"}
                                 {today.totalBreakMinutes ? (
                                   <span className="text-[10px] text-amber-600 font-normal ml-1">
                                     (☕ {today.totalBreakMinutes}m)
                                   </span>
                                 ) : null}
                               </span>
-                              {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
+                              {today.outOfOfficeMinutes &&
+                              today.outOfOfficeMinutes > 0 ? (
                                 <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                  <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
+                                  <span>
+                                    🏢 {today.inOfficeHours || "0h 00m"}
+                                  </span>
                                   <span className="mx-1 text-slate-300">•</span>
-                                  <span className="text-indigo-600 font-semibold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                  <span className="text-indigo-600 font-semibold">
+                                    🎬 {today.outOfOfficeHours || "0h 00m"}
+                                  </span>
                                 </div>
                               ) : null}
                             </div>
@@ -1749,13 +2158,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
                             <div className="text-slate-500">
                               <span className="font-mono font-medium text-slate-700">
-                                {format12Hour(emp.shiftStart)} - {format12Hour(emp.shiftEnd)}
+                                {format12Hour(emp.shiftStart)} -{" "}
+                                {format12Hour(emp.shiftEnd)}
                               </span>
                               <span className="mx-1 text-slate-300">•</span>
-                              <span className="font-semibold text-slate-700">{metrics.leaveBalance.total}d left</span>
+                              <span className="font-semibold text-slate-700">
+                                {metrics.leaveBalance.total}d left
+                              </span>
                             </div>
 
-                            <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                            <div
+                              className="flex items-center gap-1.5"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1797,7 +2212,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 5. TAB 2: TODAY'S LIVE FLOOR & GEOFENCE MONITOR */}
-          {activeTab === 'live' && (
+          {activeTab === "live" && (
             <div className="p-3.5 sm:p-5 space-y-4 sm:space-y-5">
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
                 <div>
@@ -1806,7 +2221,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <span>Office Geofence & Floor Monitor</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Live tracking of on-site staff within your configured office geofence vs remote workers.
+                    Live tracking of on-site staff within your configured office
+                    geofence vs remote workers.
                   </p>
                 </div>
                 <div className="flex items-center gap-2 text-xs">
@@ -1832,8 +2248,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       key={emp.id}
                       className={`p-3.5 sm:p-4 rounded-xl border transition-all ${
                         isPresent
-                          ? 'bg-white border-emerald-200/80 shadow-xs'
-                          : 'bg-white/60 border-slate-200/80 opacity-80'
+                          ? "bg-white border-emerald-200/80 shadow-xs"
+                          : "bg-white/60 border-slate-200/80 opacity-80"
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -1841,34 +2257,49 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           <div
                             className={`w-9 h-9 rounded-xl font-bold text-xs flex items-center justify-center shrink-0 ${
                               isPresent
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-100 text-slate-600'
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-slate-100 text-slate-600"
                             }`}
                           >
                             {emp.name
-                              .split(' ')
+                              .split(" ")
                               .map((n) => n[0])
                               .slice(0, 2)
-                              .join('')
+                              .join("")
                               .toUpperCase()}
                           </div>
                           <div>
-                            <h4 className="font-bold text-slate-900 text-xs">{emp.name}</h4>
-                            <p className="text-[11px] text-slate-500">{emp.designation}</p>
+                            <h4 className="font-bold text-slate-900 text-xs">
+                              {emp.name}
+                            </h4>
+                            <p className="text-[11px] text-slate-500">
+                              {emp.designation}
+                            </p>
                           </div>
                         </div>
-                        <div>{renderStatusBadge(today.status, today.isLate, isDirector(emp))}</div>
+                        <div>
+                          {renderStatusBadge(
+                            today.status,
+                            today.isLate,
+                            isDirector(emp),
+                          )}
+                        </div>
                       </div>
 
                       <div className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-xs">
                         <div>
-                          <span className="text-[10px] text-slate-400 block font-medium">Shift Timings</span>
+                          <span className="text-[10px] text-slate-400 block font-medium">
+                            Shift Timings
+                          </span>
                           <span className="font-mono font-semibold text-slate-800">
-                            {format12Hour(emp.shiftStart)} - {format12Hour(emp.shiftEnd)}
+                            {format12Hour(emp.shiftStart)} -{" "}
+                            {format12Hour(emp.shiftEnd)}
                           </span>
                         </div>
                         <div>
-                          <span className="text-[10px] text-slate-400 block font-medium">Check-In</span>
+                          <span className="text-[10px] text-slate-400 block font-medium">
+                            Check-In
+                          </span>
                           <span className="font-mono font-bold text-teal-700">
                             {format12Hour(today.checkIn)}
                           </span>
@@ -1876,9 +2307,16 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </div>
 
                       <div className="mt-2 text-[11px] text-slate-500 flex items-center justify-between">
-                        <span>Work logged: <strong className="text-slate-800">{today.hoursWorked}</strong></span>
+                        <span>
+                          Work logged:{" "}
+                          <strong className="text-slate-800">
+                            {today.hoursWorked}
+                          </strong>
+                        </span>
                         {today.deviceUsed && (
-                          <span className="text-slate-400 truncate max-w-[120px]">{today.deviceUsed}</span>
+                          <span className="text-slate-400 truncate max-w-[120px]">
+                            {today.deviceUsed}
+                          </span>
                         )}
                       </div>
                     </div>
@@ -1889,7 +2327,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 6. TAB 3: LEAVES & HALF-DAYS AUDIT LOG */}
-          {activeTab === 'leaves' && (
+          {activeTab === "leaves" && (
             <div>
               <div className="p-3.5 sm:p-4 bg-slate-50/70 border-b border-slate-200/70 flex items-center justify-between gap-3">
                 <div className="text-xs font-semibold text-slate-700">
@@ -1897,11 +2335,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => openCreateLeaveModal('')}
+                  onClick={() => openCreateLeaveModal("")}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#0D9488] text-white hover:bg-teal-700 transition-all cursor-pointer shadow-2xs"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Record New Leave / Half-Day</span>
+                  <span className="hidden sm:inline">
+                    Record New Leave / Half-Day
+                  </span>
                   <span className="sm:hidden">+ Log Leave</span>
                 </button>
               </div>
@@ -1909,8 +2349,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {leaves.length === 0 ? (
                 <div className="p-12 text-center text-slate-400">
                   <CalendarDays className="w-8 h-8 mx-auto mb-2 text-slate-300" />
-                  <p className="text-sm font-semibold text-slate-600">No leaves or half-days recorded yet</p>
-                  <p className="text-xs text-slate-400 mt-1">Use the button above to log staff leaves.</p>
+                  <p className="text-sm font-semibold text-slate-600">
+                    No leaves or half-days recorded yet
+                  </p>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Use the button above to log staff leaves.
+                  </p>
                 </div>
               ) : (
                 <>
@@ -1930,9 +2374,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       </thead>
                       <tbody className="divide-y divide-slate-100">
                         {leaves.map((item) => (
-                          <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                          <tr
+                            key={item.id}
+                            className="hover:bg-slate-50/80 transition-colors"
+                          >
                             <td className="py-3 px-4">
-                              <div className="font-bold text-slate-900">{item.employee_name}</div>
+                              <div className="font-bold text-slate-900">
+                                {item.employee_name}
+                              </div>
                               <div className="text-[10px] text-slate-400">
                                 {item.employee_code} • {item.department}
                               </div>
@@ -1941,17 +2390,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               {item.is_half_day ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-purple-50 text-purple-700 border border-purple-200">
                                   <Coffee className="w-3 h-3 text-purple-600" />
-                                  Half-Day ({item.half_day_session === 'SECOND_HALF' ? '2nd Half' : '1st Half'})
+                                  Half-Day (
+                                  {item.half_day_session === "SECOND_HALF"
+                                    ? "2nd Half"
+                                    : "1st Half"}
+                                  )
                                 </span>
-                              ) : item.leave_type === 'CASUAL' ? (
+                              ) : item.leave_type === "CASUAL" ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                   Casual Leave (CL) - Paid
                                 </span>
-                              ) : item.leave_type === 'SICK' ? (
+                              ) : item.leave_type === "SICK" ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
                                   Sick Leave (SL) - Paid
                                 </span>
-                              ) : item.leave_type === 'PAID' ? (
+                              ) : item.leave_type === "PAID" ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                                   Paid Leave (PL) - Paid
                                 </span>
@@ -1965,17 +2418,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               {item.start_date === item.end_date ? (
                                 <span>{item.start_date}</span>
                               ) : (
-                                <span>{item.start_date} to {item.end_date}</span>
+                                <span>
+                                  {item.start_date} to {item.end_date}
+                                </span>
                               )}
                             </td>
                             <td className="py-3 px-3 text-center font-bold text-slate-800">
-                              {item.days_count} Day{item.days_count === 1 ? '' : 's'}
+                              {item.days_count} Day
+                              {item.days_count === 1 ? "" : "s"}
                             </td>
                             <td className="py-3 px-3 text-slate-600 max-w-[200px] truncate">
-                              {item.reason || '—'}
+                              {item.reason || "—"}
                             </td>
                             <td className="py-3 px-3">
-                              {item.status === 'PENDING' ? (
+                              {item.status === "PENDING" ? (
                                 <div className="flex items-center gap-1.5">
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
                                     ⏳ Pending
@@ -1984,14 +2440,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     <>
                                       <button
                                         type="button"
-                                        onClick={() => handleApprovalAction(item.approval_token!, 'approve')}
+                                        onClick={() =>
+                                          handleApprovalAction(
+                                            item.approval_token!,
+                                            "approve",
+                                          )
+                                        }
                                         className="px-2 py-0.5 text-[10px] font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded cursor-pointer"
                                       >
                                         Approve
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => handleApprovalAction(item.approval_token!, 'reject')}
+                                        onClick={() =>
+                                          handleApprovalAction(
+                                            item.approval_token!,
+                                            "reject",
+                                          )
+                                        }
                                         className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 hover:bg-rose-700 text-white rounded cursor-pointer"
                                       >
                                         Reject
@@ -1999,7 +2465,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     </>
                                   )}
                                 </div>
-                              ) : item.status === 'REJECTED' ? (
+                              ) : item.status === "REJECTED" ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
                                   ❌ Rejected
                                 </span>
@@ -2022,7 +2488,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDeleteLeave(item.id, item.employee_name)}
+                                  onClick={() =>
+                                    handleDeleteLeave(
+                                      item.id,
+                                      item.employee_name,
+                                    )
+                                  }
                                   title="Revoke / Delete Leave"
                                   className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                 >
@@ -2045,8 +2516,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <h4 className="font-bold text-slate-900 text-xs">{item.employee_name}</h4>
-                            <p className="text-[10px] text-slate-400">{item.employee_code} • {item.department}</p>
+                            <h4 className="font-bold text-slate-900 text-xs">
+                              {item.employee_name}
+                            </h4>
+                            <p className="text-[10px] text-slate-400">
+                              {item.employee_code} • {item.department}
+                            </p>
                           </div>
                           <div>
                             {item.is_half_day ? (
@@ -2063,10 +2538,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                         <div className="flex items-center justify-between text-xs text-slate-700 pt-1 border-t border-slate-100">
                           <span className="font-mono text-[11px]">
-                            {item.start_date === item.end_date ? item.start_date : `${item.start_date} to ${item.end_date}`}
+                            {item.start_date === item.end_date
+                              ? item.start_date
+                              : `${item.start_date} to ${item.end_date}`}
                           </span>
                           <span className="font-bold text-slate-900">
-                            {item.days_count} Day{item.days_count === 1 ? '' : 's'}
+                            {item.days_count} Day
+                            {item.days_count === 1 ? "" : "s"}
                           </span>
                         </div>
 
@@ -2077,7 +2555,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         )}
 
                         <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
-                          {item.status === 'PENDING' ? (
+                          {item.status === "PENDING" ? (
                             <div className="flex items-center gap-1.5">
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
                                 ⏳ Pending
@@ -2086,14 +2564,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 <>
                                   <button
                                     type="button"
-                                    onClick={() => handleApprovalAction(item.approval_token!, 'approve')}
+                                    onClick={() =>
+                                      handleApprovalAction(
+                                        item.approval_token!,
+                                        "approve",
+                                      )
+                                    }
                                     className="px-2 py-0.5 text-[10px] font-bold bg-emerald-600 text-white rounded cursor-pointer"
                                   >
                                     Approve
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleApprovalAction(item.approval_token!, 'reject')}
+                                    onClick={() =>
+                                      handleApprovalAction(
+                                        item.approval_token!,
+                                        "reject",
+                                      )
+                                    }
                                     className="px-2 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded cursor-pointer"
                                   >
                                     Reject
@@ -2101,7 +2589,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </>
                               )}
                             </div>
-                          ) : item.status === 'REJECTED' ? (
+                          ) : item.status === "REJECTED" ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                               ❌ Rejected
                             </span>
@@ -2122,7 +2610,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleDeleteLeave(item.id, item.employee_name)}
+                              onClick={() =>
+                                handleDeleteLeave(item.id, item.employee_name)
+                              }
                               className="font-bold text-rose-600 hover:text-rose-700 px-2 py-1 cursor-pointer"
                             >
                               Revoke
@@ -2138,13 +2628,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           )}
 
           {/* 6.5 TAB 4: MY PERSONAL ATTENDANCE CALENDAR (DIRECTOR PERSONAL VIEW) */}
-          {activeTab === 'corrections' && <CorrectionsPanel onChanged={() => loadDashboardData(false)} />}
+          {activeTab === "corrections" && (
+            <CorrectionsPanel onChanged={() => loadDashboardData(false)} />
+          )}
 
-          {activeTab === 'reports' && <SalaryAuditReport />}
+          {activeTab === "reports" && <SalaryAuditReport />}
 
-          {activeTab === 'holidays' && <HolidaysPanel />}
+          {activeTab === "holidays" && <HolidaysPanel />}
 
-          {activeTab === 'personal' && (
+          {activeTab === "personal" && (
             <div className="p-3 sm:p-6 bg-slate-950/5">
               <MonthlyAttendanceCalendar
                 employeeId={authenticatedEmployee.id}
@@ -2161,7 +2653,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {isLeaveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200/80 animate-in fade-in zoom-in-95 duration-150">
-            
             {/* Modal Header */}
             <div className="flex items-center justify-between pb-4 border-b border-slate-200">
               <div className="flex items-center gap-2.5">
@@ -2170,10 +2661,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    {editingLeaveId ? 'Edit Leave or Half-Day' : 'Record Leave or Half-Day'}
+                    {editingLeaveId
+                      ? "Edit Leave or Half-Day"
+                      : "Record Leave or Half-Day"}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {editingLeaveId ? 'Update leave dates, category, status or remarks' : 'Grant paid leave or record half-day schedule'}
+                    {editingLeaveId
+                      ? "Update leave dates, category, status or remarks"
+                      : "Grant paid leave or record half-day schedule"}
                   </p>
                 </div>
               </div>
@@ -2190,8 +2685,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleRecordLeaveSubmit} className="mt-4 space-y-4 text-xs">
-              
+            <form
+              onSubmit={handleRecordLeaveSubmit}
+              className="mt-4 space-y-4 text-xs"
+            >
               {/* Employee Selection */}
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
@@ -2201,35 +2698,57 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   required
                   disabled={Boolean(editingLeaveId)}
                   value={leaveForm.employeeId}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, employeeId: e.target.value })}
+                  onChange={(e) =>
+                    setLeaveForm({ ...leaveForm, employeeId: e.target.value })
+                  }
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-500"
                 >
                   <option value="">-- Choose an employee --</option>
                   {roster.map((emp) => (
                     <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.employeeCode}) - {emp.department} [{emp.policyTierCode}]
+                      {emp.name} ({emp.employeeCode}) - {emp.department} [
+                      {emp.policyTierCode}]
                     </option>
                   ))}
                 </select>
               </div>
 
               {/* Leave Type / Category & (when editing) Status */}
-              <div className={editingLeaveId ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : ''}>
+              <div
+                className={
+                  editingLeaveId ? "grid grid-cols-1 sm:grid-cols-2 gap-3" : ""
+                }
+              >
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
                     Category / Schedule <span className="text-rose-500">*</span>
                   </label>
                   <select
                     value={leaveForm.leaveCategory}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, leaveCategory: e.target.value as any })}
+                    onChange={(e) =>
+                      setLeaveForm({
+                        ...leaveForm,
+                        leaveCategory: e.target.value as any,
+                      })
+                    }
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   >
-                    <option value="CASUAL">Casual Leave (CL) — 100% Paid</option>
+                    <option value="CASUAL">
+                      Casual Leave (CL) — 100% Paid
+                    </option>
                     <option value="SICK">Sick Leave (SL) — 100% Paid</option>
-                    <option value="PAID">Paid Annual Leave (PL) — 100% Paid</option>
-                    <option value="HALF_DAY_1">Half-Day (1st Half Session)</option>
-                    <option value="HALF_DAY_2">Half-Day (2nd Half Session)</option>
-                    <option value="UNPAID">Unpaid Leave (Loss of Pay / LOP)</option>
+                    <option value="PAID">
+                      Paid Annual Leave (PL) — 100% Paid
+                    </option>
+                    <option value="HALF_DAY_1">
+                      Half-Day (1st Half Session)
+                    </option>
+                    <option value="HALF_DAY_2">
+                      Half-Day (2nd Half Session)
+                    </option>
+                    <option value="UNPAID">
+                      Unpaid Leave (Loss of Pay / LOP)
+                    </option>
                   </select>
                 </div>
 
@@ -2240,7 +2759,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </label>
                     <select
                       value={leaveForm.status}
-                      onChange={(e) => setLeaveForm({ ...leaveForm, status: e.target.value as any })}
+                      onChange={(e) =>
+                        setLeaveForm({
+                          ...leaveForm,
+                          status: e.target.value as any,
+                        })
+                      }
                       className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                     >
                       <option value="APPROVED">Approved</option>
@@ -2261,7 +2785,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     type="date"
                     required
                     value={leaveForm.startDate}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, startDate: e.target.value, endDate: e.target.value })}
+                    onChange={(e) =>
+                      setLeaveForm({
+                        ...leaveForm,
+                        startDate: e.target.value,
+                        endDate: e.target.value,
+                      })
+                    }
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                   />
                 </div>
@@ -2271,9 +2801,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </label>
                   <input
                     type="date"
-                    disabled={leaveForm.leaveCategory.startsWith('HALF_DAY')}
+                    disabled={leaveForm.leaveCategory.startsWith("HALF_DAY")}
                     value={leaveForm.endDate}
-                    onChange={(e) => setLeaveForm({ ...leaveForm, endDate: e.target.value })}
+                    onChange={(e) =>
+                      setLeaveForm({ ...leaveForm, endDate: e.target.value })
+                    }
                     className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-400"
                   />
                 </div>
@@ -2288,7 +2820,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   rows={2}
                   placeholder="e.g. Approved medical appointment, family emergency, or agreed half-day."
                   value={leaveForm.reason}
-                  onChange={(e) => setLeaveForm({ ...leaveForm, reason: e.target.value })}
+                  onChange={(e) =>
+                    setLeaveForm({ ...leaveForm, reason: e.target.value })
+                  }
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
                 ></textarea>
               </div>
@@ -2297,7 +2831,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <div className="p-3 rounded-xl bg-teal-50 border border-teal-200/60 text-[11px] text-teal-800 flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
                 <div>
-                  <strong>Leave Policy Notice:</strong> Casual, Sick, and Paid leaves do not deduct salary. Once approved, the employee's monthly quota balance will be automatically adjusted.
+                  <strong>Leave Policy Notice:</strong> Casual, Sick, and Paid
+                  leaves do not deduct salary. Once approved, the employee's
+                  monthly quota balance will be automatically adjusted.
                 </div>
               </div>
 
@@ -2318,7 +2854,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   disabled={leaveSubmitting}
                   className="px-5 py-2 text-xs font-bold rounded-xl bg-[#0D9488] text-white hover:bg-teal-700 shadow-sm transition-all cursor-pointer disabled:opacity-50"
                 >
-                  {leaveSubmitting ? 'Saving...' : editingLeaveId ? 'Save Leave Changes' : 'Grant & Record Leave'}
+                  {leaveSubmitting
+                    ? "Saving..."
+                    : editingLeaveId
+                      ? "Save Leave Changes"
+                      : "Grant & Record Leave"}
                 </button>
               </div>
             </form>
@@ -2329,26 +2869,31 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {/* 8. MODAL: EMPLOYEE COMPLETE DETAILS DRAWER */}
       {selectedEmployee && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-          <div className={`bg-white rounded-2xl ${modalTab === 'calendar' ? 'max-w-4xl' : 'max-w-xl'} w-full p-6 shadow-xl border border-slate-200/80 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto transition-all`}>
-            
+          <div
+            className={`bg-white rounded-2xl ${modalTab === "calendar" ? "max-w-4xl" : "max-w-xl"} w-full p-6 shadow-xl border border-slate-200/80 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto transition-all`}
+          >
             {/* Header */}
             <div className="flex items-start justify-between pb-3 border-b border-slate-200">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 rounded-2xl bg-teal-100 text-teal-800 font-bold text-base flex items-center justify-center">
                   {selectedEmployee.name
-                    .split(' ')
+                    .split(" ")
                     .map((n) => n[0])
                     .slice(0, 2)
-                    .join('')
+                    .join("")
                     .toUpperCase()}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-slate-900">{selectedEmployee.name}</h3>
+                    <h3 className="text-base font-bold text-slate-900">
+                      {selectedEmployee.name}
+                    </h3>
                     {renderTierBadge(selectedEmployee.policyTierCode)}
                   </div>
                   <p className="text-xs text-slate-500">
-                    {selectedEmployee.designation} • {selectedEmployee.department} ({selectedEmployee.employeeCode})
+                    {selectedEmployee.designation} •{" "}
+                    {selectedEmployee.department} (
+                    {selectedEmployee.employeeCode})
                   </p>
                 </div>
               </div>
@@ -2365,29 +2910,29 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="flex items-center gap-2 mt-4 pb-2 border-b border-slate-200">
               <button
                 type="button"
-                onClick={() => setModalTab('snapshot')}
+                onClick={() => setModalTab("snapshot")}
                 className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                  modalTab === 'snapshot'
-                    ? 'bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  modalTab === "snapshot"
+                    ? "bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-50"
                 }`}
               >
                 📊 Today & Shift Snapshot
               </button>
               <button
                 type="button"
-                onClick={() => setModalTab('calendar')}
+                onClick={() => setModalTab("calendar")}
                 className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-colors cursor-pointer ${
-                  modalTab === 'calendar'
-                    ? 'bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs'
-                    : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
+                  modalTab === "calendar"
+                    ? "bg-teal-50 text-teal-800 border border-teal-200 shadow-2xs"
+                    : "text-slate-500 hover:text-slate-800 hover:bg-slate-50"
                 }`}
               >
                 📅 Monthly Attendance Calendar
               </button>
             </div>
 
-            {modalTab === 'calendar' ? (
+            {modalTab === "calendar" ? (
               <div className="mt-4">
                 <MonthlyAttendanceCalendar
                   employeeId={selectedEmployee.id}
@@ -2399,7 +2944,6 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             ) : (
               /* Profile Grid */
               <div className="mt-5 space-y-4 text-xs">
-                
                 {/* Shift & Policy */}
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
                   <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
@@ -2408,43 +2952,86 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </h4>
                   <div className="grid grid-cols-2 gap-3 pt-1">
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Configured Shift</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Configured Shift
+                      </span>
                       <span className="font-mono font-bold text-slate-800">
                         {isDirector(selectedEmployee)
-                          ? 'Flexible Leadership Hours (No Late Policy)'
+                          ? "Flexible Leadership Hours (No Late Policy)"
                           : `${format12Hour(selectedEmployee.shiftStart)} - ${format12Hour(selectedEmployee.shiftEnd)}`}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Assigned Tier</span>
-                      <span className="font-semibold text-slate-800">{selectedEmployee.tierName}</span>
-                    </div>
-                    <div>
-                      <span className="text-slate-400 text-[10px] block">Monthly WFH Allowed</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Assigned Tier
+                      </span>
                       <span className="font-semibold text-slate-800">
-                        {selectedEmployee.monthlyMetrics.maxWfhAllowed} days / month
+                        {selectedEmployee.tierName}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Contact</span>
-                      <span className="font-semibold text-slate-800 block truncate">{selectedEmployee.email}</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Monthly WFH Allowed
+                      </span>
+                      <span className="font-semibold text-slate-800">
+                        {selectedEmployee.monthlyMetrics.maxWfhAllowed} days /
+                        month
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 text-[10px] block">
+                        Contact
+                      </span>
+                      <span className="font-semibold text-slate-800 block truncate">
+                        {selectedEmployee.email}
+                      </span>
                       {selectedEmployee.phone ? (
-                        <span className="font-mono text-[11px] text-teal-700 block">{selectedEmployee.phone}</span>
+                        <span className="font-mono text-[11px] text-teal-700 block">
+                          {selectedEmployee.phone}
+                        </span>
                       ) : (
-                        <span className="text-[10px] text-slate-400 italic block">No phone added</span>
+                        <span className="text-[10px] text-slate-400 italic block">
+                          No phone added
+                        </span>
                       )}
                     </div>
                     <div className="col-span-2 pt-1.5 border-t border-slate-200/60">
-                      <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
+                      <span className="text-slate-400 text-[10px] block mb-1">
+                        Company Break Windows & Policy
+                      </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                          🍱 Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
+                          <Utensils size={13} /> Lunch:{" "}
+                          {format12Hour(
+                            selectedEmployee.todayAttendance.breakPolicy
+                              ?.lunchBreakStart || "13:30",
+                          )}{" "}
+                          –{" "}
+                          {format12Hour(
+                            selectedEmployee.todayAttendance.breakPolicy
+                              ?.lunchBreakEnd || "14:15",
+                          )}
                         </span>
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
-                          ☕ Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
+                          ☕ Tea:{" "}
+                          {format12Hour(
+                            selectedEmployee.todayAttendance.breakPolicy
+                              ?.teaBreakStart || "16:30",
+                          )}{" "}
+                          –{" "}
+                          {format12Hour(
+                            selectedEmployee.todayAttendance.breakPolicy
+                              ?.teaBreakEnd || "16:45",
+                          )}
                         </span>
                         <span className="text-[10px] text-slate-500 font-medium">
-                          ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
+                          (
+                          {selectedEmployee.todayAttendance.breakPolicy
+                            ?.maxBreaksPerDay ?? 2}{" "}
+                          breaks /{" "}
+                          {selectedEmployee.todayAttendance.breakPolicy
+                            ?.maxBreakMinutesTotal ?? 60}
+                          m)
                         </span>
                       </div>
                     </div>
@@ -2456,10 +3043,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <div className="flex items-center justify-between">
                     <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
                       <Calendar className="w-4 h-4 text-teal-600" />
-                      <span>Attendance Snapshot • {isToday ? 'Today' : formatDateOption(selectedDate)}</span>
+                      <span>
+                        Attendance Snapshot •{" "}
+                        {isToday ? "Today" : formatDateOption(selectedDate)}
+                      </span>
                     </h4>
                     <div className="flex items-center gap-2">
-                      {renderStatusBadge(selectedEmployee.todayAttendance.status, selectedEmployee.todayAttendance.isLate, isDirector(selectedEmployee))}
+                      {renderStatusBadge(
+                        selectedEmployee.todayAttendance.status,
+                        selectedEmployee.todayAttendance.isLate,
+                        isDirector(selectedEmployee),
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -2479,42 +3073,60 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                   <div className="grid grid-cols-4 gap-2 pt-1">
                     <div>
-                      <span className="text-slate-400 text-[10px] block">First Check-In</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        First Check-In
+                      </span>
                       <span className="font-mono font-bold text-teal-700">
                         {format12Hour(selectedEmployee.todayAttendance.checkIn)}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Last Check-Out</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Last Check-Out
+                      </span>
                       <span className="font-mono font-bold text-slate-700">
-                        {format12Hour(selectedEmployee.todayAttendance.checkOut)}
+                        {format12Hour(
+                          selectedEmployee.todayAttendance.checkOut,
+                        )}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Hours Logged</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Hours Logged
+                      </span>
                       <span className="font-bold text-slate-900">
                         {selectedEmployee.todayAttendance.hoursWorked}
                       </span>
                     </div>
                     <div>
-                      <span className="text-slate-400 text-[10px] block">Break Time</span>
+                      <span className="text-slate-400 text-[10px] block">
+                        Break Time
+                      </span>
                       <span className="font-mono font-bold text-amber-700">
-                        {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
+                        {selectedEmployee.todayAttendance.totalBreakMinutes ||
+                          0}
+                        m
                       </span>
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 text-[10px] block font-medium">🏢 In-Office Working Time</span>
+                      <span className="text-slate-400 text-[10px] block font-medium">
+                        🏢 In-Office Working Time
+                      </span>
                       <span className="font-mono font-bold text-teal-800 text-xs">
-                        {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
+                        {selectedEmployee.todayAttendance.inOfficeHours ||
+                          "0h 00m"}
                       </span>
                     </div>
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                      <span className="text-indigo-600 text-[10px] block font-semibold">🎬 Out-of-Office (Shoot / Field)</span>
+                      <span className="text-indigo-600 text-[10px] block font-semibold">
+                        🎬 Out-of-Office (Shoot / Field)
+                      </span>
                       <span className="font-mono font-bold text-indigo-700 text-xs">
-                        {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
+                        {selectedEmployee.todayAttendance.outOfOfficeHours ||
+                          "0h 00m"}
                       </span>
                     </div>
                   </div>
@@ -2529,37 +3141,69 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                   <div className="grid grid-cols-3 gap-3">
                     <div className="bg-white p-3 rounded-lg border border-slate-200">
-                      <span className="text-[10px] font-bold text-emerald-700 uppercase block">Casual (CL)</span>
+                      <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                        Casual (CL)
+                      </span>
                       <div className="text-lg font-black text-slate-800 mt-1">
-                        {selectedEmployee.monthlyMetrics.leaveBalance.casual} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.casual} Left</span>
+                        {selectedEmployee.monthlyMetrics.leaveBalance.casual}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          / {selectedEmployee.monthlyMetrics.leaveQuotas.casual}{" "}
+                          Left
+                        </span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.casual}d</span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        Used:{" "}
+                        {selectedEmployee.monthlyMetrics.leavesTaken.casual}d
+                      </span>
                     </div>
 
                     <div className="bg-white p-3 rounded-lg border border-slate-200">
-                      <span className="text-[10px] font-bold text-indigo-700 uppercase block">Sick (SL)</span>
+                      <span className="text-[10px] font-bold text-indigo-700 uppercase block">
+                        Sick (SL)
+                      </span>
                       <div className="text-lg font-black text-slate-800 mt-1">
-                        {selectedEmployee.monthlyMetrics.leaveBalance.sick} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.sick} Left</span>
+                        {selectedEmployee.monthlyMetrics.leaveBalance.sick}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          / {selectedEmployee.monthlyMetrics.leaveQuotas.sick}{" "}
+                          Left
+                        </span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.sick}d</span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        Used: {selectedEmployee.monthlyMetrics.leavesTaken.sick}
+                        d
+                      </span>
                     </div>
 
                     <div className="bg-white p-3 rounded-lg border border-slate-200">
-                      <span className="text-[10px] font-bold text-blue-700 uppercase block">Paid (PL)</span>
+                      <span className="text-[10px] font-bold text-blue-700 uppercase block">
+                        Paid (PL)
+                      </span>
                       <div className="text-lg font-black text-slate-800 mt-1">
-                        {selectedEmployee.monthlyMetrics.leaveBalance.paid} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.paid} Left</span>
+                        {selectedEmployee.monthlyMetrics.leaveBalance.paid}{" "}
+                        <span className="text-xs font-normal text-slate-400">
+                          / {selectedEmployee.monthlyMetrics.leaveQuotas.paid}{" "}
+                          Left
+                        </span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.paid}d</span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        Used: {selectedEmployee.monthlyMetrics.leavesTaken.paid}
+                        d
+                      </span>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between text-xs pt-1">
                     <span className="text-slate-600">
-                      Half-days this month: <strong>{selectedEmployee.monthlyMetrics.halfDaysCount}</strong>
+                      Half-days this month:{" "}
+                      <strong>
+                        {selectedEmployee.monthlyMetrics.halfDaysCount}
+                      </strong>
                     </span>
                     {selectedEmployee.monthlyMetrics.leavesTaken.unpaid > 0 && (
                       <span className="text-rose-600 font-bold">
-                        Loss of Pay (LOP): {selectedEmployee.monthlyMetrics.leavesTaken.unpaid} days
+                        Loss of Pay (LOP):{" "}
+                        {selectedEmployee.monthlyMetrics.leavesTaken.unpaid}{" "}
+                        days
                       </span>
                     )}
                   </div>
@@ -2573,13 +3217,19 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span>Registered Device</span>
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {selectedEmployee.registeredDeviceName || 'No permanent device bound yet.'}
+                      {selectedEmployee.registeredDeviceName ||
+                        "No permanent device bound yet."}
                     </p>
                   </div>
                   {selectedEmployee.registeredDeviceName && (
                     <button
                       type="button"
-                      onClick={() => handleResetDevice(selectedEmployee.id, selectedEmployee.name)}
+                      onClick={() =>
+                        handleResetDevice(
+                          selectedEmployee.id,
+                          selectedEmployee.name,
+                        )
+                      }
                       className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
                     >
                       Reset Device
@@ -2603,7 +3253,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span>Employee Offboarding & Removal</span>
                     </h4>
                     <p className="text-[11px] text-rose-700 mt-0.5">
-                      Permanently remove this employee account if they have resigned, left, or had their employment terminated.
+                      Permanently remove this employee account if they have
+                      resigned, left, or had their employment terminated.
                     </p>
                   </div>
                   <button
@@ -2624,7 +3275,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setLeaveForm((prev) => ({ ...prev, employeeId: selectedEmployee.id }));
+                    setLeaveForm((prev) => ({
+                      ...prev,
+                      employeeId: selectedEmployee.id,
+                    }));
                     setSelectedEmployee(null);
                     setIsLeaveModalOpen(true);
                   }}
@@ -2665,8 +3319,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <Trash2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">Delete & Offboard Employee</h3>
-                  <p className="text-xs text-slate-500">Remove employee from organization roster & revoke access</p>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Delete & Offboard Employee
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Remove employee from organization roster & revoke access
+                  </p>
                 </div>
               </div>
               <button
@@ -2681,11 +3339,18 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             {/* Target Employee Info Card */}
             <div className="mt-4 p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 font-bold text-sm flex items-center justify-center shrink-0">
-                {employeeToDelete.name.split(' ').map((n) => n[0]).slice(0, 2).join('').toUpperCase()}
+                {employeeToDelete.name
+                  .split(" ")
+                  .map((n) => n[0])
+                  .slice(0, 2)
+                  .join("")
+                  .toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900 text-sm">{employeeToDelete.name}</span>
+                  <span className="font-bold text-slate-900 text-sm">
+                    {employeeToDelete.name}
+                  </span>
                   <span className="text-[10px] font-mono text-slate-500 bg-slate-200/70 px-1.5 py-0.5 rounded">
                     {employeeToDelete.employeeCode}
                   </span>
@@ -2693,7 +3358,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 <p className="text-xs text-slate-500 truncate">
                   {employeeToDelete.designation} • {employeeToDelete.department}
                 </p>
-                <p className="text-[11px] font-mono text-slate-400 truncate">{employeeToDelete.email}</p>
+                <p className="text-[11px] font-mono text-slate-400 truncate">
+                  {employeeToDelete.email}
+                </p>
               </div>
             </div>
 
@@ -2703,7 +3370,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <div>
                 <span className="font-bold">Permanent Offboarding Action:</span>
                 <p className="text-[11px] text-amber-800 mt-0.5">
-                  This will immediately revoke login credentials, disconnect registered mobile devices, and remove this employee from daily rosters and reports.
+                  This will immediately revoke login credentials, disconnect
+                  registered mobile devices, and remove this employee from daily
+                  rosters and reports.
                 </p>
               </div>
             </div>
@@ -2716,10 +3385,26 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </label>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {[
-                    { key: 'RESIGNED', label: '🚪 Resigned / Left', desc: 'Voluntary resignation' },
-                    { key: 'FIRED', label: '⛔ Terminated / Fired', desc: 'Discharged by leadership' },
-                    { key: 'ACCIDENTAL', label: '🗑️ Duplicate Entry', desc: 'Created by mistake' },
-                    { key: 'OTHER', label: '📝 Other Reason', desc: 'Contract ended / Other' },
+                    {
+                      key: "RESIGNED",
+                      label: "🚪 Resigned / Left",
+                      desc: "Voluntary resignation",
+                    },
+                    {
+                      key: "FIRED",
+                      label: "⛔ Terminated / Fired",
+                      desc: "Discharged by leadership",
+                    },
+                    {
+                      key: "ACCIDENTAL",
+                      label: "🗑️ Duplicate Entry",
+                      desc: "Created by mistake",
+                    },
+                    {
+                      key: "OTHER",
+                      label: "📝 Other Reason",
+                      desc: "Contract ended / Other",
+                    },
                   ].map((opt) => (
                     <button
                       key={opt.key}
@@ -2727,12 +3412,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       onClick={() => setDeleteReason(opt.key as any)}
                       className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer ${
                         deleteReason === opt.key
-                          ? 'bg-rose-50 border-rose-400 text-rose-900 ring-1 ring-rose-400'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          ? "bg-rose-50 border-rose-400 text-rose-900 ring-1 ring-rose-400"
+                          : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
                       }`}
                     >
                       <div className="font-bold text-xs">{opt.label}</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{opt.desc}</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        {opt.desc}
+                      </div>
                     </button>
                   ))}
                 </div>
@@ -2740,7 +3427,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <div>
                 <label className="text-xs font-bold text-slate-700 block mb-1">
-                  Notes / Clearance Remarks <span className="font-normal text-slate-400">(Optional)</span>
+                  Notes / Clearance Remarks{" "}
+                  <span className="font-normal text-slate-400">(Optional)</span>
                 </label>
                 <textarea
                   value={deleteNotes}
@@ -2801,7 +3489,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR (Consistent across Dashboard, Punch Clock & Config) */}
-      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovals.totalPending} />
+      <MobileBottomNav
+        currentView={currentView}
+        onNavigate={onNavigate}
+        showConfig={true}
+        pendingApprovalsCount={pendingApprovals.totalPending}
+      />
     </div>
   );
 };
