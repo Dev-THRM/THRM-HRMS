@@ -364,8 +364,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Handle Prompt Delete Employee
   const handlePromptDeleteEmployee = (emp: EmployeeRosterItem) => {
-    if (emp.email.toLowerCase().trim() === "snehadewani07@gmail.com") {
-      showToast("Cannot delete Company Owner / Founder account.", "error");
+    // if (emp.email.toLowerCase().trim() === "snehadewani07@gmail.com") {
+    //   showToast("Cannot delete Company Owner / Founder account.", "error");
+    //   return;
+    // }
+    if (isProtectedEmployee(emp)) {
+      showToast("Cannot delete Owner, Director, or Admin accounts.", "error");
       return;
     }
     setEmployeeToDelete(emp);
@@ -379,11 +383,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
     if (
       employeeToDelete.email.toLowerCase().trim() === "snehadewani07@gmail.com"
-    ) {
-      showToast("Cannot delete Company Owner / Founder account.", "error");
-      setEmployeeToDelete(null);
-      return;
-    }
+    )
+      if (isProtectedEmployee(employeeToDelete)) {
+        showToast("Cannot delete Owner, Director, or Admin accounts.", "error");
+        setEmployeeToDelete(null);
+        return;
+      }
+    // {
+    //   showToast("Cannot delete Company Owner / Founder account.", "error");
+    //   setEmployeeToDelete(null);
+    //   return;
+    // }
 
     setIsDeletingEmployee(true);
     try {
@@ -607,6 +617,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       emp?.designation?.toLowerCase().includes("founder") ||
       emp?.designation?.toLowerCase().includes("partner"),
     );
+  const isProtectedEmployee = (emp: EmployeeRosterItem) =>
+    emp.id === authenticatedEmployee.id ||
+    isDirector(emp) ||
+    emp.email?.toLowerCase().trim() === "snehadewani07@gmail.com";
 
   // Helper for status badge
   const renderStatusBadge = (
@@ -2054,7 +2068,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   >
                                     Details
                                   </button>
-                                  <button
+                                  {/* <button
                                     type="button"
                                     title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
                                     onClick={() =>
@@ -2063,7 +2077,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  </button> */}
+
+                                  {!isProtectedEmployee(emp) && (
+                                    <button
+                                      type="button"
+                                      title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                      onClick={() =>
+                                        handlePromptDeleteEmployee(emp)
+                                      }
+                                      className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                          // className="w-[26px] h-[26px] flex items-center justify-center shrink-0 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -2192,14 +2221,27 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               >
                                 + Leave
                               </button>
-                              <button
+                              {/* <button
                                 type="button"
                                 title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
                                 onClick={() => handlePromptDeleteEmployee(emp)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              </button> */}
+
+                              {!isProtectedEmployee(emp) && (
+                                <button
+                                  type="button"
+                                  title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                  onClick={() =>
+                                    handlePromptDeleteEmployee(emp)
+                                  }
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -3246,7 +3288,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 />
 
                 {/* Offboarding / Danger Zone (Fired or Resigned) */}
-                <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                {/* <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="font-bold text-rose-900 text-xs flex items-center gap-1.5">
                       <Trash2 className="w-3.5 h-3.5 text-rose-600" />
@@ -3265,7 +3307,33 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Delete / Offboard</span>
                   </button>
-                </div>
+                </div> */}
+
+                {!isProtectedEmployee(selectedEmployee) && (
+                  <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h4 className="font-bold text-rose-900 text-xs flex items-center gap-1.5">
+                        <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                        <span>Employee Offboarding & Removal</span>
+                      </h4>
+                      <p className="text-[11px] text-rose-700 mt-0.5">
+                        Permanently remove this employee account if they have
+                        resigned, left, or had their employment terminated.
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handlePromptDeleteEmployee(selectedEmployee)
+                      }
+                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0 flex items-center gap-1.5"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete / Offboard</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
