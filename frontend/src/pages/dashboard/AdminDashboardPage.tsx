@@ -120,6 +120,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     status: 'APPROVED',
   });
 
+  const companyName = companyService.getStoredCompany()?.name ?? "THRM";
+  const companyInitials = companyName.slice(0, 2).toUpperCase();
+
   // Quick Punch / Half-Day Timeline Editor State
   const [editingTimeline, setEditingTimeline] = useState<{
     employeeId: string;
@@ -600,11 +603,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              TH
+              {companyInitials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight">{companyName}</span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-md border border-teal-200">
                   Company Owner & Admin Dashboard
                 </span>
