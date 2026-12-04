@@ -27,7 +27,7 @@ import {
   Coffee,
   Trash2,
   AlertTriangle,
-  Utensils
+  Utensils,
 } from "lucide-react";
 import {
   companyService,
@@ -49,6 +49,19 @@ interface CompanyConfigPageProps {
   currentView: "punch" | "dashboard" | "config";
   onNavigate: (view: "punch" | "dashboard" | "config") => void;
 }
+
+// phone number validation
+const validatePhone = (phone) => {
+  if (!phone.trim()) return ""; // Optional field
+
+  const cleanedPhone = phone.replace(/[\s-]/g, "");
+
+  const phoneRegex = /^(\+91)?[6-9]\d{9}$/;
+
+  return phoneRegex.test(cleanedPhone)
+    ? ""
+    : "Enter a valid 10-digit valid mobile number";
+};
 
 const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   companyId: "default",
@@ -498,6 +511,22 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     } catch {
       showToast("Could not reset device", "error");
     }
+  };
+  const isProtectedEmployee = (emp: CompanyEmployee) => {
+    const email = emp.email?.toLowerCase().trim() || "";
+    const designation = emp.designation?.toLowerCase() || "";
+    const role = String((emp as any).role || "").toUpperCase();
+    const employeeCode = emp.employeeCode?.toUpperCase() || "";
+
+    return (
+      email === "snehadewani07@gmail.com" ||
+      emp.policyTierCode === "DIRECTOR" ||
+      role === "ADMIN" ||
+      role === "DIRECTOR" ||
+      role === "OWNER" ||
+      employeeCode === "ADMIN" ||
+      /director|founder|owner|admin/.test(designation)
+    );
   };
 
   const handlePromptDeleteEmployee = (emp: CompanyEmployee) => {
@@ -1730,9 +1759,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
                         <Utensils size={12} />
-                        <span>
-                           Lunch Break
-                        </span>
+                        <span>Lunch Break</span>
                       </label>
                       <span className="text-[10px] font-mono font-bold text-amber-800">
                         {format12Hour(
@@ -2120,7 +2147,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                 >
                                   Edit Policy
                                 </button>
-                                <button
+                                {/* <button
                                   type="button"
                                   title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
                                   onClick={() =>
@@ -2129,7 +2156,21 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                   className="p-1 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                </button> */}
+                                {isProtectedEmployee(emp) ? (
+                                  <span className="w-[26px] h-[26px] shrink-0" />
+                                ) : (
+                                  <button
+                                    type="button"
+                                    title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
+                                    onClick={() =>
+                                      handlePromptDeleteEmployee(emp)
+                                    }
+                                    className="w-[26px] h-[26px] flex items-center justify-center shrink-0 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             )}
                           </td>
@@ -2410,7 +2451,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         </div>
                       </div>
 
-                      <div>
+                      {/* <div>
                         <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                           Phone Number{" "}
                           <span className="text-slate-400 font-normal">
@@ -2432,7 +2473,48 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                             className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none"
                           />
                         </div>
-                      </div>
+                      </div> */}
+
+
+<div>
+  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+    Phone Number{" "}
+    <span className="text-slate-400 font-normal">(Optional)</span>
+  </label>
+
+  <div className="relative">
+    <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+
+    <input
+      type="tel"
+      value={onboardForm.phone}
+      maxLength={13}
+      onChange={(e) => {
+        const value = e.target.value.replace(/[^\d+]/g, "");
+
+        setOnboardForm({
+          ...onboardForm,
+          phone: value,
+        });
+      }}
+      placeholder="e.g. 98765 43210"
+      className={`w-full pl-8 pr-3 py-2 bg-slate-50 border rounded-xl text-xs text-slate-900 focus:bg-white outline-none ${
+        onboardForm.phone && validatePhone(onboardForm.phone)
+          ? "border-red-500 focus:border-red-500"
+          : "border-slate-200 focus:border-teal-500"
+      }`}
+    />
+  </div>
+
+  {onboardForm.phone && validatePhone(onboardForm.phone) && (
+    <p className="text-[10px] text-red-500 mt-1">
+      {validatePhone(onboardForm.phone)}
+    </p>
+  )}
+</div>
+
+
+
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
