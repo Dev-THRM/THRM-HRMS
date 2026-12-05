@@ -25,7 +25,7 @@ import { companyService } from "../../services/companyService";
 import { getCurrentGpsPosition } from "../../services/geoService";
 import { API_BASE } from "../../config/api";
 
-const PHONE_NUMBER_REGEX = /^[6-9]\d{9}$/;
+const PHONE_NUMBER_REGEX = /^(\+91)?[6-9]\d{9}$/;
 
 interface EmployeeAuthPageProps {
   onAuthenticated: (
@@ -177,9 +177,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({
       return;
     }
     if (compPhone && !PHONE_NUMBER_REGEX.test(compPhone)) {
-      setErrorMessage(
-        "Enter a valid 10-digit mobile number.",
-      );
+      setErrorMessage("Enter a valid 10-digit mobile number.");
       return;
     }
 
@@ -673,14 +671,20 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({
                         <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="tel"
-                          inputMode="numeric"
-                          maxLength={10}
+                          inputMode="tel"
                           value={compPhone}
-                          onChange={(e) =>
-                            setCompPhone(
-                              e.target.value.replace(/\D/g, "").slice(0, 10),
-                            )
-                          }
+                          onChange={(e) => {
+                            const value = e.target.value.replace(/[^\d+]/g, "");
+                            if (value.startsWith("+")) {
+                              setCompPhone(
+                                `+${value.slice(1).replace(/\+/g, "").slice(0, 12)}`,
+                              );
+                            } else {
+                              setCompPhone(
+                                value.replace(/\+/g, "").slice(0, 10),
+                              );
+                            }
+                          }}
                           placeholder="Phone (Optional)"
                           className="w-full pl-8 pr-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
                         />
