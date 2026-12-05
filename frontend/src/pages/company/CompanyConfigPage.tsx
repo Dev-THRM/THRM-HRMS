@@ -51,7 +51,7 @@ interface CompanyConfigPageProps {
 }
 
 // phone number validation
-const validatePhone = (phone) => {
+const validatePhone = (phone: string): string => {
   if (!phone.trim()) return ""; // Optional field
 
   const cleanedPhone = phone.replace(/[\s-]/g, "");
@@ -60,7 +60,7 @@ const validatePhone = (phone) => {
 
   return phoneRegex.test(cleanedPhone)
     ? ""
-    : "Enter a valid 10-digit valid mobile number";
+    : "Enter a valid 10-digit mobile number.";
 };
 
 const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
@@ -435,6 +435,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     e.preventDefault();
     if (!onboardForm.name.trim() || !onboardForm.email.trim()) {
       showToast("Name and work email are required.", "error");
+      return;
+    }
+
+    const phoneError = validatePhone(onboardForm.phone);
+    if (phoneError) {
+      showToast(phoneError, "error");
       return;
     }
 
