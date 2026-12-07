@@ -229,6 +229,12 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         if (state.clockedIn || state.onBreak || hasOpenShiftRecord) {
           throw new PunchError(409, 'You are already punched in for today.');
         }
+        if (punches.some((p) => p.type === 'IN' || p.type === 'SHOOT_START') || Boolean(record?.first_check_in)) {
+          throw new PunchError(
+            409,
+            'Your shift for today is already completed. Duplicate punch-in is not allowed — use Request a correction if you punched out by mistake.'
+          );
+        }
         const requested = String(body.workMode || '').toUpperCase();
         mode = requested === 'SHOOT' ? 'SHOOT' : requested === 'WFH' || body.isWfh === true ? 'WFH' : 'OFFICE';
 

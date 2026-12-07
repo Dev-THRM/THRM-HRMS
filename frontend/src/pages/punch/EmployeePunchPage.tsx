@@ -4,7 +4,6 @@ import {
   Play, 
   LogOut, 
   Coffee,
-  RotateCcw,
   LocateFixed,
   CheckCircle2,
   Smartphone,
@@ -303,8 +302,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   const handlePunchIn = async () => {
     if (isPunching) return;
-    if (punchState === 'CLOCKED_IN' || punchState === 'ON_BREAK') {
-      showToast('You are already punched in for this shift.');
+    if (punchState !== 'NOT_CLOCKED_IN') {
+      showToast(
+        punchState === 'CLOCKED_OUT'
+          ? 'Your shift for today is already completed. Use Request a correction if needed.'
+          : 'You are already punched in for this shift.'
+      );
       return;
     }
 
@@ -349,9 +352,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   const handleReasonSubmit = async () => {
     if (isSubmittingReason) return;
-    if (pendingAction === 'PUNCH_IN' && (punchState === 'CLOCKED_IN' || punchState === 'ON_BREAK')) {
+    if (pendingAction === 'PUNCH_IN' && punchState !== 'NOT_CLOCKED_IN') {
       setIsReasonModalOpen(false);
-      showToast('You are already punched in for this shift.');
+      showToast(
+        punchState === 'CLOCKED_OUT'
+          ? 'Your shift for today is already completed.'
+          : 'You are already punched in for this shift.'
+      );
       return;
     }
     if (!reasonText.trim()) {
@@ -887,16 +894,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   <button
-                    onClick={handlePunchIn}
-                    className="text-xs text-teal-600 hover:text-teal-700 font-bold flex items-center gap-1.5 cursor-pointer pt-2"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Punch In Again</span>
-                  </button>
-                  <button
                     type="button"
                     onClick={() => setShowCorrection(true)}
-                    className="text-[11px] text-slate-500 hover:text-teal-700 font-semibold cursor-pointer underline"
+                    className="text-xs text-teal-700 hover:text-teal-800 font-bold cursor-pointer underline pt-1"
                   >
                     Wrong time recorded? Request a correction
                   </button>

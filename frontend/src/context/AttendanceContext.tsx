@@ -269,9 +269,15 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     async (punchType: ServerPunchType, extra: { workMode?: PunchMode; reason?: string } = {}): Promise<PunchResult> => {
       const emp = authService.getStoredEmployee();
       if (!emp) return { success: false, message: 'You are signed out. Please sign in again.' };
-      if (punchType === 'IN' && (punchStateRef.current === 'CLOCKED_IN' || punchStateRef.current === 'ON_BREAK')) {
+      if (punchType === 'IN' && punchStateRef.current !== 'NOT_CLOCKED_IN') {
         void refreshToday();
-        return { success: false, message: 'You are already punched in for today.' };
+        return {
+          success: false,
+          message:
+            punchStateRef.current === 'CLOCKED_OUT'
+              ? 'Your shift for today is already completed. Duplicate punch-in is not allowed.'
+              : 'You are already punched in for today.',
+        };
       }
       if (punchingRef.current) return { success: false, message: 'Please wait — your previous punch is still being recorded.' };
 
