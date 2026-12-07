@@ -303,6 +303,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   const handlePunchIn = async () => {
     if (isPunching) return;
+    if (punchState === 'CLOCKED_IN' || punchState === 'ON_BREAK') {
+      showToast('You are already punched in for this shift.');
+      return;
+    }
 
     if (selectedWorkMode === 'SHOOT') {
       if (isDirectorUser) {
@@ -345,6 +349,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
   const handleReasonSubmit = async () => {
     if (isSubmittingReason) return;
+    if (pendingAction === 'PUNCH_IN' && (punchState === 'CLOCKED_IN' || punchState === 'ON_BREAK')) {
+      setIsReasonModalOpen(false);
+      showToast('You are already punched in for this shift.');
+      return;
+    }
     if (!reasonText.trim()) {
       setReasonError('Please write the reason or project details before submitting.');
       return;

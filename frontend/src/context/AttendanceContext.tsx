@@ -85,6 +85,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [approvalType, setApprovalType] = useState<string>('NONE');
   const [isPunching, setIsPunching] = useState<boolean>(false);
   const punchingRef = useRef(false);
+  const punchStateRef = useRef<PunchState>('NOT_CLOCKED_IN');
+  punchStateRef.current = punchState;
 
   const [breakPolicy, setBreakPolicy] = useState<BreakPolicyInfo>({
     maxBreaksPerDay: 2,
@@ -267,6 +269,10 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     async (punchType: ServerPunchType, extra: { workMode?: PunchMode; reason?: string } = {}): Promise<PunchResult> => {
       const emp = authService.getStoredEmployee();
       if (!emp) return { success: false, message: 'You are signed out. Please sign in again.' };
+      if (punchType === 'IN' && (punchStateRef.current === 'CLOCKED_IN' || punchStateRef.current === 'ON_BREAK')) {
+        void refreshToday();
+        return { success: false, message: 'You are already punched in for today.' };
+      }
       if (punchingRef.current) return { success: false, message: 'Please wait — your previous punch is still being recorded.' };
 
       punchingRef.current = true;

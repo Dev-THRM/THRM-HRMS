@@ -96,29 +96,39 @@ export function arrivalStatus(opts: {
 }
 
 export async function handlePunch(req: Request, res: Response): Promise<void> {
+  if (!getDbStatus()) {
+    res.status(503).json({ success: false, message: 'Database is unavailable — your punch was NOT recorded. Please try again.' });
+    return;
+  }
+
+  const authUser = req.authUser!;
+  const body = req.body || {};
+  const punchType = String(body.punchType || '').toUpperCase() as PunchType;
+  if (!PUNCH_TYPES.includes(punchType)) {
+    res.status(400).json({ success: false, message: 'Invalid punch type.' });
+    return;
+  }
+  if (body.employeeId && !authUser.ids.includes(String(body.employeeId))) {
+    res.status(403).json({ success: false, message: 'You can only punch for your own account.' });
+    return;
+  }
+
+  let conn: any = null;
+  let txStarted = false;
   try {
-    if (!getDbStatus()) {
-      res.status(503).json({ success: false, message: 'Database is unavailable — your punch was NOT recorded. Please try again.' });
-      return;
-    }
+    conn = await pool.getConnection();
+    await conn.query("SET time_zone = '+05:30'").catch(() => {});
+    await conn.beginTransaction();
+    txStarted = true;
 
-    const authUser = req.authUser!;
-    const body = req.body || {};
-    const punchType = String(body.punchType || '').toUpperCase() as PunchType;
-    if (!PUNCH_TYPES.includes(punchType)) {
-      res.status(400).json({ success: false, message: 'Invalid punch type.' });
-      return;
-    }
-    if (body.employeeId && !authUser.ids.includes(String(body.employeeId))) {
-      res.status(403).json({ success: false, message: 'You can only punch for your own account.' });
-      return;
-    }
-
-    const [empRows]: any = await pool.query(
-      'SELECT id, company_id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name, onboarding_status FROM employees WHERE id = ? LIMIT 1',
+    // Lock the employee row so concurrent double-taps / multi-tab / multi-device punch requests
+    // for the same employee serialize cleanly and can never record duplicate IN punches.
+    const [empRows]: any = await conn.query(
+      'SELECT id, company_id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name, onboarding_status FROM employees WHERE id = ? LIMIT 1 FOR UPDATE',
       [authUser.id]
     );
     if (!empRows || empRows.length === 0) {
+      await conn.rollback();
       res.status(404).json({ success: false, message: 'Employee record not found. Please sign in again.' });
       return;
     }
@@ -132,12 +142,13 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       const obStatus = String(emp.onboarding_status || 'COMPLETED').toUpperCase();
       let docGateBlocked = obStatus === 'PENDING_DOCS' || obStatus === 'CHANGES_REQUESTED';
       if (!docGateBlocked && obStatus === 'SUBMITTED') {
-        const [csRows]: any = await pool
+        const [csRows]: any = await conn
           .query('SELECT require_doc_approval_before_punch FROM company_settings WHERE company_id = ? LIMIT 1', [emp.company_id])
           .catch(() => [[]]);
         if (csRows?.[0]?.require_doc_approval_before_punch) docGateBlocked = true;
       }
       if (docGateBlocked) {
+        await conn.rollback();
         res.status(403).json({
           success: false,
           code: 'ONBOARDING_REQUIRED',
@@ -166,8 +177,8 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const withinRadius = !officeConfigured || (distanceMeters !== null && distanceMeters <= policy.allowedRadiusMeters);
     const geofenceApplies = policy.geofenceEnforced && !isDirector && officeConfigured;
 
-    // ── Today's state ──
-    const [punchRows]: any = await pool.query(
+    // ── Today's state (locked inside transaction) ──
+    const [punchRows]: any = await conn.query(
       `SELECT punch_type, work_mode, DATE_FORMAT(punch_timestamp, '%H:%i:%s') AS t
        FROM attendance_punches
        WHERE employee_id IN (?) AND DATE(punch_timestamp) = ?
@@ -177,13 +188,14 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const punches: DayPunch[] = (punchRows || []).map((r: any) => ({ type: r.punch_type, workMode: r.work_mode || 'OFFICE', time: r.t }));
     const state = deriveState(punches);
 
-    const [recRows]: any = await pool.query('SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1', [
-      employeeId,
+    const [recRows]: any = await conn.query('SELECT * FROM attendance_records WHERE employee_id IN (?) AND work_date = ? LIMIT 1', [
+      authUser.ids,
       dateStr,
     ]);
     let record: any = recRows && recRows.length > 0 ? recRows[0] : null;
+    const hasOpenShiftRecord = Boolean(record && record.first_check_in && !record.last_check_out);
 
-    const [halfLeaveRows]: any = await pool.query(
+    const [halfLeaveRows]: any = await conn.query(
       `SELECT id FROM employee_leaves
        WHERE employee_id = ? AND ? BETWEEN start_date AND end_date AND status != 'REJECTED'
          AND (is_half_day = 1 OR leave_type = 'HALF_DAY') LIMIT 1`,
@@ -214,7 +226,9 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
 
     switch (punchType) {
       case 'IN': {
-        if (state.clockedIn || state.onBreak) throw new PunchError(409, 'You are already punched in for today.');
+        if (state.clockedIn || state.onBreak || hasOpenShiftRecord) {
+          throw new PunchError(409, 'You are already punched in for today.');
+        }
         const requested = String(body.workMode || '').toUpperCase();
         mode = requested === 'SHOOT' ? 'SHOOT' : requested === 'WFH' || body.isWfh === true ? 'WFH' : 'OFFICE';
 
@@ -331,16 +345,17 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const isRemoteException = mode !== 'OFFICE' || (punchType === 'IN' && approvalStatus === 'PENDING') || Boolean(deviceNote);
     const geofenceVerified = isDirector || (!gpsMissing && withinRadius) ? 1 : 0;
 
-    await pool.query(
+    await conn.query(
       `INSERT INTO attendance_punches (
-        id, employee_id, punch_type, work_mode, latitude, longitude, distance_from_office_meters,
+        id, employee_id, punch_type, work_mode, punch_timestamp, latitude, longitude, distance_from_office_meters,
         is_geofence_verified, is_remote_exception, exception_reason, device_id, device_name
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         punchId,
         employeeId,
         punchType,
         mode,
+        `${dateStr} ${timeStr24}`,
         gpsMissing ? null : lat,
         gpsMissing ? null : lng,
         distanceMeters !== null ? Math.round(distanceMeters * 100) / 100 : null,
@@ -363,13 +378,13 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
 
     // A punch-in from a previous session may exist without a record (e.g. legacy data) — rebuild it.
     if (!record && punchType !== 'IN' && state.firstIn) {
-      await pool.query(
+      await conn.query(
         `INSERT INTO attendance_records (id, employee_id, work_date, status, first_check_in, current_work_mode, last_mode_switch_time)
          VALUES (?, ?, ?, 'PRESENT', ?, ?, ?)
          ON DUPLICATE KEY UPDATE id = id`,
         [recordId, employeeId, dateStr, state.firstIn.time, state.mode, state.latest?.time || state.firstIn.time]
       );
-      const [again]: any = await pool.query('SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1', [
+      const [again]: any = await conn.query('SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1', [
         employeeId,
         dateStr,
       ]);
@@ -386,7 +401,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       const recordMode = mode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
 
       if (isFirstInToday) {
-        await pool.query(
+        await conn.query(
           `INSERT INTO attendance_records (
             id, employee_id, work_date, status, first_check_in, last_check_out, current_work_mode, last_mode_switch_time,
             in_office_minutes, out_of_office_minutes, total_break_minutes, total_work_minutes,
@@ -423,7 +438,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       } else {
         // Punching in again after punching out: resume the day, undo the punch-out half-day downgrade
         const keepRejected = record?.approval_status === 'REJECTED' && approvalStatus !== 'PENDING';
-        await pool.query(
+        await conn.query(
           `UPDATE attendance_records SET
              status = ?, last_check_out = NULL, current_work_mode = ?, last_mode_switch_time = ?
              ${approvalStatus === 'PENDING' ? ', approval_status = ?, approval_type = ?, approval_token = ?, approval_notes = ?, approved_by = NULL, approved_at = NULL' : ''}
@@ -434,7 +449,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         );
       }
     } else if (punchType === 'SHOOT_START') {
-      await pool.query(
+      await conn.query(
         `UPDATE attendance_records SET
            in_office_minutes = IFNULL(in_office_minutes, 0) + ?,
            current_work_mode = 'SHOOT', last_mode_switch_time = ?,
@@ -454,7 +469,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         ]
       );
     } else if (punchType === 'SHOOT_END') {
-      await pool.query(
+      await conn.query(
         `UPDATE attendance_records SET
            out_of_office_minutes = IFNULL(out_of_office_minutes, 0) + ?,
            current_work_mode = 'OFFICE', last_mode_switch_time = ?
@@ -463,7 +478,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       );
     } else if (punchType === 'BREAK_START') {
       const column = state.mode === 'SHOOT' ? 'out_of_office_minutes' : 'in_office_minutes';
-      await pool.query(
+      await conn.query(
         `UPDATE attendance_records SET ${column} = IFNULL(${column}, 0) + ?, last_mode_switch_time = ?
          WHERE employee_id = ? AND work_date = ?`,
         [segmentSince(record?.last_mode_switch_time || record?.first_check_in), timeStr24, employeeId, dateStr]
@@ -471,7 +486,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     } else if (punchType === 'BREAK_END') {
       const breakMins = segmentSince(state.lastBreakStart);
       const totalBreak = (Number(record?.total_break_minutes) || 0) + breakMins;
-      await pool.query(
+      await conn.query(
         `UPDATE attendance_records SET total_break_minutes = ?, last_mode_switch_time = ?
          WHERE employee_id = ? AND work_date = ?`,
         [totalBreak, timeStr24, employeeId, dateStr]
@@ -505,7 +520,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
       }
 
-      await pool.query(
+      await conn.query(
         `UPDATE attendance_records SET
            last_check_out = ?, in_office_minutes = ?, out_of_office_minutes = ?, total_break_minutes = ?,
            total_work_minutes = ?, status = ?, last_mode_switch_time = ?
@@ -517,6 +532,9 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       const m = effectiveWork % 60;
       infoNote = `Worked ${h}h ${m}m today${status === 'HALF_DAY' ? ' — counted as a half day' : status === 'ABSENT' ? ` — below the ${policy.minHalfDayHours}h minimum for a half day` : ''}.`;
     }
+
+    await conn.commit();
+    txStarted = false;
 
     // ── Notify every director for approval ──
     if (notifyType && approvalToken) {
@@ -562,11 +580,22 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       },
     });
   } catch (err: any) {
+    if (txStarted && conn) {
+      await conn.rollback().catch(() => {});
+    }
     if (err instanceof PunchError) {
       res.status(err.status).json({ success: false, message: err.message, ...err.extra });
       return;
     }
     console.error('Punch endpoint error:', err);
     res.status(500).json({ success: false, message: 'Server error — your punch was NOT recorded. Please try again.' });
+  } finally {
+    if (conn) {
+      try {
+        conn.release();
+      } catch {
+        // ignore release error
+      }
+    }
   }
 }
