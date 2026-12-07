@@ -198,6 +198,68 @@ export async function testDbConnection(): Promise<boolean> {
       ) ENGINE=InnoDB
     `).catch(() => {});
 
+    // Schema: Employee Onboarding & Documentation Gate
+    // Default is COMPLETED so existing employees stay unlocked; newly onboarded non-directors start as PENDING_DOCS
+    await connection.query("ALTER TABLE employees ADD COLUMN onboarding_status VARCHAR(30) DEFAULT 'COMPLETED'").catch(() => {});
+    await connection.query('ALTER TABLE employees ADD COLUMN onboarding_submitted_at TIMESTAMP NULL').catch(() => {});
+    await connection.query('ALTER TABLE employees ADD COLUMN onboarding_verified_at TIMESTAMP NULL').catch(() => {});
+    await connection.query('ALTER TABLE employees ADD COLUMN onboarding_verified_by VARCHAR(150) NULL').catch(() => {});
+    await connection.query('ALTER TABLE employees ADD COLUMN onboarding_notes TEXT NULL').catch(() => {});
+    await connection.query('ALTER TABLE company_settings ADD COLUMN require_doc_approval_before_punch TINYINT(1) DEFAULT 0').catch(() => {});
+
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS employee_onboarding_profiles (
+        employee_id VARCHAR(36) PRIMARY KEY,
+        company_id VARCHAR(36) NULL,
+        full_name VARCHAR(150) NULL,
+        date_of_birth DATE NULL,
+        gender VARCHAR(20) NULL,
+        blood_group VARCHAR(15) NULL,
+        current_address TEXT NULL,
+        permanent_address TEXT NULL,
+        aadhaar_number VARCHAR(20) NULL,
+        pan_number VARCHAR(20) NULL,
+        bank_account_holder VARCHAR(150) NULL,
+        bank_name VARCHAR(120) NULL,
+        bank_account_number VARCHAR(40) NULL,
+        bank_ifsc VARCHAR(20) NULL,
+        upi_id VARCHAR(100) NULL,
+        emergency_contact_name VARCHAR(150) NULL,
+        emergency_contact_relation VARCHAR(60) NULL,
+        emergency_contact_phone VARCHAR(30) NULL,
+        highest_qualification VARCHAR(150) NULL,
+        is_fresher TINYINT(1) DEFAULT 0,
+        previous_employer VARCHAR(150) NULL,
+        nda_accepted TINYINT(1) DEFAULT 0,
+        policy_accepted TINYINT(1) DEFAULT 0,
+        nda_signed_at TIMESTAMP NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('employee_onboarding_profiles migration:', e?.message));
+
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS employee_documents (
+        id VARCHAR(40) PRIMARY KEY,
+        employee_id VARCHAR(36) NOT NULL,
+        company_id VARCHAR(36) NULL,
+        doc_type VARCHAR(40) NOT NULL,
+        doc_label VARCHAR(120) NOT NULL,
+        file_name VARCHAR(255) NOT NULL,
+        mime_type VARCHAR(100) NOT NULL,
+        file_size INT NOT NULL,
+        file_data LONGBLOB NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
+        review_note VARCHAR(500) NULL,
+        reviewed_by VARCHAR(150) NULL,
+        reviewed_at TIMESTAMP NULL,
+        uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        UNIQUE KEY uk_emp_doc_type (employee_id, doc_type),
+        INDEX idx_doc_company (company_id, status),
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('employee_documents migration:', e?.message));
+
     // Data: every employee must belong to a company for access control. When the installation has
     // exactly one company, attach employees with no company (legacy self-registrations) to it.
     await connection.query(`

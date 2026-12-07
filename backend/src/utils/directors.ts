@@ -1,5 +1,5 @@
 import { pool, getDbStatus } from '../config/db';
-import { sendDirectorApprovalEmail, DirectorApprovalEmailParams } from './mailer';
+import { sendDirectorApprovalEmail, sendOnboardingSubmittedEmail, DirectorApprovalEmailParams } from './mailer';
 
 /**
  * Email addresses of everyone who can approve requests for a company:
@@ -42,5 +42,32 @@ export async function notifyDirectors(companyId: string | null | undefined, para
     );
   } catch (err: any) {
     console.error('notifyDirectors error:', err?.message || err);
+  }
+}
+
+/** Sends onboarding documentation submission alerts to every director of the company. Never throws. */
+export async function notifyDirectorsOnboarding(
+  companyId: string | null | undefined,
+  params: {
+    employeeName: string;
+    employeeCode: string;
+    department: string;
+    designation: string;
+    docCount: number;
+    requiresApproval: boolean;
+    dashboardUrl: string;
+  }
+): Promise<void> {
+  try {
+    const recipients = await getDirectorEmails(companyId);
+    await Promise.all(
+      recipients.map((toEmail) =>
+        sendOnboardingSubmittedEmail({ ...params, toEmail }).catch((err) =>
+          console.warn(`Onboarding notification email failed for ${toEmail}:`, err?.message || err)
+        )
+      )
+    );
+  } catch (err: any) {
+    console.warn('notifyDirectorsOnboarding error:', err?.message || err);
   }
 }

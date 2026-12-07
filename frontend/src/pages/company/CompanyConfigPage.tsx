@@ -72,6 +72,7 @@ const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   casualLeaveQuota: 8,
   sickLeaveQuota: 6,
   paidLeaveQuota: 12,
+  requireDocApprovalBeforePunch: false,
 };
 
 export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
@@ -712,6 +713,26 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 className="w-full text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-mono text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-teal-500"
               />
             </div>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-800">Strict Pre-Attendance Onboarding Gate</p>
+              <p className="text-[11px] text-slate-500">
+                When ON, newly onboarded employees stay locked until a Director manually approves their uploaded documents. When OFF, submitting all required docs unlocks them automatically.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfig({ ...config, requireDocApprovalBeforePunch: !config.requireDocApprovalBeforePunch })}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer shrink-0 ${
+                config.requireDocApprovalBeforePunch
+                  ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {config.requireDocApprovalBeforePunch ? 'Strict: Director Approval Required' : 'Auto-Unlock Upon Submission'}
+            </button>
           </div>
         </section>
 

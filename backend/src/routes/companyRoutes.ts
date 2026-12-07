@@ -308,6 +308,7 @@ const DEFAULT_CONFIG = {
   casualLeaveQuota: 8,
   sickLeaveQuota: 6,
   paidLeaveQuota: 12,
+  requireDocApprovalBeforePunch: false,
 };
 
 /**
@@ -356,6 +357,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
             casualLeaveQuota: Number(r.casual_leave_quota),
             sickLeaveQuota: Number(r.sick_leave_quota),
             paidLeaveQuota: Number(r.paid_leave_quota),
+            requireDocApprovalBeforePunch: Boolean(r.require_doc_approval_before_punch),
           },
         });
         return;
@@ -404,6 +406,7 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const casualLeaveQuota = data.casualLeaveQuota ? Number(data.casualLeaveQuota) : 8;
     const sickLeaveQuota = data.sickLeaveQuota ? Number(data.sickLeaveQuota) : 6;
     const paidLeaveQuota = data.paidLeaveQuota ? Number(data.paidLeaveQuota) : 12;
+    const requireDocApprovalBeforePunch = data.requireDocApprovalBeforePunch ? 1 : 0;
 
     if (getDbStatus()) {
       await pool.query(
@@ -413,8 +416,8 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
           max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
           min_half_day_hours, min_full_day_hours,
           allow_wfh, max_wfh_days_monthly, require_wfh_approval,
-          casual_leave_quota, sick_leave_quota, paid_leave_quota
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          casual_leave_quota, sick_leave_quota, paid_leave_quota, require_doc_approval_before_punch
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           office_name = VALUES(office_name),
           office_address = VALUES(office_address),
@@ -440,7 +443,8 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
           require_wfh_approval = VALUES(require_wfh_approval),
           casual_leave_quota = VALUES(casual_leave_quota),
           sick_leave_quota = VALUES(sick_leave_quota),
-          paid_leave_quota = VALUES(paid_leave_quota)`,
+          paid_leave_quota = VALUES(paid_leave_quota),
+          require_doc_approval_before_punch = VALUES(require_doc_approval_before_punch)`,
         [
           settingId,
           companyId,
@@ -469,6 +473,7 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
           casualLeaveQuota,
           sickLeaveQuota,
           paidLeaveQuota,
+          requireDocApprovalBeforePunch,
         ]
       );
 
@@ -1396,14 +1401,16 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
 
       const employeeId = `emp-${Date.now()}`;
       const passwordHash = await bcrypt.hash(finalPassword, 10);
+      const initialOnboardingStatus = role === 'ADMIN' ? 'COMPLETED' : 'PENDING_DOCS';
 
       await pool.query(
         `INSERT INTO employees (
           id, company_id, employee_code, name, email, phone,
           password_hash, department, designation, policy_tier_code,
           role, status, shift_name, shift_start, shift_end,
-          registered_device_id, registered_device_name, device_registered_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, NULL, NULL)`,
+          registered_device_id, registered_device_name, device_registered_at,
+          onboarding_status
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, NULL, NULL, ?)`,
         [
           employeeId,
           targetCompanyId,
@@ -1419,6 +1426,7 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
           shiftName,
           shiftStartTime,
           shiftEndTime,
+          initialOnboardingStatus,
         ]
       );
 

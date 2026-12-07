@@ -9,6 +9,7 @@ import { reportRouter } from './routes/reportRoutes';
 import { correctionRouter } from './routes/correctionRoutes';
 import { holidayRouter } from './routes/holidayRoutes';
 import { supportRouter } from './routes/supportRoutes';
+import { onboardingRouter } from './routes/onboardingRoutes';
 import { requireAuth } from './middleware/auth';
 
 dotenv.config();
@@ -79,6 +80,7 @@ app.use('/api/company/reports', reportRouter);
 app.use('/api/company/holidays', holidayRouter);
 app.use('/api/company', supportRouter);
 app.use('/api/company', companyRouter);
+app.use('/api/onboarding', onboardingRouter);
 
 // Healthcheck Route
 app.get('/api/health', (_req: Request, res: Response) => {

@@ -115,7 +115,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     }
 
     const [empRows]: any = await pool.query(
-      'SELECT id, company_id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name FROM employees WHERE id = ? LIMIT 1',
+      'SELECT id, company_id, name, email, employee_code, department, designation, role, policy_tier_code, registered_device_id, registered_device_name, onboarding_status FROM employees WHERE id = ? LIMIT 1',
       [authUser.id]
     );
     if (!empRows || empRows.length === 0) {
@@ -126,6 +126,29 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const employeeId: string = emp.id;
     const policy = await getEmployeePolicySettings(employeeId);
     const isDirector = authUser.role === 'ADMIN' || policy.isDirector;
+
+    // ── Onboarding Documentation Gate ──
+    if (!isDirector) {
+      const obStatus = String(emp.onboarding_status || 'COMPLETED').toUpperCase();
+      let docGateBlocked = obStatus === 'PENDING_DOCS' || obStatus === 'CHANGES_REQUESTED';
+      if (!docGateBlocked && obStatus === 'SUBMITTED') {
+        const [csRows]: any = await pool
+          .query('SELECT require_doc_approval_before_punch FROM company_settings WHERE company_id = ? LIMIT 1', [emp.company_id])
+          .catch(() => [[]]);
+        if (csRows?.[0]?.require_doc_approval_before_punch) docGateBlocked = true;
+      }
+      if (docGateBlocked) {
+        res.status(403).json({
+          success: false,
+          code: 'ONBOARDING_REQUIRED',
+          message:
+            obStatus === 'SUBMITTED'
+              ? 'Your onboarding documents are submitted and awaiting Director verification before you can punch attendance.'
+              : 'Please complete your onboarding form and upload all required documents before punching attendance.',
+        });
+        return;
+      }
+    }
     const offDay = await classifyCompanyDay(emp.company_id, getISTDate().dateStr);
 
     const { dateStr, timeStr24, timeStr12 } = getISTDate();

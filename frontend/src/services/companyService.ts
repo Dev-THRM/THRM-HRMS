@@ -30,6 +30,7 @@ export interface CompanyConfig {
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;
+  requireDocApprovalBeforePunch?: boolean;
   office?: {
     name?: string;
     address?: string;
@@ -268,6 +269,7 @@ export interface PolicyTier {
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;
+  requireDocApprovalBeforePunch?: boolean;
   office?: {
     name?: string;
     address?: string;

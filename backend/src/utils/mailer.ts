@@ -536,6 +536,54 @@ export async function sendEmployeeOnboardingEmail(
 
 
 
+/**
+ * Sends a notification email to company directors when a new employee completes their onboarding dossier.
+ */
+export async function sendOnboardingSubmittedEmail(params: {
+  toEmail: string;
+  employeeName: string;
+  employeeCode: string;
+  department: string;
+  designation: string;
+  docCount: number;
+  requiresApproval: boolean;
+  dashboardUrl: string;
+}): Promise<void> {
+  if (!isSmtpConfigured()) return;
+  const user = process.env.SMTP_USER || '';
+  const from = process.env.SMTP_FROM || user;
+  const transporter = getTransporter();
+
+  const mailOptions = {
+    from: `"THRM Onboarding Monitor" <${from}>`,
+    to: params.toEmail,
+    subject: `[Onboarding Docs Submitted] ${params.employeeName} (${params.employeeCode})`,
+    html: `
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:24px;background:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1e293b;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border-radius:16px;border:1px solid #e2e8f0;overflow:hidden;">
+    <div style="background:linear-gradient(135deg,#0D9488 0%,#0f766e 100%);padding:24px 28px;color:#ffffff;">
+      <h2 style="margin:0;font-size:18px;font-weight:800;">Onboarding Documentation Submitted</h2>
+      <p style="margin:4px 0 0;font-size:12px;opacity:0.9;">THRM HRMS Employee Documentation Gate</p>
+    </div>
+    <div style="padding:24px 28px;font-size:13px;line-height:1.6;">
+      <p style="margin:0 0 14px;"><strong>${params.employeeName}</strong> (${params.employeeCode} · ${params.designation}, ${params.department}) has submitted their profile and <strong>${params.docCount} document(s)</strong>.</p>
+      <p style="margin:0 0 20px;color:#475569;">
+        ${params.requiresApproval
+          ? 'Their attendance clock-in is paused until you review and approve their documentation on the Director Dashboard.'
+          : 'Auto-unlock is enabled, so their attendance portal is now active. You can verify or download their combined PDF dossier anytime.'}
+      </p>
+      <a href="${params.dashboardUrl}" style="display:inline-block;padding:12px 24px;background:#0D9488;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:700;">Review & Download PDF Dossier →</a>
+    </div>
+  </div>
+</body>
+</html>`.trim(),
+  };
+
+  await deliver('ONBOARDING_DOCS', transporter, mailOptions);
+}
+
 /** Explains a mail-server error in plain words (e.g. wrong app password). */
 export function describeMailError(err: any): string {
   const msg = String(err?.message || err || '');

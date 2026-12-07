@@ -14,6 +14,7 @@ export interface AuthenticatedEmployee {
   companyId?: string;
   role?: string;
   policyTierCode?: string;
+  onboardingStatus?: string;
   registeredDevice?: {
     id: string;
     name: string;

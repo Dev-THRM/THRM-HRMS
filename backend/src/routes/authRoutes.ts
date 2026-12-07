@@ -48,6 +48,7 @@ function toEmployeeDto(user: any) {
     department: user.department,
     designation: user.designation,
     avatarText: avatarText(user.name),
+    onboardingStatus: user.onboarding_status || 'COMPLETED',
     registeredDevice: {
       id: user.registered_device_id || null,
       name: user.registered_device_name || null,

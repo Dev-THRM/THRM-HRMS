@@ -6,7 +6,9 @@ import { EmployeeDashboardPage } from './pages/dashboard/EmployeeDashboardPage';
 import { AdminDashboardPage } from './pages/dashboard/AdminDashboardPage';
 import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
+import { EmployeeOnboardingPage } from './pages/onboarding/EmployeeOnboardingPage';
 import { authService, type AuthenticatedEmployee } from './services/authService';
+import { onboardingService } from './services/onboardingService';
 import { SESSION_EXPIRED_EVENT } from './services/apiClient';
 
 /** Directors / company admins (role is computed by the server from policy tier, designation and ownership). */
@@ -64,6 +66,34 @@ export function App() {
 
   const isDirectorAdmin = isAdminEmployee(employee);
 
+  const [onboardingLocked, setOnboardingLocked] = useState<boolean>(() => {
+    if (!employee || isDirectorAdmin) return false;
+    const s = String(employee.onboardingStatus || 'COMPLETED').toUpperCase();
+    return s === 'PENDING_DOCS' || s === 'CHANGES_REQUESTED' || s === 'SUBMITTED';
+  });
+
+  useEffect(() => {
+    if (!employee || isDirectorAdmin) {
+      setOnboardingLocked(false);
+      return;
+    }
+    let active = true;
+    const s = String(employee.onboardingStatus || 'COMPLETED').toUpperCase();
+    if (s === 'PENDING_DOCS' || s === 'CHANGES_REQUESTED' || s === 'SUBMITTED') {
+      setOnboardingLocked(true);
+    }
+    onboardingService
+      .getStatus(employee.id)
+      .then((res) => {
+        if (!active || !res.success) return;
+        setOnboardingLocked(Boolean(res.isLocked));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [employee, isDirectorAdmin]);
+
   // When the API rejects the session (expired / revoked), drop back to the PIN screen
   useEffect(() => {
     const onExpired = () => {
@@ -108,7 +138,16 @@ export function App() {
     // guaranteeing each employee gets a fresh, independent attendance state.
     <AttendanceProvider key={employee?.id ?? 'guest'}>
       {employee ? (
-        currentView === 'dashboard' ? (
+        onboardingLocked && !isDirectorAdmin ? (
+          <EmployeeOnboardingPage
+            employee={employee}
+            onLogout={handleLogout}
+            onUnlocked={() => {
+              setOnboardingLocked(false);
+              setEmployee((prev) => (prev ? { ...prev, onboardingStatus: 'VERIFIED' } : prev));
+            }}
+          />
+        ) : currentView === 'dashboard' ? (
           isDirectorAdmin ? (
             <AdminDashboardPage
               authenticatedEmployee={employee}

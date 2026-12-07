@@ -28,6 +28,8 @@ import {
   Wrench,
   CalendarHeart,
   Pencil,
+  FileText,
+  Download,
 } from 'lucide-react';
 import {
   companyService,
@@ -44,6 +46,8 @@ import { SalaryAuditReport } from '../../components/reports/SalaryAuditReport';
 import { CorrectionsPanel } from '../../components/attendance/CorrectionsPanel';
 import { HolidaysPanel } from '../../components/attendance/HolidaysPanel';
 import { AccountAccessCard } from '../../components/attendance/AccountAccessCard';
+import { DirectorOnboardingTab } from '../../components/onboarding/DirectorOnboardingTab';
+import { onboardingService } from '../../services/onboardingService';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
 
@@ -82,7 +86,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Active Tab
-  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'corrections' | 'reports' | 'holidays' | 'personal'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'live' | 'leaves' | 'corrections' | 'reports' | 'holidays' | 'onboarding' | 'personal'>('roster');
   const [dayOff, setDayOff] = useState<{ off: boolean; kind: string; name: string | null } | null>(null);
 
   // Search & Filters
@@ -1261,6 +1265,20 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
               <button
                 type="button"
+                onClick={() => setActiveTab('onboarding')}
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
+                  activeTab === 'onboarding'
+                    ? 'border-[#0D9488] text-teal-700 font-bold'
+                    : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-4 h-4 text-teal-600" />
+                <span className="hidden sm:inline">Onboarding & Docs</span>
+                <span className="sm:hidden">Docs</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setActiveTab('personal')}
                 className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-all cursor-pointer shrink-0 ${
                   activeTab === 'personal'
@@ -2144,6 +2162,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
           {activeTab === 'holidays' && <HolidaysPanel />}
 
+          {activeTab === 'onboarding' && <DirectorOnboardingTab onChanged={() => loadDashboardData(false)} />}
+
           {activeTab === 'personal' && (
             <div className="p-3 sm:p-6 bg-slate-950/5">
               <MonthlyAttendanceCalendar
@@ -2585,6 +2605,49 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       Reset Device
                     </button>
                   )}
+                </div>
+
+                {/* Onboarding Dossier & Combined PDF */}
+                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div>
+                    <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      <FileText className="w-4 h-4 text-teal-600" />
+                      <span>Onboarding Dossier & KYC Documents</span>
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Download combined profile + KYC + uploaded certificates PDF or review uploads.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await onboardingService.downloadCombinedDossierPdf(
+                            selectedEmployee.id,
+                            `${selectedEmployee.employeeCode}-${selectedEmployee.name}`
+                          );
+                          showToast('Combined Onboarding PDF downloaded!');
+                        } catch (e: any) {
+                          showToast(e?.message || 'Could not download dossier PDF.', 'error');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Combined PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEmployee(null);
+                        setActiveTab('onboarding');
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-bold rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                    >
+                      Review Docs
+                    </button>
+                  </div>
                 </div>
 
                 {/* Account access: password-reset link + email delivery history */}
