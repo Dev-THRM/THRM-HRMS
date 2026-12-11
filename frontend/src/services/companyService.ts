@@ -5,6 +5,8 @@ import { getPersistentItem, setPersistentItem, removePersistentItem } from '../u
 
 export interface CompanyConfig {
   companyId: string;
+  companyName?: string | null;
+  companyCode?: string | null;
   officeName: string;
   officeAddress: string;
   latitude: number;
@@ -76,7 +78,7 @@ export interface EmployeeRosterItem {
   registeredDeviceName?: string | null;
   registeredDeviceId?: string | null;
   todayAttendance: {
-    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK' | 'ON_SHOOT';
+    status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK' | 'ON_SHOOT' | 'ABSENT';
     checkIn: string | null;
     checkOut: string | null;
     totalWorkMinutes: number;
@@ -419,7 +421,7 @@ export const companyService = {
       const res = await response.json();
 
       if (response.ok && res.success) {
-        this.saveCompanySession(res.token, res.company, res.admin);
+        // No session after registering: the owner signs in from the Admin Sign In page
         return { 
           success: true, 
           message: res.message, 
@@ -429,6 +431,36 @@ export const companyService = {
       }
 
       return { success: false, message: res.message || 'Company registration failed.' };
+    } catch {
+      return { success: false, message: 'Could not connect to backend server at ' + API_BASE };
+    }
+  },
+
+  /** Email a 6-digit verification code to the registering admin. */
+  async sendRegistrationCode(email: string, name: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/register/send-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, name }),
+      });
+      const res = await response.json().catch(() => ({}));
+      return { success: Boolean(response.ok && res.success), message: res.message || 'Could not send the verification code.' };
+    } catch {
+      return { success: false, message: 'Could not connect to backend server at ' + API_BASE };
+    }
+  },
+
+  /** Confirm the emailed verification code. */
+  async verifyRegistrationCode(email: string, code: string): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/register/verify-code`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, code }),
+      });
+      const res = await response.json().catch(() => ({}));
+      return { success: Boolean(response.ok && res.success), message: res.message || 'Verification failed.' };
     } catch {
       return { success: false, message: 'Could not connect to backend server at ' + API_BASE };
     }

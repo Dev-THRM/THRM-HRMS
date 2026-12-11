@@ -11,9 +11,11 @@ const DEVICE_NAME_KEY = 'thrm_registered_device_name';
 export function getOrCreateDeviceId(): string {
   let deviceId = getPersistentItem(DEVICE_ID_KEY);
   if (!deviceId) {
-    const randomBytes = Math.random().toString(36).substring(2, 10);
-    const timeStamp = Date.now().toString(36);
-    deviceId = `dev-${timeStamp}-${randomBytes}`;
+    // Unguessable: the device ID is half of the PIN-unlock credential
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    const randomHex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    deviceId = `dev-${Date.now().toString(36)}-${randomHex}`;
     setPersistentItem(DEVICE_ID_KEY, deviceId);
   }
   return deviceId;

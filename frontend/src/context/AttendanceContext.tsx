@@ -99,7 +99,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [officeInfo, setOfficeInfo] = useState({ name: 'Main Office', latitude: 0, longitude: 0, radiusMeters: 150 });
   const [isInOfficeGeofence, setIsInOfficeGeofence] = useState<boolean>(true);
-  const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number>(0);
+  const [currentDistanceMeters, setCurrentDistanceMeters] = useState<number | null>(null);
   const [officeWifiConnected] = useState<boolean>(true);
 
   /** Re-load today's punches and totals from the server. */
@@ -205,8 +205,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           radiusMeters: Number(p.allowedRadiusMeters ?? p.office?.radiusMeters) || prev.radiusMeters,
         }));
         setBreakPolicy({
-          maxBreaksPerDay: Number(p.maxBreaksPerDay) === 4 ? 2 : Number(p.maxBreaksPerDay) || 2,
-          maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) === 90 ? 60 : Number(p.maxBreakMinutesTotal) || 60,
+          maxBreaksPerDay: Number(p.maxBreaksPerDay) || 2,
+          maxBreakMinutesTotal: Number(p.maxBreakMinutesTotal) || 60,
           lunchBreakStart: p.lunchBreakStart || '13:30',
           lunchBreakEnd: p.lunchBreakEnd || '14:15',
           teaBreakStart: p.teaBreakStart || '16:30',
@@ -222,7 +222,16 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (document.visibilityState === 'visible') void refreshToday();
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+
+    // Poll while visible so director edits (punch-time changes, approvals, rejections) show up
+    // without the employee reloading the page
+    const poll = setInterval(() => {
+      if (document.visibilityState === 'visible' && !punchingRef.current) void refreshToday();
+    }, 30000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      clearInterval(poll);
+    };
   }, [refreshToday]);
 
   // Live timers (display only — totals always come back from the server on refresh)
@@ -236,10 +245,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }, 1000);
     } else if (punchState === 'ON_BREAK') {
       timer = setInterval(() => {
+        // Break time is not work time: the work stopwatch pauses (8h work + 45m lunch = 8h 45m at work)
         setBreakSeconds((prev) => prev + 1);
-        // Include break time in the live stopwatch so shift timings reflect 8-hour progress
-        setElapsedSeconds((prev) => prev + 1);
-        setInOfficeMinutes((prev) => prev + 1 / 60);
       }, 1000);
     }
     return () => {
@@ -247,18 +254,23 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
   }, [punchState, currentWorkMode]);
 
-  const toggleSimulatedLocation = async () => {
+  /** Measure the live distance to the office (same calculation as the Punch Clock page). */
+  const toggleSimulatedLocation = useCallback(async () => {
+    if (!officeInfo.latitude || !officeInfo.longitude) return;
     try {
       const pos = await getCurrentGpsPosition();
-      if (officeInfo.latitude && officeInfo.longitude) {
-        const dist = calculateDistance(pos.latitude, pos.longitude, officeInfo.latitude, officeInfo.longitude);
-        setCurrentDistanceMeters(Math.round(dist));
-        setIsInOfficeGeofence(dist <= officeInfo.radiusMeters);
-      }
+      const dist = calculateDistance(pos.latitude, pos.longitude, officeInfo.latitude, officeInfo.longitude);
+      setCurrentDistanceMeters(Math.round(dist));
+      setIsInOfficeGeofence(dist <= officeInfo.radiusMeters);
     } catch {
-      // ignore
+      // GPS unavailable: keep "unknown" rather than showing a fake 0 m
     }
-  };
+  }, [officeInfo.latitude, officeInfo.longitude, officeInfo.radiusMeters]);
+
+  // Measure once the office coordinates are known, so the dashboard never shows a placeholder "0 m"
+  useEffect(() => {
+    void toggleSimulatedLocation();
+  }, [toggleSimulatedLocation]);
 
   /**
    * Sends a punch to the server with the device's real GPS position.

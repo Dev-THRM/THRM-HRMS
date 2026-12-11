@@ -192,7 +192,7 @@ export const TimelineEditorModal: React.FC<{
                       type="time"
                       value={r.time}
                       onChange={(e) => update(r.key, { time: e.target.value })}
-                      className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium tabular-nums"
+                      className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium tabular-nums [color-scheme:light]"
                       aria-label="Time"
                     />
                     {r.type === 'IN' && (
@@ -279,6 +279,7 @@ export const TimelineEditorModal: React.FC<{
                     'Marked Half-Day by director',
                     'Converted Half-Day to Present',
                     'Approved WFH / field adjustment',
+                    'Marked Absent by director',
                   ].map((preset) => (
                     <button
                       key={preset}

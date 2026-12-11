@@ -24,16 +24,14 @@ declare global {
 }
 
 /**
- * Directors, founders and partners (and the company owner) are administrators.
- * Everyone else is a regular employee.
+ * Admin rights come ONLY from the DIRECTOR policy tier (plus company ownership, handled in loadAuthUser).
+ * Job titles are never used: "Assistant Director", "Art Director" or "Creative Partner" are ordinary
+ * employees unless a director explicitly puts them on the Director tier.
  */
 export function resolveEffectiveRole(user: any): 'ADMIN' | 'EMPLOYEE' {
   if (!user) return 'EMPLOYEE';
-  const designation = String(user.designation || '').toLowerCase();
   const policyTier = String(user.policy_tier_code || '').toUpperCase().trim();
-  if (policyTier === 'DIRECTOR') return 'ADMIN';
-  if (designation.includes('director') || designation.includes('founder') || designation.includes('partner')) return 'ADMIN';
-  return 'EMPLOYEE';
+  return policyTier === 'DIRECTOR' ? 'ADMIN' : 'EMPLOYEE';
 }
 
 function extractBearer(req: Request): string | null {
@@ -53,7 +51,7 @@ async function loadAuthUser(token: string): Promise<AuthUser | null> {
   const baseId = rawId.replace(/^admin-/, '');
 
   const [empRows]: any = await pool.query(
-    `SELECT id, company_id, name, email, designation, role, policy_tier_code, status
+    `SELECT id, company_id, name, email, designation, role, policy_tier_code, status, sessions_valid_after
      FROM employees WHERE id IN (?, ?) LIMIT 1`,
     [rawId, baseId]
   );
@@ -67,6 +65,9 @@ async function loadAuthUser(token: string): Promise<AuthUser | null> {
   if (empRows && empRows.length > 0) {
     const emp = empRows[0];
     if (emp.status && emp.status !== 'ACTIVE') return null;
+    // Revoked: the password was reset (or sessions were cleared) after this token was issued
+    const issuedAtMs = Number((payload as any).iat || 0) * 1000;
+    if (emp.sessions_valid_after && issuedAtMs < new Date(emp.sessions_valid_after).getTime() - 1000) return null;
     const role = ownedCompany ? 'ADMIN' : resolveEffectiveRole(emp);
     return {
       id: emp.id,

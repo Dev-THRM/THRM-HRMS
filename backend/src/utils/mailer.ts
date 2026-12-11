@@ -193,13 +193,14 @@ export interface DirectorApprovalEmailParams {
 }
 
 /**
- * Sends a notification email to Director Sneha Dewani for WFH, Shoot or Leave requests
+ * Sends a notification email to a company director for WFH, Shoot or Leave requests
  * with direct 1-click Approve and Reject buttons.
  */
 export async function sendDirectorApprovalEmail(
   params: DirectorApprovalEmailParams
 ): Promise<boolean> {
-  const directorEmail = params.toEmail || process.env.DIRECTOR_EMAIL || 'snehadewani07@gmail.com';
+  const directorEmail = params.toEmail;
+  if (!directorEmail) return false;
   const user = process.env.SMTP_USER || '';
   const from = process.env.SMTP_FROM || user;
   const baseUrl = params.apiBaseUrl || process.env.API_BASE_URL || 'https://hrmsapi.thrmuniverse.in';
@@ -268,7 +269,7 @@ export async function sendDirectorApprovalEmail(
         <tr>
           <td style="padding:28px 32px;">
             <p style="margin:0 0 16px;font-size:14px;color:#475569;line-height:1.5;">
-              Dear <strong>Director Sneha Dewani</strong>,<br/>
+              Dear <strong>Director</strong>,<br/>
               An employee has logged an out-of-office attendance activity or submitted a leave request that requires your director authorization:
             </p>
 
@@ -596,4 +597,33 @@ export function describeMailError(err: any): string {
     return 'could not connect to the mail server';
   }
   return msg || 'unknown email error';
+}
+
+/**
+ * Sends a 6-digit email verification code (company registration).
+ * Without SMTP the code is only logged outside production so local setups can still register.
+ */
+export async function sendVerificationCodeEmail(toEmail: string, name: string, code: string): Promise<void> {
+  if (!isSmtpConfigured()) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.warn(`⚠️ [Mailer] SMTP not configured. Verification code for ${toEmail}: ${code}`);
+      return;
+    }
+    throw new Error('Email service is not configured. Please set SMTP_USER and SMTP_PASS in the backend environment.');
+  }
+  const user = process.env.SMTP_USER || '';
+  const from = process.env.SMTP_FROM || user;
+  const safeName = String(name || 'there').replace(/[<>&"]/g, '');
+  await deliver('EMAIL_VERIFICATION', getTransporter(), {
+    from: `"THRM HRMS" <${from}>`,
+    to: toEmail,
+    subject: `${code} is your THRM HRMS verification code`,
+    text: `Hi ${safeName},\n\nYour verification code is ${code}. It expires in 10 minutes.\n\nIf you did not try to register a company, you can ignore this email.\n\nTHRM HRMS`,
+    html: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">
+  <p>Hi ${safeName},</p>
+  <p>Use this code to verify your email address:</p>
+  <p style="font-size:28px;font-weight:800;letter-spacing:6px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:12px 0;text-align:center">${code}</p>
+  <p style="color:#64748b;font-size:13px">The code expires in 10 minutes. If you did not try to register a company, you can ignore this email.</p>
+</div>`,
+  });
 }

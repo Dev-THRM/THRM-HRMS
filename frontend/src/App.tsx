@@ -38,6 +38,9 @@ if (typeof window !== 'undefined' && window.self !== window.top) {
   }
 }
 
+// Without "Remember me", a session does not survive closing the browser
+authService.enforceRememberMe();
+
 /** Check if the URL contains a password-reset action from the email link */
 function getResetToken(): string | null {
   const params = new URLSearchParams(window.location.search);
@@ -53,7 +56,8 @@ export function App() {
   const [employee, setEmployee] = useState<AuthenticatedEmployee | null>(() => {
     const stored = authService.getStoredEmployee();
     const token = authService.getToken();
-    return stored && token ? stored : null;
+    // A sign-in that has not finished choosing its PIN stays on the PIN setup screen
+    return stored && token && !authService.isPinSetupPending() ? stored : null;
   });
 
   const [currentView, setCurrentView] = useState<'punch' | 'dashboard' | 'config'>(() => {
@@ -114,8 +118,9 @@ export function App() {
     }
   };
 
+  // Explicit Sign Out returns to the sign-in page (not the previous user's PIN pad)
   const handleLogout = () => {
-    authService.logout();
+    authService.signOut();
     setEmployee(null);
   };
 

@@ -27,6 +27,9 @@ import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { MonthlyAttendanceCalendar } from '../../components/attendance/MonthlyAttendanceCalendar';
 import { EmployeeOnboardingPage } from '../onboarding/EmployeeOnboardingPage';
+import { StatusIcon } from '../../components/common/StatusIcon';
+import { useCompanyBrand } from '../../hooks/useCompanyBrand';
+import { ProfileMenu } from '../../components/common/ProfileMenu';
 
 interface EmployeeDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -51,6 +54,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   currentView,
   onNavigate,
 }) => {
+  const brand = useCompanyBrand(authenticatedEmployee.companyId);
   const {
     punchState,
     currentWorkMode,
@@ -61,6 +65,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     elapsedSeconds,
     isInOfficeGeofence,
     currentDistanceMeters,
+    toggleSimulatedLocation,
     punchIn,
     punchOut,
     returnToOffice,
@@ -210,7 +215,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       });
 
       if (res.success) {
-        showToast(res.message || 'Leave request submitted to Director Sneha Dewani for approval!');
+        showToast(res.message || 'Leave request submitted to your directors for approval!');
         setShowLeaveModal(false);
         setLeaveDate('');
         setLeaveReason('');
@@ -250,7 +255,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       {typeof window !== 'undefined' && window.self !== window.top && (
         <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
           <div className="flex items-center gap-2">
-            <span className="text-base">📍</span>
+            <span className="text-base"><StatusIcon name="pin" /></span>
             <span>
               <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS inside embedded domain masking frames. Open directly at <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
             </span>
@@ -272,11 +277,11 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              TH
+              {brand.initials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight truncate max-w-[160px] sm:max-w-[240px]" title={brand.name}>{brand.name}</span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
                   Employee Portal
                 </span>
@@ -293,9 +298,14 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
 
             {/* Geofence Status Pill */}
             <div className="flex items-center gap-1">
-              <div
-                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border ${
-                  isInOfficeGeofence
+              <button
+                type="button"
+                onClick={() => void toggleSimulatedLocation()}
+                title="Tap to refresh live GPS distance"
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer ${
+                  currentDistanceMeters === null
+                    ? 'bg-slate-50 text-slate-600 border-slate-200'
+                    : isInOfficeGeofence
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                     : 'bg-rose-50 text-rose-700 border-rose-200'
                 }`}
@@ -303,16 +313,18 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 <span className={`w-2 h-2 rounded-full ${isInOfficeGeofence ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`} />
                 <MapPin className="w-3.5 h-3.5 text-teal-600" />
                 <span>
-                  {isInOfficeGeofence ? `In Office (~${currentDistanceMeters}m)` : `Outside (~${currentDistanceMeters}m)`}
+                  {currentDistanceMeters === null
+                    ? 'Tap to Check GPS'
+                    : isInOfficeGeofence
+                    ? `In Office (~${currentDistanceMeters}m)`
+                    : `Outside (~${currentDistanceMeters}m)`}
                 </span>
-              </div>
+              </button>
             </div>
 
             {/* Profile Avatar & Sign Out */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0D9488] to-teal-500 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-                {authenticatedEmployee.avatarText || 'EM'}
-              </div>
+              <ProfileMenu employee={authenticatedEmployee} onLogout={onLogout} />
               <div className="hidden md:block text-left">
                 <p className="text-xs font-bold text-slate-800 leading-tight">{authenticatedEmployee.name}</p>
                 <p className="text-[10px] text-slate-400">{authenticatedEmployee.designation}</p>
@@ -401,8 +413,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   <span>
                     {punchState === 'CLOCKED_IN'
                       ? currentWorkMode === 'SHOOT'
-                        ? `🎬 On Shoot / Field Work • In at ${clockInTime}`
-                        : `🏢 In-Office • In at ${clockInTime}`
+                        ? `On Shoot / Field Work • In at ${clockInTime}`
+                        : `In-Office • In at ${clockInTime}`
                       : punchState === 'ON_BREAK'
                       ? 'Currently On Break'
                       : punchState === 'CLOCKED_OUT'
@@ -418,9 +430,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     {formatTimer(elapsedSeconds)}
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
-                    <span className="text-teal-700 font-bold">🏢 Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-teal-700 font-bold"><StatusIcon name="office" /> Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
                     <span className="text-slate-300">•</span>
-                    <span className="text-indigo-600 font-bold">🎬 Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-indigo-600 font-bold"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
                   </div>
                 </div>
               ) : punchState === 'CLOCKED_OUT' ? (
@@ -429,9 +441,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     Total Time: {formatTimer(elapsedSeconds)}
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
-                    <span className="text-teal-700 font-medium">🏢 Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-teal-700 font-medium"><StatusIcon name="office" /> Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
                     <span className="text-slate-300">•</span>
-                    <span className="text-indigo-600 font-medium">🎬 Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    <span className="text-indigo-600 font-medium"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
                   </div>
                 </div>
               ) : (

@@ -4,7 +4,7 @@ import { sendDirectorApprovalEmail, sendOnboardingSubmittedEmail, DirectorApprov
 /**
  * Email addresses of everyone who can approve requests for a company:
  * the company owner plus every active director / founder / partner employee.
- * Falls back to DIRECTOR_EMAIL when nobody is found.
+ * Never falls back to an address outside the company.
  */
 export async function getDirectorEmails(companyId: string | null | undefined): Promise<string[]> {
   const emails = new Set<string>();
@@ -16,16 +16,14 @@ export async function getDirectorEmails(companyId: string | null | undefined): P
       .query(
         `SELECT email FROM employees
          WHERE company_id = ? AND status = 'ACTIVE' AND email IS NOT NULL
-           AND (policy_tier_code = 'DIRECTOR'
-                OR LOWER(IFNULL(designation, '')) LIKE '%director%'
-                OR LOWER(IFNULL(designation, '')) LIKE '%founder%'
-                OR LOWER(IFNULL(designation, '')) LIKE '%partner%')`,
+           AND policy_tier_code = 'DIRECTOR'`,
         [companyId]
       )
       .catch(() => [[]]);
     for (const r of empRows || []) if (r.email) emails.add(String(r.email).trim().toLowerCase());
   }
-  if (emails.size === 0 && process.env.DIRECTOR_EMAIL) emails.add(process.env.DIRECTOR_EMAIL.trim().toLowerCase());
+  // No global fallback address: another company's employee data must never be emailed outside the company
+  if (emails.size === 0) console.warn(`[Directors] No director email found for company ${companyId}; approval email not sent.`);
   return Array.from(emails);
 }
 

@@ -50,6 +50,9 @@ import { DirectorOnboardingTab } from '../../components/onboarding/DirectorOnboa
 import { onboardingService } from '../../services/onboardingService';
 import { API_BASE } from '../../config/api';
 import { format12Hour, getTodayISTString } from '../../utils/timeUtils';
+import { StatusIcon } from '../../components/common/StatusIcon';
+import { useCompanyBrand } from '../../hooks/useCompanyBrand';
+import { ProfileMenu } from '../../components/common/ProfileMenu';
 
 interface AdminDashboardPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -64,6 +67,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   currentView,
   onNavigate,
 }) => {
+  const brand = useCompanyBrand(authenticatedEmployee.companyId);
   // Data States
   const [kpi, setKpi] = useState<DashboardKPI>({
     totalEmployees: 0,
@@ -286,9 +290,22 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   };
 
   // Handle Prompt Delete Employee
+  // Owner and the signed-in director cannot be deleted (the server enforces the same rule)
+  const getDeleteBlockReason = (emp: { id: string } | null | undefined): string | null => {
+    if (!emp) return null;
+    if (emp.id === authenticatedEmployee.id) {
+      return 'You cannot delete your own account. Another director must offboard you, or contact support to close the company account.';
+    }
+    if (authenticatedEmployee.companyId && emp.id === authenticatedEmployee.companyId) {
+      return 'The company owner / founder account is protected and cannot be deleted.';
+    }
+    return null;
+  };
+
   const handlePromptDeleteEmployee = (emp: EmployeeRosterItem) => {
-    if (emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    const blocked = getDeleteBlockReason(emp);
+    if (blocked) {
+      showToast(blocked, 'error');
       return;
     }
     setEmployeeToDelete(emp);
@@ -300,8 +317,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
   const handleConfirmDeleteEmployee = async () => {
     if (!employeeToDelete) return;
 
-    if (employeeToDelete.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    const blocked = getDeleteBlockReason(employeeToDelete);
+    if (blocked) {
+      showToast(blocked, 'error');
       setEmployeeToDelete(null);
       return;
     }
@@ -321,9 +339,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         setDeleteReason('RESIGNED');
         loadDashboardData(false);
       } else {
+        setEmployeeToDelete(null);
         showToast(res.message || 'Failed to delete employee.', 'error');
       }
     } catch {
+      setEmployeeToDelete(null);
       showToast('Could not delete employee. Please try again.', 'error');
     } finally {
       setIsDeletingEmployee(false);
@@ -479,10 +499,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     emp?.policyTierCode === 'DIRECTOR' ||
     emp?.policy_tier_code === 'DIRECTOR' ||
     emp?.role === 'ADMIN' ||
-    emp?.role === 'DIRECTOR' ||
-    emp?.designation?.toLowerCase().includes('director') ||
-    emp?.designation?.toLowerCase().includes('founder') ||
-    emp?.designation?.toLowerCase().includes('partner')
+    emp?.role === 'DIRECTOR'
   );
 
   // Helper for status badge
@@ -500,14 +517,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
             <span className="w-1.5 h-1.5 rounded-full bg-indigo-500 animate-pulse"></span>
-            🎬 On Shoot / Field
+            <StatusIcon name="shoot" /> On Shoot / Field
           </span>
         );
       case 'ON_BREAK':
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-300">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping"></span>
-            ☕ On Break
+            <StatusIcon name="tea" /> On Break
+          </span>
+        );
+      case 'ABSENT':
+        return (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            Absent
           </span>
         );
       case 'LATE':
@@ -582,7 +606,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       {typeof window !== 'undefined' && window.self !== window.top && (
         <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
           <div className="flex items-center gap-2">
-            <span className="text-base">📍</span>
+            <span className="text-base"><StatusIcon name="pin" /></span>
             <span>
               <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS inside embedded domain masking frames. Open directly at <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
             </span>
@@ -604,11 +628,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              TH
+              {brand.initials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight truncate max-w-[160px] sm:max-w-[240px]" title={brand.name}>{brand.name}</span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-800 bg-teal-50 px-2.5 py-0.5 rounded-md border border-teal-200">
                   Company Owner & Admin Dashboard
                 </span>
@@ -647,11 +671,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </button>
 
             {/* Admin User Badge */}
-            <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
-                {authenticatedEmployee.avatarText || 'AD'}
-              </div>
-              <div className="text-left">
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <ProfileMenu employee={authenticatedEmployee} onLogout={onLogout} avatarClassName="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs" />
+              <div className="hidden lg:block text-left">
                 <p className="text-xs font-bold text-slate-800 leading-none">{authenticatedEmployee.name}</p>
                 <span className="text-[10px] font-semibold text-teal-700">Company Administrator</span>
               </div>
@@ -672,7 +694,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
       {/* TOAST ALERT */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 animate-bounce">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] animate-bounce">
           <div
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold shadow-md border ${
               toast.type === 'success'
@@ -709,7 +731,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center font-black shadow-xs text-base">
-                  ⏳
+                  <StatusIcon name="pending" />
                 </div>
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
@@ -735,14 +757,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               {pendingApprovals.attendance.map((att: any) => {
                 const typeBadge =
                   att.approval_type === 'SHOOT'
-                    ? { label: '🎬 SHOOT PUNCH', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
+                    ? { label: 'SHOOT PUNCH', bg: 'bg-indigo-100 text-indigo-800 border-indigo-200' }
                     : att.approval_type === 'MEETING'
-                    ? { label: '💼 CLIENT MEETING', bg: 'bg-blue-100 text-blue-800 border-blue-200' }
+                    ? { label: 'CLIENT MEETING', bg: 'bg-blue-100 text-blue-800 border-blue-200' }
                     : att.approval_type === 'WFH'
-                    ? { label: '🏠 WFH PUNCH', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
+                    ? { label: 'WFH PUNCH', bg: 'bg-emerald-100 text-emerald-800 border-emerald-200' }
                     : att.approval_type === 'GPS_ISSUE' || att.approval_type === 'GPS_UNAVAILABLE'
-                    ? { label: '📍 GPS OFFLINE', bg: 'bg-amber-100 text-amber-800 border-amber-200' }
-                    : { label: '🚗 FIELD WORK', bg: 'bg-orange-100 text-orange-800 border-orange-200' };
+                    ? { label: 'GPS OFFLINE', bg: 'bg-amber-100 text-amber-800 border-amber-200' }
+                    : { label: 'FIELD WORK', bg: 'bg-orange-100 text-orange-800 border-orange-200' };
 
                 return (
                   <div key={att.id} className="bg-white border border-amber-200/90 rounded-2xl p-4 flex flex-col justify-between gap-3 shadow-xs">
@@ -776,14 +798,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                         onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'reject')}
                         className="px-3 py-1.5 text-xs font-bold bg-slate-100 hover:bg-rose-50 text-rose-700 hover:text-rose-800 border border-slate-200 hover:border-rose-300 rounded-xl shadow-2xs cursor-pointer transition-all active:scale-95"
                       >
-                        ✕ Reject
+                        <StatusIcon name="cross" /> Reject
                       </button>
                       <button
                         type="button"
                         onClick={() => att.approval_token && handleApprovalAction(att.approval_token, 'approve')}
                         className="px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-xs cursor-pointer transition-all active:scale-95 flex items-center gap-1"
                       >
-                        ✓ Authorize Punch
+                        <StatusIcon name="check" /> Authorize Punch
                       </button>
                     </div>
                   </div>
@@ -796,7 +818,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="flex items-center gap-1.5">
                       <span className="text-xs font-bold text-slate-900">{l.employee_name}</span>
                       <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 font-bold">
-                        {l.is_half_day ? '☕ HALF DAY' : `📅 ${l.leave_type}`}
+                        {l.is_half_day ? 'HALF DAY' : `${l.leave_type}`}
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
@@ -931,7 +953,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   : 'bg-slate-800/80 border border-slate-700/50 hover:bg-slate-800'
               }`}
             >
-              <span className="text-[9px] text-indigo-300 block font-medium">🎬 Shoot</span>
+              <span className="text-[9px] text-indigo-300 block font-medium"><StatusIcon name="shoot" /> Shoot</span>
               <span className="text-xs sm:text-sm font-black text-indigo-300">{kpi.onShootToday || 0}</span>
             </button>
 
@@ -1354,7 +1376,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       : 'bg-white border border-slate-200 text-slate-600'
                   }`}
                 >
-                  🎬 Shoot ({kpi.onShootToday ?? roster.filter(r => r.todayAttendance.status === 'ON_SHOOT').length})
+                  <StatusIcon name="shoot" /> Shoot ({kpi.onShootToday ?? roster.filter(r => r.todayAttendance.status === 'ON_SHOOT').length})
                 </button>
                 <button
                   type="button"
@@ -1365,7 +1387,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       : 'bg-white border border-slate-200 text-slate-600'
                   }`}
                 >
-                  ☕ On Break ({kpi.onBreakToday ?? roster.filter(r => r.todayAttendance.status === 'ON_BREAK').length})
+                  <StatusIcon name="tea" /> On Break ({kpi.onBreakToday ?? roster.filter(r => r.todayAttendance.status === 'ON_BREAK').length})
                 </button>
                 <button
                   type="button"
@@ -1484,8 +1506,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="PRESENT">Present</option>
-                  <option value="ON_SHOOT">🎬 On Shoot / Field</option>
-                  <option value="ON_BREAK">☕ On Break</option>
+                  <option value="ON_SHOOT">On Shoot / Field</option>
+                  <option value="ON_BREAK">On Break</option>
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
                   <option value="WFH">WFH</option>
@@ -1618,9 +1640,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     </div>
                                     {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
                                       <div className="text-[10px] text-slate-500 font-mono">
-                                        <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
+                                        <span><StatusIcon name="office" /> {today.inOfficeHours || '0h 00m'}</span>
                                         <span className="mx-1 text-slate-300">•</span>
-                                        <span className="text-indigo-600 font-bold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                        <span className="text-indigo-600 font-bold"><StatusIcon name="shoot" /> {today.outOfOfficeHours || '0h 00m'}</span>
                                       </div>
                                     ) : null}
                                   </div>
@@ -1683,7 +1705,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                   <button
                                     type="button"
                                     title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
-                                    onClick={() => handlePromptDeleteEmployee(emp)}
+                                    hidden={Boolean(getDeleteBlockReason(emp))}
+                    onClick={() => handlePromptDeleteEmployee(emp)}
                                     className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -1749,15 +1772,15 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 {today.hoursWorked || '0h 00m'}
                                 {today.totalBreakMinutes ? (
                                   <span className="text-[10px] text-amber-600 font-normal ml-1">
-                                    (☕ {today.totalBreakMinutes}m)
+                                    (<StatusIcon name="tea" /> {today.totalBreakMinutes}m)
                                   </span>
                                 ) : null}
                               </span>
                               {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
                                 <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                                  <span>🏢 {today.inOfficeHours || '0h 00m'}</span>
+                                  <span><StatusIcon name="office" /> {today.inOfficeHours || '0h 00m'}</span>
                                   <span className="mx-1 text-slate-300">•</span>
-                                  <span className="text-indigo-600 font-semibold">🎬 {today.outOfOfficeHours || '0h 00m'}</span>
+                                  <span className="text-indigo-600 font-semibold"><StatusIcon name="shoot" /> {today.outOfOfficeHours || '0h 00m'}</span>
                                 </div>
                               ) : null}
                             </div>
@@ -1798,7 +1821,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               <button
                                 type="button"
                                 title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
-                                onClick={() => handlePromptDeleteEmployee(emp)}
+                                hidden={Boolean(getDeleteBlockReason(emp))}
+                    onClick={() => handlePromptDeleteEmployee(emp)}
                                 className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -1996,7 +2020,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                               {item.status === 'PENDING' ? (
                                 <div className="flex items-center gap-1.5">
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                                    ⏳ Pending
+                                    <StatusIcon name="pending" /> Pending
                                   </span>
                                   {item.approval_token && (
                                     <>
@@ -2019,7 +2043,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                 </div>
                               ) : item.status === 'REJECTED' ? (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
-                                  ❌ Rejected
+                                  <StatusIcon name="rejected" /> Rejected
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
@@ -2098,7 +2122,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                           {item.status === 'PENDING' ? (
                             <div className="flex items-center gap-1.5">
                               <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-800 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                                ⏳ Pending
+                                <StatusIcon name="pending" /> Pending
                               </span>
                               {item.approval_token && (
                                 <>
@@ -2121,7 +2145,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                             </div>
                           ) : item.status === 'REJECTED' ? (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
-                              ❌ Rejected
+                              <StatusIcon name="rejected" /> Rejected
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
@@ -2392,7 +2416,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                 }`}
               >
-                📊 Today & Shift Snapshot
+                <StatusIcon name="chart" /> Today & Shift Snapshot
               </button>
               <button
                 type="button"
@@ -2403,7 +2427,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     : 'text-slate-500 hover:text-slate-800 hover:bg-slate-50'
                 }`}
               >
-                📅 Monthly Attendance Calendar
+                <StatusIcon name="calendar" /> Monthly Attendance Calendar
               </button>
             </div>
 
@@ -2458,10 +2482,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                          🍱 Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
+                          <StatusIcon name="lunch" /> Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
                         </span>
                         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
-                          ☕ Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
+                          <StatusIcon name="tea" /> Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
                         </span>
                         <span className="text-[10px] text-slate-500 font-medium">
                           ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
@@ -2526,13 +2550,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                      <span className="text-slate-400 text-[10px] block font-medium">🏢 In-Office Working Time</span>
+                      <span className="text-slate-400 text-[10px] block font-medium"><StatusIcon name="office" /> In-Office Working Time</span>
                       <span className="font-mono font-bold text-teal-800 text-xs">
                         {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
                       </span>
                     </div>
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
-                      <span className="text-indigo-600 text-[10px] block font-semibold">🎬 Out-of-Office (Shoot / Field)</span>
+                      <span className="text-indigo-600 text-[10px] block font-semibold"><StatusIcon name="shoot" /> Out-of-Office (Shoot / Field)</span>
                       <span className="font-mono font-bold text-indigo-700 text-xs">
                         {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
                       </span>
@@ -2659,7 +2683,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 />
 
                 {/* Offboarding / Danger Zone (Fired or Resigned) */}
-                <div className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div hidden={Boolean(getDeleteBlockReason(selectedEmployee))} className="p-4 rounded-xl bg-rose-50/60 border border-rose-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h4 className="font-bold text-rose-900 text-xs flex items-center gap-1.5">
                       <Trash2 className="w-3.5 h-3.5 text-rose-600" />
@@ -2671,6 +2695,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   </div>
                   <button
                     type="button"
+                    hidden={Boolean(getDeleteBlockReason(selectedEmployee))}
                     onClick={() => handlePromptDeleteEmployee(selectedEmployee)}
                     className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-600 hover:bg-rose-700 text-white shadow-xs transition-colors cursor-pointer self-start sm:self-auto shrink-0 flex items-center gap-1.5"
                   >
@@ -2697,7 +2722,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handlePromptDeleteEmployee(selectedEmployee)}
+                  hidden={Boolean(getDeleteBlockReason(selectedEmployee))}
+                    onClick={() => handlePromptDeleteEmployee(selectedEmployee)}
                   className="px-3 py-2 text-xs font-bold rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer flex items-center gap-1.5"
                   title="Delete employee account (resigned or terminated)"
                 >
@@ -2779,10 +2805,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </label>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   {[
-                    { key: 'RESIGNED', label: '🚪 Resigned / Left', desc: 'Voluntary resignation' },
-                    { key: 'FIRED', label: '⛔ Terminated / Fired', desc: 'Discharged by leadership' },
-                    { key: 'ACCIDENTAL', label: '🗑️ Duplicate Entry', desc: 'Created by mistake' },
-                    { key: 'OTHER', label: '📝 Other Reason', desc: 'Contract ended / Other' },
+                    { key: 'RESIGNED', label: 'Resigned / Left', desc: 'Voluntary resignation' },
+                    { key: 'FIRED', label: 'Terminated / Fired', desc: 'Discharged by leadership' },
+                    { key: 'ACCIDENTAL', label: 'Duplicate Entry', desc: 'Created by mistake' },
+                    { key: 'OTHER', label: 'Other Reason', desc: 'Contract ended / Other' },
                   ].map((opt) => (
                     <button
                       key={opt.key}

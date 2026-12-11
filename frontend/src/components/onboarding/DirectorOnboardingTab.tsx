@@ -322,7 +322,7 @@ export const DirectorOnboardingTab: React.FC<{ onChanged?: () => void }> = ({ on
                         <div>
                           <span className="text-[10px] font-bold uppercase text-slate-400 block">NDA & Policies</span>
                           <span className={`font-bold ${emp.profileSummary.ndaAccepted ? 'text-emerald-700' : 'text-amber-700'}`}>
-                            {emp.profileSummary.ndaAccepted ? '✅ Digitally Accepted' : '⏳ Pending Signature'}
+                            {emp.profileSummary.ndaAccepted ? 'Digitally Accepted' : 'Pending Signature'}
                           </span>
                         </div>
                       </div>

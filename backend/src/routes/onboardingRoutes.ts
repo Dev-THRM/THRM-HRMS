@@ -6,6 +6,7 @@ import { pool, getDbStatus } from '../config/db';
 import { requireAdmin, authCompanyId, requireEmployeeAccess, canAccessEmployee, resolveEffectiveRole } from '../middleware/auth';
 import { notifyDirectorsOnboarding } from '../utils/directors';
 import { frontendBaseUrl } from '../utils/resetLinks';
+import { isValidPersonName, isValidPhone } from '../utils/validation';
 
 export const onboardingRouter = Router();
 
@@ -246,6 +247,23 @@ onboardingRouter.put('/profile/:employeeId', requireEmployeeAccess, async (req: 
     const emp = empRows?.[0];
     if (!emp) {
       res.status(404).json({ success: false, message: 'Employee not found.' });
+      return;
+    }
+
+    if (b.fullName && String(b.fullName).trim() && !isValidPersonName(b.fullName)) {
+      res.status(400).json({ success: false, message: 'Full name may contain only letters, spaces, dots, apostrophes and hyphens.' });
+      return;
+    }
+    if (b.bankAccountHolder && String(b.bankAccountHolder).trim() && !isValidPersonName(b.bankAccountHolder)) {
+      res.status(400).json({ success: false, message: 'Account holder name may contain only letters, spaces, dots, apostrophes and hyphens.' });
+      return;
+    }
+    if (b.emergencyContactName && String(b.emergencyContactName).trim() && !isValidPersonName(b.emergencyContactName)) {
+      res.status(400).json({ success: false, message: 'Emergency contact name may contain only letters, spaces, dots, apostrophes and hyphens.' });
+      return;
+    }
+    if (b.emergencyContactPhone && String(b.emergencyContactPhone).trim() && !isValidPhone(b.emergencyContactPhone)) {
+      res.status(400).json({ success: false, message: 'Emergency contact phone must be a valid number (10–15 digits).' });
       return;
     }
 

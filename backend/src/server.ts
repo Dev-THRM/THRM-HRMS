@@ -1,5 +1,4 @@
 import express, { Request, Response, NextFunction } from 'express';
-import cors from 'cors';
 import dotenv from 'dotenv';
 import { testDbConnection } from './config/db';
 import { authRouter } from './routes/authRoutes';
@@ -19,14 +18,42 @@ const PORT = process.env.PORT || 5000;
 
 // Universal CORS & Preflight handling
 // Guarantees CORS headers are attached to EVERY response (including errors and 500s)
-app.use((req: Request, res: Response, next: NextFunction) => {
-  const origin = req.headers.origin;
-  if (origin) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+// Only our own web apps may call the API from a browser. Extra sites (a client's own domain):
+// CORS_ORIGINS=https://hr.client.com,https://other.example (comma separated) in the server env.
+const EXTRA_ORIGINS = new Set(
+  [process.env.FRONTEND_URL, ...(process.env.CORS_ORIGINS || '').split(',')]
+    .map((o) => String(o || '').trim().replace(/\/+$/, '').toLowerCase())
+    .filter(Boolean)
+);
+function isAllowedOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    if (EXTRA_ORIGINS.has(origin.replace(/\/+$/, '').toLowerCase())) return true;
+    if (u.protocol === 'https:' && (host === 'thrmuniverse.in' || host.endsWith('.thrmuniverse.in'))) return true;
+    if (process.env.NODE_ENV !== 'production' && (host === 'localhost' || host === '127.0.0.1')) return true;
+    return false;
+  } catch {
+    return false;
   }
-  res.setHeader('Access-Control-Allow-Credentials', 'true');
+}
+
+app.disable('x-powered-by');
+app.use((req: Request, res: Response, next: NextFunction) => {
+  // Basic hardening headers (uploaded documents are served inline, so nosniff matters)
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, PUT, PATCH, POST, DELETE, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
@@ -41,7 +68,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false }));
 
@@ -55,6 +81,7 @@ const PUBLIC_ROUTES: Array<[string, RegExp]> = [
   ['POST', /^\/api\/auth\/forgot-password\/?$/],
   ['POST', /^\/api\/auth\/reset-password\/?$/],
   ['POST', /^\/api\/company\/register\/?$/],
+  ['POST', /^\/api\/company\/register\/(send-code|verify-code)\/?$/],
   ['POST', /^\/api\/company\/login\/?$/],
   ['GET', /^\/api\/company\/lookup\/[^/]+\/?$/],
   // Director approve/reject links from emails are protected by their random approval token.

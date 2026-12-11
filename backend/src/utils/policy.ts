@@ -62,7 +62,8 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   gracePeriodMinutes: 15,
   minHalfDayHours: 4,
   minFullDayHours: 8,
-  breakIncludedInMinHours: true,
+  // Full-day hours are work time only: breaks are added on top (8h work + 45m lunch = 8h 45m at work)
+  breakIncludedInMinHours: false,
 };
 
 const hhmm = (v: any): string | null => (v ? String(v).substring(0, 5) : null);
@@ -151,7 +152,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     gracePeriodMinutes: num(t.grace_period_minutes) ?? num(s.grace_period_minutes) ?? DEFAULT_POLICY.gracePeriodMinutes,
     minHalfDayHours: num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours,
     minFullDayHours: num(t.min_full_day_hours) ?? num(s.min_full_day_hours) ?? DEFAULT_POLICY.minFullDayHours,
-    // Break-inclusive hours: read from DB if present, otherwise default true
+    // Break-inclusive hours: read from DB if present, otherwise default false (breaks are not work time)
     breakIncludedInMinHours: (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours)) !== null
       ? (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours))!
       : DEFAULT_POLICY.breakIncludedInMinHours,

@@ -26,6 +26,9 @@ import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { CorrectionRequestModal } from '../../components/attendance/CorrectionRequestModal';
 import { API_BASE } from '../../config/api';
+import { StatusIcon } from '../../components/common/StatusIcon';
+import { useCompanyBrand } from '../../hooks/useCompanyBrand';
+import { ProfileMenu } from '../../components/common/ProfileMenu';
 
 interface EmployeePunchPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -40,6 +43,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   currentView = 'punch',
   onNavigate,
 }) => {
+  const brand = useCompanyBrand(authenticatedEmployee.companyId);
   const {
     punchState,
     currentWorkMode,
@@ -58,7 +62,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     returnToOffice,
     startBreak,
     resumeFromBreak,
-    resetTodayForDemo,
     isPunching,
   } = useAttendance();
 
@@ -174,10 +177,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       companyService.getEmployeeEffectivePolicy(authenticatedEmployee.id, authenticatedEmployee.companyId).then((res) => {
         if (res.success && res.effectivePolicy) {
           const ep = res.effectivePolicy;
-          if (ep.maxBreaksPerDay === 4 && ep.maxBreakMinutesTotal === 90) {
-            ep.maxBreaksPerDay = 2;
-            ep.maxBreakMinutesTotal = 60;
-          }
           setEffectivePolicy(ep);
           setOfficeConfig((prev) => ({
             ...prev,
@@ -367,11 +366,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     }
 
     const categoryNames: Record<string, string> = {
-      SHOOT: '🎬 Shoot / Production',
-      MEETING: '💼 Client Meeting',
-      WFH: '🏠 Work From Home',
-      GPS_ISSUE: '📍 GPS Issue',
-      FIELD_WORK: '🚗 Field Work',
+      SHOOT: 'Shoot / Production',
+      MEETING: 'Client Meeting',
+      WFH: 'Work From Home',
+      GPS_ISSUE: 'GPS Issue',
+      FIELD_WORK: 'Field Work',
     };
     const fullReason = `${categoryNames[reasonCategory] || 'Field Work'} - ${reasonText.trim()}`;
 
@@ -465,7 +464,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       {typeof window !== 'undefined' && window.self !== window.top && (
         <div className="bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700 text-white text-xs px-4 py-2.5 flex items-center justify-between shadow-md z-50">
           <div className="flex items-center gap-2">
-            <span className="text-base">📍</span>
+            <span className="text-base"><StatusIcon name="pin" /></span>
             <span>
               <strong>GPS Blocked by Frame:</strong> Mobile browsers block GPS inside embedded domain masking frames. Open directly at <strong>hrms.thrmuniverse.in</strong> to acquire GPS.
             </span>
@@ -487,11 +486,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           {/* Logo & Portal Name */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              TH
+              {brand.initials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight truncate max-w-[160px] sm:max-w-[240px]" title={brand.name}>{brand.name}</span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
                   Employee Portal
                 </span>
@@ -545,9 +544,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
             {/* User Profile Mini Bar */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-[#0D9488] to-teal-500 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-                {authenticatedEmployee.avatarText || 'AS'}
-              </div>
+              <ProfileMenu employee={authenticatedEmployee} onLogout={onLogout} />
               <div className="hidden md:block text-left">
                 <p className="text-xs font-bold text-slate-800 leading-tight">{authenticatedEmployee.name}</p>
                 <p className="text-[10px] text-slate-400">{authenticatedEmployee.designation}</p>
@@ -569,9 +566,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       {/* MAIN BODY: ADAPTS RESPONSIVELY TO DESKTOP & MOBILE */}
       <main className="flex-1 max-w-6xl mx-auto w-full px-4 sm:px-6 py-6 md:py-8 flex flex-col justify-center">
         
-        <div className="w-full mx-auto transition-all duration-300 grid grid-cols-1 md:grid-cols-12 gap-6 max-w-sm md:max-w-5xl">
+        <div className="w-full mx-auto transition-all duration-300 grid grid-cols-1 md:grid-cols-12 gap-6 max-w-sm md:max-w-5xl md:items-start">
 
-          {/* MAIN PUNCH ACTION CARD (Spans full on mobile, 7 cols on desktop) */}
+          {/* MAIN PUNCH ACTION CARD (Spans full on mobile, 7 cols on desktop).
+              items-start keeps it at its own height instead of stretching with the punch-history column */}
           <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xl p-6 sm:p-8 flex flex-col justify-between text-center relative overflow-hidden w-full md:col-span-7 lg:col-span-8 md:min-h-[460px]">
             {/* Live Clock Header */}
             <div className="space-y-1">
@@ -624,10 +622,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {approvalStatus === 'REJECTED' && (
                     <div className="w-full bg-rose-50 border border-rose-200 rounded-2xl p-3 text-center shadow-2xs">
                       <div className="flex items-center justify-center gap-1.5 text-rose-800 text-xs font-bold">
-                        <span>❌ Today's Out-of-Office Request Disapproved</span>
+                        <span><StatusIcon name="rejected" /> Today's Out-of-Office Request Disapproved</span>
                       </div>
                       <p className="text-[11px] text-rose-700 mt-0.5">
-                        Request was rejected by Director Sneha Dewani. Logged hours are discarded and marked as Absent.
+                        Request was rejected by your director. Logged hours are discarded and marked as Absent.
                       </p>
                     </div>
                   )}
@@ -644,7 +642,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       }`}
                     >
                       <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                      <span>🏢 Office Punch</span>
+                      <span>Office Punch</span>
                     </button>
                     <button
                       type="button"
@@ -656,7 +654,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       }`}
                     >
                       <Clapperboard className="w-3.5 h-3.5 text-amber-300" />
-                      <span>🎬 On Shoot / Field</span>
+                      <span>On Shoot / Field</span>
                     </button>
                   </div>
 
@@ -670,7 +668,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <span className="absolute inset-0 rounded-full border-2 border-indigo-400/50 animate-ping pointer-events-none" />
                       <Clapperboard className="w-8 h-8 mb-1 fill-white" />
                       <span className="tracking-wide">PUNCH IN</span>
-                      <span className="text-[10px] font-bold text-amber-200 uppercase tracking-widest mt-0.5">🎬 ON SHOOT</span>
+                      <span className="text-[10px] font-bold text-amber-200 uppercase tracking-widest mt-0.5">ON SHOOT</span>
                     </button>
                   ) : (
                     <button
@@ -687,14 +685,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                           <span className="absolute inset-0 rounded-full border-2 border-teal-500/40 animate-ping pointer-events-none" />
                           <Play className="w-9 h-9 mb-1.5 fill-white" />
                           <span className="tracking-wide text-lg">{isPunching ? 'VERIFYING…' : 'PUNCH IN'}</span>
-                          <span className="text-[10px] font-bold text-teal-100 uppercase tracking-widest mt-0.5">🏢 IN OFFICE</span>
+                          <span className="text-[10px] font-bold text-teal-100 uppercase tracking-widest mt-0.5">IN OFFICE</span>
                         </>
                       ) : (
                         <>
                           <span className="absolute inset-0 rounded-full border-2 border-amber-400/50 animate-ping pointer-events-none" />
                           <MapPin className="w-8 h-8 mb-1" />
                           <span className="tracking-wide text-base">{isPunching ? 'VERIFYING…' : 'PUNCH IN'}</span>
-                          <span className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">📍 OUTSIDE OFFICE</span>
+                          <span className="text-[10px] font-bold text-amber-100 uppercase tracking-widest mt-0.5">OUTSIDE OFFICE</span>
                         </>
                       )}
                     </button>
@@ -702,7 +700,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
                   {selectedWorkMode === 'SHOOT' ? (
                     <p className="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full">
-                      🎬 Direct Shoot / Field Attendance • 100% active work hours
+                      <StatusIcon name="shoot" /> Direct Shoot / Field Attendance • 100% active work hours
                     </p>
                   ) : (
                     <p className={`text-xs font-semibold ${isLocating ? 'text-amber-600' : isInsideGeofence ? 'text-emerald-700' : 'text-rose-600'}`}>
@@ -735,7 +733,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                           currentWorkMode === 'SHOOT' ? 'bg-indigo-600 animate-pulse' : 'bg-emerald-500 animate-pulse'
                         }`}
                       />
-                      {currentWorkMode === 'SHOOT' ? '🎬 Active On Shoot / Field' : approvalType === 'WFH' ? '🏠 Working From Home' : '🏢 Active In-Office'}
+                      {currentWorkMode === 'SHOOT' ? 'Active On Shoot / Field' : approvalType === 'WFH' ? 'Working From Home' : 'Active In-Office'}
                     </span>
 
                     <div className="pt-1">
@@ -745,6 +743,25 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <p className="text-xs text-slate-500 font-medium mt-1">
                         Clocked in at <strong className="text-slate-800">{clockInTime}</strong>
                       </p>
+                      {(() => {
+                        // Full day = work time only; breaks are added on top (8h work + 45m lunch = 8h 45m at work)
+                        const targetSec = Math.round((Number(effectivePolicy?.minFullDayHours) || 8) * 3600);
+                        const remaining = targetSec - elapsedSeconds;
+                        if (remaining <= 0) {
+                          return (
+                            <p className="text-[11px] font-semibold text-emerald-700 mt-1">
+                              Full day of work completed ({(targetSec / 3600).toString()}h)
+                            </p>
+                          );
+                        }
+                        const eta = new Date(Date.now() + remaining * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+                        return (
+                          <p className="text-[11px] text-slate-500 mt-1">
+                            {Math.floor(remaining / 3600)}h {Math.floor((remaining % 3600) / 60)}m of work left • full day at ~
+                            <strong className="text-slate-700">{eta}</strong> (breaks not counted)
+                          </p>
+                        );
+                      })()}
                     </div>
 
                     {/* Director Approval Status Notice */}
@@ -752,19 +769,19 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <div className="mt-2 py-1.5 px-3 rounded-xl bg-amber-50 border border-amber-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-amber-800 shadow-2xs">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-ping" />
                         <span>
-                          ⏳ Pending Director Approval (
+                          <StatusIcon name="pending" /> Pending Director Approval (
                           {approvalType === 'SHOOT' ? 'Shoot / Field' : approvalType === 'WFH' ? 'WFH' : approvalType === 'GPS_UNAVAILABLE' ? 'No GPS' : 'Outside Office'})
                         </span>
                       </div>
                     )}
                     {approvalStatus === 'APPROVED' && (currentWorkMode === 'SHOOT' || approvalType === 'WFH') && (
                       <div className="mt-2 py-1 px-3 rounded-xl bg-emerald-50 border border-emerald-200/90 inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800">
-                        <span>✅ Approved by your director</span>
+                        <span><StatusIcon name="approved" /> Approved by your director</span>
                       </div>
                     )}
                     {approvalStatus === 'REJECTED' && (
                       <div className="mt-2 py-1.5 px-3 rounded-xl bg-rose-50 border border-rose-200/90 flex items-center justify-center gap-1.5 text-[11px] font-bold text-rose-800 shadow-2xs">
-                        <span>❌ Disapproved by Director (Marked Absent)</span>
+                        <span><StatusIcon name="rejected" /> Disapproved by Director (Marked Absent)</span>
                       </div>
                     )}
                   </div>
@@ -772,13 +789,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Hours Bento Tile */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">🏢 In-Office</span>
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block"><StatusIcon name="office" /> In-Office</span>
                       <span className="text-sm font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">🎬 Shoot / Field</span>
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block"><StatusIcon name="shoot" /> Shoot / Field</span>
                       <span className="text-sm font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
@@ -793,7 +810,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       className="w-full py-2.5 px-3 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-bold border border-indigo-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Clapperboard className="w-4 h-4 text-indigo-600" />
-                      <span>🎬 Head Out to Shoot / Field</span>
+                      <span>Head Out to Shoot / Field</span>
                     </button>
                   ) : (
                     <button
@@ -803,7 +820,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       className="w-full py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
                       <Building2 className="w-4 h-4 text-teal-600" />
-                      <span>🏢 Return to Office Base</span>
+                      <span>Return to Office Base</span>
                     </button>
                   )}
 
@@ -824,7 +841,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         onClick={() => runAction(() => startBreak('Lunch'))}
                         className="py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 text-xs font-semibold border border-amber-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <span>🍱 Lunch Break</span>
+                        <span><StatusIcon name="lunch" /> Lunch Break</span>
                       </button>
 
                       <button
@@ -880,13 +897,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Summary */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">🏢 In-Office</span>
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block"><StatusIcon name="office" /> In-Office</span>
                       <span className="text-xs font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block">🎬 Out of Office (Shoot)</span>
+                      <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block"><StatusIcon name="shoot" /> Out of Office (Shoot)</span>
                       <span className="text-xs font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
@@ -974,11 +991,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {effectivePolicy && !effectivePolicy.geofenceEnforced ? (
                     <span className="font-bold text-amber-700 flex items-center gap-1">
                       <Crown className="w-3 h-3 text-amber-600" />
-                      <span>~{calculatedDistance}m (Exempt)</span>
+                      <span>{calculatedDistance === null ? "Not checked" : `~${calculatedDistance}m`} (Exempt)</span>
                     </span>
                   ) : (
                     <span className={`font-semibold flex items-center gap-1.5 ${isInsideGeofence ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      <span className="font-mono">~{calculatedDistance}m</span>
+                      <span className="font-mono">{calculatedDistance === null ? "—" : `~${calculatedDistance}m`}</span>
                       <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
                         isInsideGeofence ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                       }`}>
@@ -1011,12 +1028,12 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {effectivePolicy?.breakType === 'FIXED' ? (
                     <>
                       <Clock className="w-3 h-3 text-amber-600" />
-                      <span>{(effectivePolicy?.maxBreaksPerDay === 4 ? 2 : (effectivePolicy?.maxBreaksPerDay ?? 2))} Breaks / {(effectivePolicy?.maxBreakMinutesTotal === 90 ? 60 : (effectivePolicy?.maxBreakMinutesTotal ?? 60))}m</span>
+                      <span>{effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
                     </>
                   ) : (
                     <>
                       <Sparkles className="w-3 h-3 text-amber-600" />
-                      <span>Flexible • {(effectivePolicy?.maxBreaksPerDay === 4 ? 2 : (effectivePolicy?.maxBreaksPerDay ?? 2))} Breaks / {(effectivePolicy?.maxBreakMinutesTotal === 90 ? 60 : (effectivePolicy?.maxBreakMinutesTotal ?? 60))}m</span>
+                      <span>Flexible • {effectivePolicy?.maxBreaksPerDay ?? 2} Breaks / {effectivePolicy?.maxBreakMinutesTotal ?? 60}m</span>
                     </>
                   )}
                 </span>
@@ -1025,7 +1042,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               {effectivePolicy?.breakType === 'FIXED' ? (
                 <div className="grid grid-cols-2 gap-2 pt-1">
                   <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
+                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block"><StatusIcon name="lunch" /> Lunch Break</span>
                     <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                       {format12Hour(effectivePolicy?.lunchBreakStart || '13:30')} – {format12Hour(effectivePolicy?.lunchBreakEnd || '14:15')}
                     </span>
@@ -1033,7 +1050,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Short Break</span>
+                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block"><StatusIcon name="tea" /> Tea / Short Break</span>
                     <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                       {format12Hour(effectivePolicy?.teaBreakStart || '16:30')} – {format12Hour(effectivePolicy?.teaBreakEnd || '16:45')}
                     </span>
@@ -1044,7 +1061,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <div className="space-y-2 pt-1">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block">🍱 Lunch Break</span>
+                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block"><StatusIcon name="lunch" /> Lunch Break</span>
                       <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                         Flexible
                       </span>
@@ -1052,7 +1069,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     </div>
 
                     <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block">☕ Tea / Coffee</span>
+                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block"><StatusIcon name="tea" /> Tea / Coffee</span>
                       <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
                         Flexible
                       </span>
@@ -1076,7 +1093,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               {todayPunches.length === 0 ? (
                 <p className="text-xs text-slate-400 py-3 text-center">No punches recorded today</p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                   {todayPunches.map((p) => (
                     <div key={p.id} className="flex items-center justify-between text-xs">
                       <div className="flex items-center gap-2">
@@ -1107,7 +1124,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2 text-xs text-slate-600">
                 {holidayInfo.today.off && (
                   <p className="p-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 font-semibold">
-                    🎉 Today is {holidayInfo.today.kind === 'HOLIDAY' ? `a holiday — ${holidayInfo.today.name}` : `a week off`}. No punch needed; if you work, the hours count as extra.
+                    <StatusIcon name="holiday" /> Today is {holidayInfo.today.kind === 'HOLIDAY' ? `a holiday — ${holidayInfo.today.name}` : `a week off`}. No punch needed; if you work, the hours count as extra.
                   </p>
                 )}
                 {holidayInfo.upcoming.length > 0 && (
@@ -1126,27 +1143,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               </div>
             )}
 
-            {/* Forgot a punch? */}
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-3 space-y-2 text-xs text-slate-600">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800">Forgot to punch?</span>
-                <button
-                  onClick={resetTodayForDemo}
-                  className="text-teal-600 hover:text-teal-700 font-semibold cursor-pointer hover:underline"
-                >
-                  Refresh
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-500">Missed a punch-out, break resume or shoot switch? Ask your directors to fix the time.</p>
-              <button
-                type="button"
-                onClick={() => setShowCorrection(true)}
-                className="w-full py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold cursor-pointer"
-              >
-                Request attendance correction
-              </button>
-            </div>
-
           </div>
 
         </div>
@@ -1161,7 +1157,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-500 text-white flex items-center justify-center text-lg font-black shadow-xs">
-                  {reasonCategory === 'SHOOT' ? '🎬' : reasonCategory === 'MEETING' ? '💼' : reasonCategory === 'WFH' ? '🏠' : '📍'}
+                  <StatusIcon
+                    name={reasonCategory === 'SHOOT' ? 'shoot' : reasonCategory === 'MEETING' ? 'meeting' : reasonCategory === 'WFH' ? 'wfh' : reasonCategory === 'FIELD_WORK' ? 'field' : 'pin'}
+                    className="w-5 h-5"
+                  />
                 </div>
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900 leading-snug">
@@ -1198,11 +1197,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {[
-                  { id: 'SHOOT', label: '🎬 Shoot / Prod', desc: 'On Shoot' },
-                  { id: 'MEETING', label: '💼 Client Meeting', desc: 'Meeting' },
-                  { id: 'FIELD_WORK', label: '🚗 Field Work', desc: 'Errands / Scouting' },
-                  { id: 'WFH', label: '🏠 Work From Home', desc: 'WFH request' },
-                  { id: 'GPS_ISSUE', label: '📍 GPS Issue', desc: 'I am in office' },
+                  { id: 'SHOOT', label: 'Shoot / Prod', desc: 'On Shoot' },
+                  { id: 'MEETING', label: 'Client Meeting', desc: 'Meeting' },
+                  { id: 'FIELD_WORK', label: 'Field Work', desc: 'Errands / Scouting' },
+                  { id: 'WFH', label: 'Work From Home', desc: 'WFH request' },
+                  { id: 'GPS_ISSUE', label: 'GPS Issue', desc: 'I am in office' },
                 ]
                   .filter((cat) =>
                     pendingAction === 'PUNCH_IN'
@@ -1268,7 +1267,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
 
             {/* In-App Notification Info Notice */}
             <div className="p-3 bg-amber-50 border border-amber-200/80 rounded-2xl flex items-start gap-2.5">
-              <span className="text-base shrink-0 mt-0.5">🔔</span>
+              <span className="text-base shrink-0 mt-0.5"><StatusIcon name="bell" /></span>
               <p className="text-[11px] text-amber-900 leading-relaxed">
                 An <strong>in-app authorization notification</strong> will be sent directly to all <strong>Directors & Admins</strong> with your reason. Once approved, all work hours are counted normally.
               </p>

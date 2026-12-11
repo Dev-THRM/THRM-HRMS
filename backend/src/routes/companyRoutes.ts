@@ -7,11 +7,13 @@ import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess, 
 import { loadWorkCalendar, classifyDay, classifyCompanyDay } from '../services/workCalendar';
 import { recomputeDay } from '../services/attendanceDay';
 import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
-import { sendEmployeeOnboardingEmail } from '../utils/mailer';
+import { sendEmployeeOnboardingEmail, sendVerificationCodeEmail } from '../utils/mailer';
+import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidCompanyName, isValidCompanyCode, isStrongPassword } from '../utils/validation';
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
+import { recordSession } from './authRoutes';
 
 export const companyRouter = Router();
 
@@ -29,6 +31,105 @@ function generateTempPassword(): string {
 }
 
 /**
+ * Lunch + tea windows must fit inside the daily break allowance (e.g. 45m lunch + 15m tea = 60m),
+ * and each window must end after it starts. Returns an error message, or null when valid.
+ */
+function breakWindowError(lunchStart: string, lunchEnd: string, teaStart: string, teaEnd: string, maxTotal: number): string | null {
+  const mins = (t: string) => {
+    const [h, m] = String(t).split(':').map(Number);
+    return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : NaN;
+  };
+  const lunch = mins(lunchEnd) - mins(lunchStart);
+  const tea = mins(teaEnd) - mins(teaStart);
+  if (!(lunch > 0)) return 'Lunch break must end after it starts.';
+  if (!(tea > 0)) return 'Tea break must end after it starts.';
+  if (mins(teaStart) < mins(lunchEnd) && mins(lunchStart) < mins(teaEnd)) return 'Lunch and tea break windows must not overlap.';
+  const total = Number(maxTotal) || 60;
+  if (lunch + tea > total) {
+    return `Break windows add up to ${lunch + tea}m (lunch ${lunch}m + tea ${tea}m) but the allowance is ${total}m. Shorten a window or raise the allowance.`;
+  }
+  return null;
+}
+
+// ── Email verification for company registration ──
+// code hash + expiry per email; a verified email may register once within 30 minutes.
+const emailCodes = new Map<string, { hash: string; expires: number; attempts: number; sentAt: number }>();
+const verifiedEmails = new Map<string, number>();
+const hashCode = (code: string) => crypto.createHash('sha256').update(code).digest('hex');
+
+/**
+ * Send a 6-digit verification code to the admin's work email.
+ * POST /api/company/register/send-code   body: { email, name }
+ */
+companyRouter.post('/register/send-code', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const name = String(req.body?.name || '').trim();
+    if (!isValidEmail(email)) {
+      res.status(400).json({ success: false, message: 'Enter a valid work email address.' });
+      return;
+    }
+    // Stop this public endpoint being used to spam inboxes: max 5 codes per 15 minutes per client
+    const clientIp = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.ip || 'unknown';
+    const ipKey = `send-code-ip:${clientIp}`;
+    if (lockedMinutesRemaining(ipKey) > 0) {
+      res.status(429).json({ success: false, message: 'Too many verification codes requested. Please try again in 15 minutes.' });
+      return;
+    }
+    recordFailure(ipKey);
+    const prev = emailCodes.get(email);
+    if (prev && Date.now() - prev.sentAt < 60 * 1000) {
+      res.status(429).json({ success: false, message: 'A code was just sent. Please wait a minute before requesting another.' });
+      return;
+    }
+    if (getDbStatus()) {
+      const [taken]: any = await pool.query(
+        'SELECT 1 FROM companies WHERE LOWER(admin_email) = ? UNION SELECT 1 FROM employees WHERE LOWER(email) = ? LIMIT 1',
+        [email, email]
+      );
+      if (taken && taken.length > 0) {
+        res.status(400).json({ success: false, message: 'An account with this email already exists. Please sign in instead.' });
+        return;
+      }
+    }
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    emailCodes.set(email, { hash: hashCode(code), expires: Date.now() + 10 * 60 * 1000, attempts: 0, sentAt: Date.now() });
+    await sendVerificationCodeEmail(email, name, code);
+    res.json({ success: true, message: `We sent a 6-digit code to ${email}. It expires in 10 minutes.` });
+  } catch (err: any) {
+    console.error('Send verification code error:', err);
+    res.status(500).json({ success: false, message: err?.message?.includes('not configured') ? err.message : 'Could not send the verification email. Please try again.' });
+  }
+});
+
+/**
+ * Check the code.
+ * POST /api/company/register/verify-code   body: { email, code }
+ */
+companyRouter.post('/register/verify-code', (req: Request, res: Response): void => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').trim();
+  const entry = emailCodes.get(email);
+  if (!entry || entry.expires < Date.now()) {
+    res.status(400).json({ success: false, message: 'The code has expired. Please request a new one.' });
+    return;
+  }
+  if (entry.attempts >= 5) {
+    emailCodes.delete(email);
+    res.status(429).json({ success: false, message: 'Too many wrong attempts. Please request a new code.' });
+    return;
+  }
+  if (!/^\d{6}$/.test(code) || hashCode(code) !== entry.hash) {
+    entry.attempts += 1;
+    res.status(400).json({ success: false, message: 'Incorrect code. Please check the email and try again.' });
+    return;
+  }
+  emailCodes.delete(email);
+  verifiedEmails.set(email, Date.now() + 30 * 60 * 1000);
+  res.json({ success: true, message: 'Email verified.' });
+});
+
+/**
  * 1. Register a New Company & Create Primary Admin Account
  * POST /api/company/register
  */
@@ -41,8 +142,25 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
       res.status(400).json({ success: false, message: 'Company name, admin name, work email, and password are required.' });
       return;
     }
-    if (String(adminPassword).length < 8) {
-      res.status(400).json({ success: false, message: 'Admin password must be at least 8 characters.' });
+    const fieldErrors: string[] = [];
+    if (!isValidCompanyName(companyName)) fieldErrors.push('company name (letters, 2–100 characters)');
+    if (companyCode && !isValidCompanyCode(String(companyCode).trim().toLowerCase())) fieldErrors.push('company code (3–20 lowercase letters/digits)');
+    if (!isValidPersonName(adminName)) fieldErrors.push('admin full name (letters only)');
+    if (!isValidEmail(adminEmail)) fieldErrors.push('work email');
+    if (!isValidPhone(phone)) fieldErrors.push('mobile number (10–15 digits)');
+    if (!isStrongPassword(adminPassword)) fieldErrors.push('password (8+ characters with letters and numbers)');
+    const hasLat = latitude !== undefined && latitude !== null && latitude !== '';
+    const hasLng = longitude !== undefined && longitude !== null && longitude !== '';
+    if (hasLat !== hasLng) fieldErrors.push('GPS coordinates (enter both latitude and longitude)');
+    if (hasLat && (!Number.isFinite(Number(latitude)) || Math.abs(Number(latitude)) > 90)) fieldErrors.push('latitude (−90 to 90)');
+    if (hasLng && (!Number.isFinite(Number(longitude)) || Math.abs(Number(longitude)) > 180)) fieldErrors.push('longitude (−180 to 180)');
+    if (fieldErrors.length > 0) {
+      res.status(400).json({ success: false, message: `Please correct: ${fieldErrors.join(', ')}.` });
+      return;
+    }
+    const verifiedUntil = verifiedEmails.get(String(adminEmail).trim().toLowerCase()) || 0;
+    if (verifiedUntil < Date.now()) {
+      res.status(400).json({ success: false, emailNotVerified: true, message: 'Please verify your work email with the 6-digit code first.' });
       return;
     }
     if (!getDbStatus()) {
@@ -59,7 +177,7 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
     const finalLng = longitude !== undefined && longitude !== null && longitude !== '' ? Number(longitude) : Number(process.env.OFFICE_LNG) || 0;
     const finalRadius = radiusMeters ? Number(radiusMeters) : 150;
     const finalAddress = String(address || '').trim();
-    const finalPhone = String(phone || '').trim();
+    const finalPhone = normalizePhone(phone);
 
     const [existing]: any = await pool.query('SELECT id FROM companies WHERE company_code = ? OR LOWER(admin_email) = ? LIMIT 1', [
       cleanCode,
@@ -107,12 +225,12 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
       password_hash: passwordHash,
     });
 
-    const token = signAuthToken({ id: companyId, companyId, email: cleanEmail });
+    verifiedEmails.delete(cleanEmail);
 
+    // No session is issued here: the owner signs in from the Admin Sign In page (and sets a PIN there)
     res.status(201).json({
       success: true,
       message: `Company "${String(companyName).trim()}" registered successfully!`,
-      token,
       company: {
         id: companyId,
         name: String(companyName).trim(),
@@ -190,6 +308,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
 
       const [empPin]: any = await pool.query('SELECT pin_hash FROM employees WHERE id = ? LIMIT 1', [comp.id]);
       const token = signAuthToken({ id: comp.id, companyId: comp.id, email: comp.admin_email, deviceId: deviceId || null });
+      if (deviceId) await recordSession(comp.id, token, deviceId, deviceName || 'Admin Device');
 
       res.json({
         success: true,
@@ -230,6 +349,7 @@ companyRouter.post('/login', async (req: Request, res: Response): Promise<void> 
       clearFailures(limiterKey);
 
       const token = signAuthToken({ id: user.id, companyId: user.company_id, email: user.email, deviceId: deviceId || null });
+      if (deviceId) await recordSession(user.id, token, deviceId, deviceName || 'Admin Device');
       res.json({
         success: true,
         message: `Welcome back, ${user.name}!`,
@@ -327,11 +447,16 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
       }
       if (rows && rows.length > 0) {
         const r = rows[0];
+        const [nameRows]: any = await pool
+          .query('SELECT company_name, company_code FROM companies WHERE id = ? LIMIT 1', [companyId])
+          .catch(() => [[]]);
         res.json({
           success: true,
           config: {
             id: r.id,
             companyId: r.company_id,
+            companyName: nameRows?.[0]?.company_name || null,
+            companyCode: nameRows?.[0]?.company_code || null,
             officeName: r.office_name,
             officeAddress: r.office_address,
             latitude: Number(r.latitude),
@@ -398,6 +523,11 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
     const teaBreakEnd = data.teaBreakEnd ? `${data.teaBreakEnd}:00` : '16:45:00';
+    const windowError = breakWindowError(lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, maxBreakMinutesTotal);
+    if (windowError) {
+      res.status(400).json({ success: false, message: windowError });
+      return;
+    }
     const minHalfDayHours = data.minHalfDayHours ? Number(data.minHalfDayHours) : 4.0;
     const minFullDayHours = data.minFullDayHours ? Number(data.minFullDayHours) : 8.0;
     const allowWfh = data.allowWfh !== undefined ? (data.allowWfh ? 1 : 0) : 1;
@@ -605,8 +735,9 @@ const DEFAULT_TIERS = [
     maxBreaksPerDay: 2,
     maxBreakMinutesTotal: 45,
     breakType: 'FLEXIBLE',
+    // 30m lunch + 15m tea = 45m allowance
     lunchBreakStart: '13:00',
-    lunchBreakEnd: '13:45',
+    lunchBreakEnd: '13:30',
     teaBreakStart: '15:30',
     teaBreakEnd: '15:45',
     casualLeaveQuota: 4,
@@ -633,10 +764,11 @@ const DEFAULT_TIERS = [
     maxBreaksPerDay: 2,
     maxBreakMinutesTotal: 60,
     breakType: 'FLEXIBLE',
+    // 45m lunch + 15m tea = 60m allowance
     lunchBreakStart: '13:00',
-    lunchBreakEnd: '14:00',
+    lunchBreakEnd: '13:45',
     teaBreakStart: '17:00',
-    teaBreakEnd: '17:30',
+    teaBreakEnd: '17:15',
     casualLeaveQuota: 12,
     sickLeaveQuota: 10,
     paidLeaveQuota: 20,
@@ -677,8 +809,8 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
           allowWfh: Boolean(r.allow_wfh),
           maxWfhDaysMonthly: Number(r.max_wfh_days_monthly),
           requireWfhApproval: Boolean(r.require_wfh_approval),
-          maxBreaksPerDay: Number(r.max_breaks_per_day) === 4 ? 2 : Number(r.max_breaks_per_day),
-          maxBreakMinutesTotal: Number(r.max_break_minutes_total) === 90 ? 60 : Number(r.max_break_minutes_total),
+          maxBreaksPerDay: Number(r.max_breaks_per_day),
+          maxBreakMinutesTotal: Number(r.max_break_minutes_total),
           breakType: r.break_type || 'FLEXIBLE',
           lunchBreakStart: r.lunch_break_start ? String(r.lunch_break_start).substring(0, 5) : '13:30',
           lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
@@ -772,6 +904,11 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
     const teaBreakEnd = data.teaBreakEnd ? `${data.teaBreakEnd}:00` : '16:45:00';
+    const tierWindowError = breakWindowError(lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, Number(data.maxBreakMinutesTotal ?? 60));
+    if (tierWindowError) {
+      res.status(400).json({ success: false, message: tierWindowError });
+      return;
+    }
 
     if (getDbStatus()) {
       await pool.query(
@@ -945,7 +1082,7 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
         SELECT id, employee_code, name, email, phone, department, designation, role,
                COALESCE(policy_tier_code, 
                  CASE 
-                   WHEN LOWER(designation) LIKE '%director%' OR role = 'ADMIN' THEN 'DIRECTOR'
+                   WHEN role = 'ADMIN' THEN 'DIRECTOR'
                    WHEN LOWER(designation) LIKE '%intern%' OR LOWER(designation) LIKE '%trainee%' OR LOWER(designation) LIKE '%student%' THEN 'INTERN'
                    ELSE 'FULL_TIME'
                  END
@@ -998,11 +1135,20 @@ companyRouter.put('/employee-policy/:employeeId', requireAdmin, requireEmployeeA
       const shiftStartTime = shiftStart ? `${shiftStart}:00` : null;
       const shiftEndTime = shiftEnd ? `${shiftEnd}:00` : null;
 
+      // The company owner always stays on the Director tier
+      if ((policyTierCode || 'FULL_TIME') !== 'DIRECTOR') {
+        const [ownerRows]: any = await pool.query('SELECT id FROM companies WHERE id = ? LIMIT 1', [employeeId]);
+        if (ownerRows && ownerRows.length > 0) {
+          res.status(400).json({ success: false, message: 'The company owner must stay on the Director tier.' });
+          return;
+        }
+      }
+
       await pool.query(
-        `UPDATE employees 
+        `UPDATE employees
          SET policy_tier_code = ?,
              role = CASE 
-               WHEN ? = 'DIRECTOR' OR LOWER(email) = 'snehadewani07@gmail.com' OR LOWER(IFNULL(designation, '')) LIKE '%director%' THEN 'ADMIN' 
+               WHEN ? = 'DIRECTOR' THEN 'ADMIN' 
                ELSE 'EMPLOYEE' 
              END,
              shift_name = COALESCE(?, shift_name),
@@ -1077,7 +1223,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         let effectiveTierCode = emp.policy_tier_code;
         if (!effectiveTierCode) {
           const desig = (emp.designation || '').toLowerCase();
-          if (desig.includes('director') || emp.role === 'ADMIN') {
+          if (emp.role === 'ADMIN') {
             effectiveTierCode = 'DIRECTOR';
           } else if (desig.includes('intern') || desig.includes('trainee') || desig.includes('student')) {
             effectiveTierCode = 'INTERN';
@@ -1327,6 +1473,18 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
       res.status(400).json({ success: false, message: 'Employee full name and work email are required.' });
       return;
     }
+    if (!isValidPersonName(name)) {
+      res.status(400).json({ success: false, message: 'Enter a valid full name (letters, spaces, . \' - only).' });
+      return;
+    }
+    if (!isValidEmail(email)) {
+      res.status(400).json({ success: false, message: 'Enter a valid work email address.' });
+      return;
+    }
+    if (phone && String(phone).trim() && !isValidPhone(phone)) {
+      res.status(400).json({ success: false, message: 'Enter a valid phone number (10–15 digits).' });
+      return;
+    }
 
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = name.trim();
@@ -1397,7 +1555,7 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
       const shiftName = cleanTier === 'INTERN' ? 'Intern / Student Shift' : cleanTier === 'DIRECTOR' ? 'Leadership Flexible Shift' : 'General Shift';
 
       // 7. Role
-      const role = cleanTier === 'DIRECTOR' || finalDesig.toLowerCase().includes('director') ? 'ADMIN' : 'EMPLOYEE';
+      const role = cleanTier === 'DIRECTOR' ? 'ADMIN' : 'EMPLOYEE';
 
       const employeeId = `emp-${Date.now()}`;
       const passwordHash = await bcrypt.hash(finalPassword, 10);
@@ -1858,9 +2016,6 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           tierCode === 'DIRECTOR' ||
           emp.role === 'ADMIN' ||
           emp.role === 'DIRECTOR' ||
-          String(emp.designation || '').toLowerCase().includes('director') ||
-          String(emp.designation || '').toLowerCase().includes('founder') ||
-          String(emp.designation || '').toLowerCase().includes('partner') ||
           tier.shift_type === 'FLEXIBLE' ||
           tier.shiftType === 'FLEXIBLE'
         );
@@ -1929,7 +2084,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         // In-Office vs Out-of-Office (Shoot) Hours Calculation
         let inOfficeMins = Number(todayRec?.in_office_minutes) || 0;
         let outOfOfficeMins = Number(todayRec?.out_of_office_minutes) || 0;
-        const currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
+        let currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
 
         // Reconstruct exact segment breakdown from punches if punches are present
         const empPunches = empPunchesMap[emp.id];
@@ -1955,7 +2110,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               if (diff < 0) diff += 24 * 60;
               if (mode === 'SHOOT') {
                 calculatedOutOfOffice += diff;
-              } else if (mode === 'OFFICE' || mode === 'BREAK') {
+              } else if (mode === 'OFFICE') {
+                // break time (mode BREAK) is not work time
                 calculatedInOffice += diff;
               }
             }
@@ -1987,13 +2143,25 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (mode === 'SHOOT') {
               calculatedOutOfOffice += liveDiff;
-            } else {
+            } else if (mode !== 'BREAK') {
               calculatedInOffice += liveDiff;
             }
           }
 
+          // Live mode comes from the punches (the cached record column can lag behind approvals/edits)
+          if (latestPunch?.punch_type !== 'OUT') {
+            let liveMode = 'OFFICE';
+            for (const p of sorted) {
+              if (p.punch_type === 'IN') liveMode = p.work_mode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              else if (p.punch_type === 'SHOOT_START') liveMode = 'SHOOT';
+              else if (p.punch_type === 'SHOOT_END') liveMode = 'OFFICE';
+            }
+            currentWorkMode = liveMode;
+          }
+
           const totalBreakMins = Number(todayRec?.total_break_minutes) || 0;
-          inOfficeMins = Math.max(inOfficeMins + totalBreakMins, calculatedInOffice);
+          // Work hours exclude breaks
+          inOfficeMins = Math.max(inOfficeMins, calculatedInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calculatedOutOfOffice);
         } else if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT') {
           const refTime = todayRec?.last_mode_switch_time || todayRec?.first_check_in;
@@ -2002,14 +2170,14 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             const [nH, nM] = String(timeStr24).split(':').map(Number);
             let liveSeg = (nH * 60 + nM) - (rH * 60 + rM);
             if (liveSeg < 0) liveSeg += 24 * 60;
-            if (currentWorkMode === 'SHOOT') {
+            if (latestPunch?.punch_type === 'BREAK_START') {
+              // on break: not work time
+            } else if (currentWorkMode === 'SHOOT') {
               outOfOfficeMins += liveSeg;
             } else {
               inOfficeMins += liveSeg;
             }
           }
-          const totalBreakMins = Number(todayRec?.total_break_minutes) || 0;
-          inOfficeMins += totalBreakMins;
         }
 
         const totalActiveMinutes = inOfficeMins + outOfOfficeMins;
@@ -2063,7 +2231,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           // (break_included_in_min_hours = true means "8 hours including lunch break")
           const tierBreakCredit = tier.break_included_in_min_hours !== undefined
             ? Number(tier.break_included_in_min_hours) !== 0
-            : true; // default: breaks count toward minimum
+            : false; // default: breaks do NOT count toward the minimum (8h of work + breaks)
           const breakCreditForHalfDay = tierBreakCredit
             ? Math.min(Number(todayRec?.total_break_minutes) || 0, (Number(tier.max_break_minutes_total) || 90))
             : 0;
@@ -2108,6 +2276,25 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             todayStatus = 'LATE';
           } else {
             todayStatus = 'PRESENT';
+          }
+
+          // Once the day is finished, the stored day status (same rules as the employee's Recent Logs
+          // and the payroll report) wins, so the snapshot never says "Half Day" for a day logged as Absent
+          const storedStatus = String(todayRec?.status || '').toUpperCase();
+          const dayFinished = Boolean(todayRec?.last_check_out) || latestPunch?.punch_type === 'OUT';
+          const rejectedDay = todayRec?.approval_status === 'REJECTED' && todayRec?.approval_type !== 'SHOOT';
+          if (!isDirector && dayFinished && (storedStatus === 'ABSENT' || rejectedDay)) {
+            if (isHalfDay) halfDaysTodayCount = Math.max(0, halfDaysTodayCount - 1);
+            if (isLate) lateTodayCount = Math.max(0, lateTodayCount - 1);
+            isHalfDay = false;
+            isLate = false;
+            todayStatus = 'ABSENT';
+          } else if (!isDirector && dayFinished && storedStatus === 'HALF_DAY' && !isHalfDay) {
+            if (isLate) lateTodayCount = Math.max(0, lateTodayCount - 1);
+            isLate = false;
+            isHalfDay = true;
+            halfDaysTodayCount++;
+            todayStatus = 'HALF_DAY';
           }
         }
 
@@ -2169,8 +2356,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             distanceMeters: latestPunch?.distance_from_office_meters ? Math.round(Number(latestPunch.distance_from_office_meters)) : null,
             breakPolicy: {
               breakType: tier.break_type || companySetting?.break_type || 'FLEXIBLE',
-              maxBreaksPerDay: (Number(tier.max_breaks_per_day) === 4 ? (Number(companySetting?.max_breaks_per_day) || 2) : Number(tier.max_breaks_per_day)) || Number(companySetting?.max_breaks_per_day) || 2,
-              maxBreakMinutesTotal: (Number(tier.max_break_minutes_total) === 90 ? (Number(companySetting?.max_break_minutes_total) || 60) : Number(tier.max_break_minutes_total)) || Number(companySetting?.max_break_minutes_total) || 60,
+              maxBreaksPerDay: Number(tier.max_breaks_per_day) || Number(companySetting?.max_breaks_per_day) || 2,
+              maxBreakMinutesTotal: Number(tier.max_break_minutes_total) || Number(companySetting?.max_break_minutes_total) || 60,
               lunchBreakStart: tier.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) : companySetting?.lunch_break_start ? String(companySetting.lunch_break_start).substring(0, 5) : '13:30',
               lunchBreakEnd: tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : companySetting?.lunch_break_end ? String(companySetting.lunch_break_end).substring(0, 5) : '14:15',
               teaBreakStart: tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : companySetting?.tea_break_start ? String(companySetting.tea_break_start).substring(0, 5) : '16:30',
@@ -2298,7 +2485,12 @@ companyRouter.get('/leaves/:companyId', async (req: Request, res: Response): Pro
         [companyId, isAdmin ? 1 : 0, ownIds]
       );
 
-      res.json({ success: true, leaves: rows || [] });
+      // The approval token works as an anonymous approve link (from the director email):
+      // only directors may see it, and never on their own requests
+      const leaves = (rows || []).map((l: any) =>
+        isAdmin && !ownIds.includes(l.employee_id) ? l : { ...l, approval_token: null }
+      );
+      res.json({ success: true, leaves });
       return;
     }
 

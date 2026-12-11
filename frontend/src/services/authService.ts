@@ -36,6 +36,14 @@ const HAS_PIN_KEY = 'thrm_auth_has_pin';
 // Legacy key: the PIN used to be stored here in plain text. It is now only verified server-side.
 const LEGACY_PIN_KEY = 'thrm_auth_pin_code';
 removePersistentItem(LEGACY_PIN_KEY);
+// Set by an explicit "Sign Out": the next visit shows the sign-in page, not someone's quick-unlock PIN pad
+const SIGNED_OUT_KEY = 'thrm_signed_out';
+// "Remember me": keep the session across browser restarts and prefill the email next time
+const REMEMBER_ME_KEY = 'thrm_remember_me';
+const LAST_EMAIL_KEY = 'thrm_last_login_email';
+const SESSION_ALIVE_KEY = 'thrm_session_alive';
+// Signed in with a password but the required 4-digit PIN is not chosen yet: a refresh must not skip it
+const PIN_SETUP_PENDING_KEY = 'thrm_pin_setup_pending';
 
 export const authService = {
   // Get active session token
@@ -130,6 +138,51 @@ export const authService = {
     return null;
   },
 
+  isPinSetupPending(): boolean {
+    return getPersistentItem(PIN_SETUP_PENDING_KEY) === 'true';
+  },
+
+  setPinSetupPending(pending: boolean) {
+    if (pending) setPersistentItem(PIN_SETUP_PENDING_KEY, 'true');
+    else removePersistentItem(PIN_SETUP_PENDING_KEY);
+  },
+
+  isSignedOut(): boolean {
+    return getPersistentItem(SIGNED_OUT_KEY) === 'true';
+  },
+
+  getRememberMe(): boolean {
+    return getPersistentItem(REMEMBER_ME_KEY) !== 'false';
+  },
+
+  getLastLoginEmail(): string {
+    return this.getRememberMe() ? getPersistentItem(LAST_EMAIL_KEY) || '' : '';
+  },
+
+  /** Store the Remember me choice made on the sign-in form (call before saveSession). */
+  setRememberMe(remember: boolean, email?: string) {
+    setPersistentItem(REMEMBER_ME_KEY, remember ? 'true' : 'false');
+    if (remember && email) setPersistentItem(LAST_EMAIL_KEY, email.trim());
+    if (!remember) removePersistentItem(LAST_EMAIL_KEY);
+  },
+
+  /**
+   * Without "Remember me" the session lasts only until the browser is closed: sessionStorage is
+   * cleared on close, so a missing marker means this is a new browser session. Call once at app start.
+   */
+  enforceRememberMe() {
+    if (this.getRememberMe()) return;
+    let alive = false;
+    try {
+      alive = sessionStorage.getItem(SESSION_ALIVE_KEY) === '1';
+    } catch {
+      alive = true;
+    }
+    if (!alive && this.getToken()) {
+      this.signOut();
+    }
+  },
+
   // Whether the remembered employee has a Quick PIN set on the server
   hasPinConfigured(): boolean {
     return getPersistentItem(HAS_PIN_KEY) === 'true';
@@ -147,6 +200,17 @@ export const authService = {
       setPersistentItem(HAS_PIN_KEY, 'false');
     }
 
+    removePersistentItem(SIGNED_OUT_KEY);
+    try {
+      sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+    } catch {
+      // ignore
+    }
+    if (!this.getRememberMe()) {
+      // Not remembered: no quick-unlock profile is kept for the next visit
+      removePersistentItem(REMEMBERED_KEY);
+    }
+
     // Keep registered device id durable in cookies
     const deviceId = getOrCreateDeviceId();
     setPersistentItem('thrm_registered_device_id', deviceId);
@@ -160,8 +224,24 @@ export const authService = {
     removePersistentItem('thrm_company_token');
   },
 
+  /**
+   * Explicit "Sign Out": end the session AND forget the quick-unlock profile, so the next screen is the
+   * normal sign-in page (not this user's PIN pad, which would show their name to the next person).
+   * Session expiry uses logout() instead and keeps the PIN pad for a fast unlock.
+   */
+  signOut() {
+    this.clearRememberedEmployee();
+    setPersistentItem(SIGNED_OUT_KEY, 'true');
+    try {
+      sessionStorage.removeItem(SESSION_ALIVE_KEY);
+    } catch {
+      // ignore
+    }
+  },
+
   // Explicitly forget employee on this device (Switch Account)
   clearRememberedEmployee() {
+    removePersistentItem(PIN_SETUP_PENDING_KEY);
     removePersistentItem(TOKEN_KEY);
     removePersistentItem(EMPLOYEE_KEY);
     removePersistentItem(REMEMBERED_KEY);
@@ -178,6 +258,8 @@ export const authService = {
    */
   async checkRememberedDevice(): Promise<{ success: boolean; found: boolean; employee?: AuthenticatedEmployee; hasPin?: boolean }> {
     const deviceId = getOrCreateDeviceId();
+    // After an explicit sign-out (or without Remember me) the device must not re-surface anyone's PIN pad
+    if (this.isSignedOut() || !this.getRememberMe()) return { success: false, found: false };
     try {
       const response = await fetch(`${API_BASE}/auth/remembered-device?deviceId=${encodeURIComponent(deviceId)}`);
       const res = await response.json();
@@ -190,6 +272,7 @@ export const authService = {
       // Offline fallback
     }
 
+    if (this.isSignedOut()) return { success: false, found: false };
     const localRem = this.getRememberedEmployee();
     return {
       success: Boolean(localRem),
@@ -219,7 +302,7 @@ export const authService = {
   /**
    * 1. Initial Login (Work Email / Code + Password)
    */
-  async login(identifier: string, password: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; hasPin?: boolean; deviceMismatch?: boolean }> {
+  async login(identifier: string, password: string, portal: 'employee' | 'any' = 'employee'): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; hasPin?: boolean; deviceMismatch?: boolean; adminAccount?: boolean }> {
     const deviceId = getOrCreateDeviceId();
     const deviceName = getDeviceName();
 
@@ -227,7 +310,7 @@ export const authService = {
       const response = await fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier, password, deviceId, deviceName }),
+        body: JSON.stringify({ identifier, password, deviceId, deviceName, portal }),
       });
 
       const res = await response.json();
@@ -246,6 +329,7 @@ export const authService = {
         success: false,
         message: res.message || 'Login failed.',
         deviceMismatch: Boolean(res.deviceMismatch),
+        adminAccount: Boolean(res.adminAccount),
       };
     } catch {
       return {
@@ -310,6 +394,7 @@ export const authService = {
       const res = await response.json().catch(() => ({}));
       if (response.ok && res.success) {
         setPersistentItem(HAS_PIN_KEY, 'true');
+        removePersistentItem(PIN_SETUP_PENDING_KEY);
         const emp = this.getStoredEmployee();
         if (emp) setPersistentItem(REMEMBERED_KEY, JSON.stringify(emp));
         return { success: true, message: res.message || 'Quick PIN saved successfully!' };

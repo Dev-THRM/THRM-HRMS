@@ -38,6 +38,11 @@ import { getCurrentGpsPosition } from '../../services/geoService';
 import type { AuthenticatedEmployee } from '../../services/authService';
 import { format12Hour } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
+import { StatusIcon } from '../../components/common/StatusIcon';
+import { useCompanyBrand } from '../../hooks/useCompanyBrand';
+import { usePendingApprovalsCount } from '../../hooks/usePendingApprovalsCount';
+import { ProfileMenu } from '../../components/common/ProfileMenu';
+import { isValidEmail, isValidPersonName, isValidPhone, sanitizePhoneInput, suggestEmailCorrection } from '../../utils/validation';
 
 interface CompanyConfigPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -81,6 +86,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   currentView,
   onNavigate,
 }) => {
+  const brand = useCompanyBrand(authenticatedEmployee.companyId);
+  // Keep the Dashboard tab badge visible on this tab too
+  const pendingApprovalsCount = usePendingApprovalsCount(true);
   // Global Office & Geofence
   const [config, setConfig] = useState<CompanyConfig>(DEFAULT_COMPANY_CONFIG);
   
@@ -375,6 +383,22 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       showToast('Name and work email are required.', 'error');
       return;
     }
+    if (!isValidPersonName(onboardForm.name)) {
+      showToast('Enter a valid full name (letters, spaces, . \' - only).', 'error');
+      return;
+    }
+    if (!isValidEmail(onboardForm.email)) {
+      showToast('Enter a valid work email address (e.g. rahul@company.com).', 'error');
+      return;
+    }
+    const emailFix = suggestEmailCorrection(onboardForm.email);
+    if (emailFix && !window.confirm(`"${onboardForm.email.trim()}" looks like a typo. Did you mean ${emailFix}?\n\nOK = keep as typed, Cancel = go back and fix it.`)) {
+      return;
+    }
+    if (onboardForm.phone.trim() && !isValidPhone(onboardForm.phone)) {
+      showToast('Enter a valid phone number (10–15 digits).', 'error');
+      return;
+    }
 
     setIsOnboarding(true);
     try {
@@ -436,9 +460,22 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     }
   };
 
+  // Owner and the signed-in director cannot be deleted (the server enforces the same rule)
+  const getDeleteBlockReason = (emp: { id: string } | null | undefined): string | null => {
+    if (!emp) return null;
+    if (emp.id === authenticatedEmployee.id) {
+      return 'You cannot delete your own account. Another director must offboard you, or contact support to close the company account.';
+    }
+    if (authenticatedEmployee.companyId && emp.id === authenticatedEmployee.companyId) {
+      return 'The company owner / founder account is protected and cannot be deleted.';
+    }
+    return null;
+  };
+
   const handlePromptDeleteEmployee = (emp: CompanyEmployee) => {
-    if (emp.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    const blocked = getDeleteBlockReason(emp);
+    if (blocked) {
+      showToast(blocked, 'error');
       return;
     }
     setEmployeeToDelete(emp);
@@ -448,8 +485,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
   const handleConfirmDeleteEmployee = async () => {
     if (!employeeToDelete) return;
-    if (employeeToDelete.email.toLowerCase().trim() === 'snehadewani07@gmail.com') {
-      showToast('Cannot delete Company Owner / Founder account.', 'error');
+    const blocked = getDeleteBlockReason(employeeToDelete);
+    if (blocked) {
+      showToast(blocked, 'error');
       setEmployeeToDelete(null);
       return;
     }
@@ -463,9 +501,11 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
         setDeleteNotes('');
         setDeleteReason('RESIGNED');
       } else {
+        setEmployeeToDelete(null);
         showToast(res.message || 'Failed to delete employee.', 'error');
       }
     } catch {
+      setEmployeeToDelete(null);
       showToast('Could not delete employee. Please try again.', 'error');
     } finally {
       setIsDeletingEmployee(false);
@@ -519,11 +559,11 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              TH
+              {brand.initials}
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-slate-900 text-sm tracking-tight">THRM</span>
+                <span className="font-extrabold text-slate-900 text-sm tracking-tight truncate max-w-[160px] sm:max-w-[240px]" title={brand.name}>{brand.name}</span>
                 <span className="hidden sm:inline-block text-[11px] font-semibold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md border border-teal-200/60">
                   Settings & Policy
                 </span>
@@ -533,16 +573,14 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           </div>
 
           {/* Navigation Tabs */}
-          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} />
+          <DesktopNavTabs currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovalsCount} />
 
           {/* Header Actions */}
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Admin User Badge */}
-            <div className="hidden md:flex items-center gap-2 pl-2 border-l border-slate-200">
-              <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs flex items-center justify-center">
-                {authenticatedEmployee.avatarText || 'AD'}
-              </div>
-              <div className="text-left">
+            <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
+              <ProfileMenu employee={authenticatedEmployee} onLogout={onLogout} avatarClassName="w-7 h-7 rounded-lg bg-teal-100 text-teal-800 font-bold text-xs" />
+              <div className="hidden md:block text-left">
                 <p className="text-xs font-bold text-slate-800 leading-none">{authenticatedEmployee.name}</p>
                 <span className="text-[10px] font-semibold text-teal-700">Company Administrator</span>
               </div>
@@ -563,7 +601,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
 
       {/* TOAST ALERT */}
       {toast && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 animate-bounce">
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[70] animate-bounce">
           <div
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold shadow-md border ${
               toast.type === 'success'
@@ -880,7 +918,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   </span>
                 ) : (
                   <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                    👑 GPS Geofence Exempt
+                    <StatusIcon name="crown" /> GPS Geofence Exempt
                   </span>
                 )}
                 <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700">
@@ -1359,7 +1397,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80">
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
-                        <span>🍱 Lunch Break</span>
+                        <span><StatusIcon name="lunch" /> Lunch Break</span>
                       </label>
                       <span className="text-[10px] font-mono font-bold text-amber-800">
                         {format12Hour(activeTierData.lunchBreakStart || '13:30')} – {format12Hour(activeTierData.lunchBreakEnd || '14:15')}
@@ -1394,7 +1432,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   <div className="bg-orange-50/70 p-3 rounded-xl border border-orange-200/80">
                     <div className="flex items-center justify-between mb-1.5">
                       <label className="text-[11px] font-bold text-orange-900 flex items-center gap-1">
-                        <span>☕ Tea / Short Break</span>
+                        <span><StatusIcon name="tea" /> Tea / Short Break</span>
                       </label>
                       <span className="text-[10px] font-mono font-bold text-orange-800">
                         {format12Hour(activeTierData.teaBreakStart || '16:30')} – {format12Hour(activeTierData.teaBreakEnd || '16:45')}
@@ -1649,7 +1687,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                 <button
                                   type="button"
                                   title={`Delete / Offboard ${emp.name} (Fired or Resigned)`}
-                                  onClick={() => handlePromptDeleteEmployee(emp)}
+                                  hidden={Boolean(getDeleteBlockReason(emp))}
+                    onClick={() => handlePromptDeleteEmployee(emp)}
                                   className="p-1 rounded-lg border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 hover:border-rose-200 transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -1875,7 +1914,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           <input
                             type="tel"
                             value={onboardForm.phone}
-                            onChange={(e) => setOnboardForm({ ...onboardForm, phone: e.target.value })}
+                            inputMode="tel"
+                            maxLength={16}
+                            onChange={(e) => setOnboardForm({ ...onboardForm, phone: sanitizePhoneInput(e.target.value) })}
                             placeholder="e.g. +91 98765 43210"
                             className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none"
                           />
@@ -1919,7 +1960,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           }}
                           className="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:bg-white focus:border-teal-500 outline-none cursor-pointer"
                         >
-                          <optgroup label="🎬 Film, Camera & Production">
+                          <optgroup label="Film, Camera & Production">
                             <option value="Direction & Filmmaking">Direction & Filmmaking</option>
                             <option value="Cinematography & Camera">Cinematography & Camera</option>
                             <option value="Video Editing & Post-Production">Video Editing & Post-Production</option>
@@ -1927,7 +1968,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                             <option value="Lighting & Grip">Lighting & Grip</option>
                             <option value="Creative & Art Direction">Creative & Art Direction</option>
                           </optgroup>
-                          <optgroup label="🏢 Corporate & Creative">
+                          <optgroup label="Corporate & Creative">
                             <option value="Content">Content & Scripting</option>
                             <option value="Social Media">Social Media</option>
                             <option value="Design">Design</option>
@@ -2219,10 +2260,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   </label>
                   <div className="grid grid-cols-2 gap-2 text-xs">
                     {[
-                      { key: 'RESIGNED', label: '🚪 Resigned / Left', desc: 'Voluntary resignation' },
-                      { key: 'FIRED', label: '⛔ Terminated / Fired', desc: 'Discharged by leadership' },
-                      { key: 'ACCIDENTAL', label: '🗑️ Duplicate Entry', desc: 'Created by mistake' },
-                      { key: 'OTHER', label: '📝 Other Reason', desc: 'Contract ended / Other' },
+                      { key: 'RESIGNED', label: 'Resigned / Left', desc: 'Voluntary resignation' },
+                      { key: 'FIRED', label: 'Terminated / Fired', desc: 'Discharged by leadership' },
+                      { key: 'ACCIDENTAL', label: 'Duplicate Entry', desc: 'Created by mistake' },
+                      { key: 'OTHER', label: 'Other Reason', desc: 'Contract ended / Other' },
                     ].map((opt) => (
                       <button
                         key={opt.key}
@@ -2306,7 +2347,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       </footer>
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}
-      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} />
+      <MobileBottomNav currentView={currentView} onNavigate={onNavigate} showConfig={true} pendingApprovalsCount={pendingApprovalsCount} />
 
     </div>
   );

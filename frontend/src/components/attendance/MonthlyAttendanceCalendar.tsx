@@ -19,6 +19,7 @@ import {
 } from '../../services/companyService';
 import { API_BASE } from '../../config/api';
 import { TimelineEditorModal } from './TimelineEditorModal';
+import { StatusIcon } from '../common/StatusIcon';
 
 interface MonthlyAttendanceCalendarProps {
   employeeId: string;
@@ -160,15 +161,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   const isDirectorUser = Boolean(
     isDirectorView ||
     (monthData?.employee as any)?.isDirector ||
-    monthData?.employee?.designation?.toLowerCase().includes('director') ||
-    monthData?.employee?.designation?.toLowerCase().includes('founder') ||
-    monthData?.employee?.designation?.toLowerCase().includes('partner') ||
-    monthData?.employee?.department?.toLowerCase().includes('leadership') ||
-    monthData?.employee?.department?.toLowerCase().includes('filmmaking') ||
-    employeeName?.toLowerCase().includes('dewani') ||
-    employeeName?.toLowerCase().includes('rathod') ||
-    employeeName?.toLowerCase().includes('jadhav') ||
-    employeeName?.toLowerCase().includes('bijlani')
+    (monthData?.employee as any)?.policyTierCode === 'DIRECTOR'
   );
 
   // Helper for styling each calendar day cell
@@ -305,7 +298,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {summary?.totalWorkHours ?? 0} <span className="text-xs font-normal text-slate-400">hrs</span>
           </p>
           <p className="text-[10px] text-teal-400 mt-0.5">
-            🏢 {summary?.inOfficeHours ?? 0}h • 🎬 {summary?.shootHours ?? 0}h
+            <StatusIcon name="office" /> {summary?.inOfficeHours ?? 0}h • <StatusIcon name="shoot" /> {summary?.shootHours ?? 0}h
           </p>
         </div>
 
@@ -333,7 +326,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {isDirectorUser ? '100%' : (summary?.onTimeRate ?? '100%')}
           </p>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            {isDirectorUser ? '✨ Flexible (No Late Policy)' : `Arrival by ${summary?.lateCutoff ?? '10:45 AM'}`}
+            {isDirectorUser ? 'Flexible (No Late Policy)' : `Arrival by ${summary?.lateCutoff ?? '10:45 AM'}`}
           </p>
         </div>
       </div>
@@ -502,10 +495,10 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                     {selectedDay.firstCheckIn || '—'}
                   </span>
                   {selectedDay.isLate && !isDirectorUser && (
-                    <span className="text-[10px] text-amber-400 font-semibold block mt-0.5">⚠️ Late Arrival</span>
+                    <span className="text-[10px] text-amber-400 font-semibold block mt-0.5"><StatusIcon name="warning" /> Late Arrival</span>
                   )}
                   {isDirectorUser && (
-                    <span className="text-[10px] text-emerald-400 font-semibold block mt-0.5">✨ Flexible Hours</span>
+                    <span className="text-[10px] text-emerald-400 font-semibold block mt-0.5"><StatusIcon name="flexible" /> Flexible Hours</span>
                   )}
                 </div>
 
@@ -626,7 +619,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                             <p className="text-[11px] text-teal-300 pl-3.5">Reason: {p.reason}</p>
                           )}
                           <p className="text-[10px] text-slate-500 pl-3.5">
-                            {p.device || 'Mobile Device'} • {p.verified ? '📍 Verified Office' : `📍 ${p.distanceMeters ? `~${p.distanceMeters}m` : 'Field'}`}
+                            {p.device || 'Mobile Device'} • {p.verified ? 'Verified Office' : `${p.distanceMeters ? `~${p.distanceMeters}m` : 'Field'}`}
                           </p>
                         </div>
 

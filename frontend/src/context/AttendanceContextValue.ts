@@ -82,7 +82,7 @@ export interface AttendanceContextType {
   // Geofence & Office Simulation
   isInOfficeGeofence: boolean;
   officeName: string;
-  currentDistanceMeters: number;
+  currentDistanceMeters: number | null;
   officeWifiConnected: boolean;
   toggleSimulatedLocation: () => void;
 

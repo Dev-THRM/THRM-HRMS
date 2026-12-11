@@ -63,7 +63,7 @@ export function formatGpsError(error: any): string {
   }
 
   if (error.code === 1 || error.name === 'NotAllowedError') {
-    return 'Location permission denied by browser. Tap the 🔒 or "aA" icon in your address bar -> Website Settings -> Allow Location.';
+    return 'Location permission denied by browser. Tap the lock or "aA" icon in your address bar -> Website Settings -> Allow Location.';
   }
   if (error.code === 2 || error.name === 'PositionUnavailableError') {
     return 'Location signal unavailable. Please ensure device Location / GPS is turned ON in phone settings.';

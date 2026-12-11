@@ -136,7 +136,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
 
       // Resolve alias IDs for company admin or email
       const [compRows]: any = await pool.query(
-        'SELECT id, admin_email FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
+        'SELECT id, admin_email, admin_name FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
         [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
       ).catch(() => [[]]);
       if (compRows && compRows.length > 0) {
@@ -239,7 +239,8 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
               if (diff < 0) diff += 24 * 60;
               if (pMode === 'SHOOT') {
                 calcOutOfOffice += diff;
-              } else if (pMode === 'OFFICE' || pMode === 'BREAK') {
+              } else if (pMode === 'OFFICE') {
+                // break time (pMode BREAK) is not work time
                 calcInOffice += diff;
               }
             }
@@ -271,15 +272,26 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (pMode === 'SHOOT') {
               calcOutOfOffice += liveDiff;
-            } else {
+            } else if (pMode !== 'BREAK') {
               calcInOffice += liveDiff;
             }
           }
 
-          inOfficeMins = Math.max(inOfficeMins + totalBreakMins, calcInOffice);
+          // The punches are the source of truth for the live mode (the cached record column can lag
+          // behind approvals and director edits)
+          if (latestPunch && latestPunch.type !== 'OUT') {
+            let liveMode = 'OFFICE';
+            for (const p of chronologicalPunches) {
+              if (p.type === 'IN') liveMode = p.workMode === 'SHOOT' ? 'SHOOT' : 'OFFICE';
+              else if (p.type === 'SHOOT_START') liveMode = 'SHOOT';
+              else if (p.type === 'SHOOT_END') liveMode = 'OFFICE';
+            }
+            currentWorkMode = liveMode;
+          }
+
+          // Work hours exclude breaks: an 8h day with a 45m lunch means 8h 45m at work
+          inOfficeMins = Math.max(inOfficeMins, calcInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calcOutOfOffice);
-        } else {
-          inOfficeMins += totalBreakMins;
         }
 
         // If explicitly rejected by Director, hours are not counted and clocked in state is cancelled
@@ -481,7 +493,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
     if (getDbStatus()) {
       // Resolve alias IDs for company admin or email
       const [compRows]: any = await pool.query(
-        'SELECT id, admin_email FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
+        'SELECT id, admin_email, admin_name FROM companies WHERE id = ? OR id = ? OR admin_email = ? LIMIT 1',
         [employeeId, employeeId.replace(/^admin-/, ''), employeeId]
       ).catch(() => [[]]);
       if (compRows && compRows.length > 0) {
@@ -511,10 +523,10 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
       } else if (compRows && compRows.length > 0) {
         employeeProfile = {
           id: compRows[0].id,
-          name: 'Sneha Dewani',
-          employeeCode: 'DIR-001',
-          department: 'Executive Leadership',
-          designation: 'Director of IT',
+          name: compRows[0].admin_name || 'Company Director',
+          employeeCode: 'ADMIN',
+          department: 'Direction & Management',
+          designation: 'Company Director & Owner',
           email: compRows[0].admin_email,
           policyTierCode: 'DIRECTOR',
           role: 'ADMIN',
@@ -529,15 +541,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         (empRows && empRows.length > 0 && (
           empRows[0].policy_tier_code === 'DIRECTOR' ||
           empRows[0].role === 'DIRECTOR' ||
-          empRows[0].role === 'ADMIN' ||
-          String(empRows[0].designation || '').toLowerCase().includes('director') ||
-          String(empRows[0].designation || '').toLowerCase().includes('founder') ||
-          String(empRows[0].designation || '').toLowerCase().includes('partner')
-        )) ||
-        (employeeProfile && (
-          String(employeeProfile.designation || '').toLowerCase().includes('director') ||
-          String(employeeProfile.designation || '').toLowerCase().includes('founder') ||
-          String(employeeProfile.department || '').toLowerCase().includes('leadership')
+          empRows[0].role === 'ADMIN'
         ))
       );
 

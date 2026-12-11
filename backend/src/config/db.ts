@@ -202,6 +202,8 @@ export async function testDbConnection(): Promise<boolean> {
     // Default is COMPLETED so existing employees stay unlocked; newly onboarded non-directors start as PENDING_DOCS
     await connection.query("ALTER TABLE employees ADD COLUMN onboarding_status VARCHAR(30) DEFAULT 'COMPLETED'").catch(() => {});
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_submitted_at TIMESTAMP NULL').catch(() => {});
+    // Tokens issued before this moment are rejected (set on password reset / "sign out everywhere")
+    await connection.query('ALTER TABLE employees ADD COLUMN sessions_valid_after TIMESTAMP NULL').catch(() => {});
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_verified_at TIMESTAMP NULL').catch(() => {});
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_verified_by VARCHAR(150) NULL').catch(() => {});
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_notes TEXT NULL').catch(() => {});
@@ -280,64 +282,38 @@ export async function testDbConnection(): Promise<boolean> {
     // "auto-repair"/backfill queries here inserted fake 10:30 AM punches and shifted real ones on every
     // restart. Fix bad data with a one-off reviewed SQL script instead.
 
-    // Auto-correct status if incorrectly marked LATE for employees whose punch was on time
-    await connection.query(`
-      UPDATE attendance_records ar
-      JOIN employees e ON ar.employee_id = e.id
-      LEFT JOIN company_policy_tiers t ON e.policy_tier_code = t.tier_code AND t.company_id = e.company_id
-      SET ar.status = 'PRESENT'
-      WHERE ar.status = 'LATE'
-        AND ar.first_check_in IS NOT NULL
-        AND TIME_TO_SEC(ar.first_check_in) <= (TIME_TO_SEC(IFNULL(e.shift_start, IFNULL(t.shift_start_time, '10:30:00'))) + (IFNULL(t.grace_period_minutes, 15) * 60))
-    `).catch(() => {});
+    // NOTE: startup no longer rewrites attendance statuses or company policies. Those queries ran on every
+    // restart for every company (a hard-coded 1 PM half-day cutoff, resetting 90-minute break policies to 60)
+    // and silently overrode what each company configured. Status is computed when punches are recorded.
 
-    // Auto-correct status if marked LATE for employees who took Half Day (punch in >= 13:00 / 1:00 PM)
-    await connection.query(`
-      UPDATE attendance_records ar
-      SET ar.status = 'HALF_DAY'
-      WHERE ar.status = 'LATE'
-        AND ar.first_check_in IS NOT NULL
-        AND TIME_TO_SEC(ar.first_check_in) >= 46800
-    `).catch(() => {});
+    // One-time migration: admin rights now come only from the DIRECTOR policy tier (not job titles).
+    // Employees who were admins because of their title keep their access by moving to the Director tier.
+    await connection.query(`CREATE TABLE IF NOT EXISTS schema_migrations (id VARCHAR(100) PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`).catch(() => {});
+    const [doneRows]: any = await connection
+      .query("SELECT id FROM schema_migrations WHERE id = 'title-admins-to-director-tier' LIMIT 1")
+      .catch(() => [[]]);
+    if (!doneRows || doneRows.length === 0) {
+      const [promoted]: any = await connection
+        .query(`
+          UPDATE employees
+          SET policy_tier_code = 'DIRECTOR', role = 'ADMIN'
+          WHERE IFNULL(status, 'ACTIVE') = 'ACTIVE'
+            AND (policy_tier_code IS NULL OR policy_tier_code <> 'DIRECTOR')
+            AND (role = 'ADMIN'
+                 OR LOWER(IFNULL(designation, '')) LIKE '%director%'
+                 OR LOWER(IFNULL(designation, '')) LIKE '%founder%'
+                 OR LOWER(IFNULL(designation, '')) LIKE '%partner%')
+        `)
+        .catch(() => [{ affectedRows: 0 }]);
+      await connection.query("INSERT IGNORE INTO schema_migrations (id) VALUES ('title-admins-to-director-tier')").catch(() => {});
+      console.log(`[Migration] Moved ${promoted?.affectedRows || 0} title-based director(s) to the Director tier.`);
+    }
 
-    // Ensure DIRECTOR policy tier has flexible shift type and is exempt from late arrival
-    await connection.query(`
-      UPDATE company_policy_tiers
-      SET shift_type = 'FLEXIBLE', grace_period_minutes = 9999
-      WHERE tier_code = 'DIRECTOR'
-    `).catch(() => {});
-
-    // Auto-correct status: Directors, Founders, and Admins are completely exempt from late arrival
-    await connection.query(`
-      UPDATE attendance_records ar
-      JOIN employees e ON ar.employee_id = e.id
-      SET ar.status = 'PRESENT'
-      WHERE ar.status = 'LATE'
-        AND (
-          e.policy_tier_code = 'DIRECTOR'
-          OR e.role = 'DIRECTOR'
-          OR e.role = 'ADMIN'
-          OR LOWER(e.designation) LIKE '%director%'
-          OR LOWER(e.designation) LIKE '%founder%'
-          OR LOWER(e.designation) LIKE '%partner%'
-        )
-    `).catch(() => {});
-
-    // Auto-repair stale policy tiers break allowances (reset deprecated 4 breaks / 90m to 2 breaks / 60m)
-    await connection.query(`
-      UPDATE company_policy_tiers
-      SET max_breaks_per_day = 2, max_break_minutes_total = 60
-      WHERE max_breaks_per_day = 4 OR max_break_minutes_total = 90
-    `).catch(() => {});
-
-    // Ensure all non-directors have role = 'EMPLOYEE'
+    // Role always follows the policy tier
     await connection.query(`
       UPDATE employees
-      SET role = 'EMPLOYEE'
-      WHERE role = 'ADMIN'
-        AND (policy_tier_code IS NULL OR policy_tier_code != 'DIRECTOR')
-        AND LOWER(email) != 'snehadewani07@gmail.com'
-        AND LOWER(IFNULL(designation, '')) NOT LIKE '%director%'
+      SET role = IF(policy_tier_code = 'DIRECTOR', 'ADMIN', 'EMPLOYEE')
+      WHERE role <> IF(policy_tier_code = 'DIRECTOR', 'ADMIN', 'EMPLOYEE') OR role IS NULL
     `).catch(() => {});
 
     // Every company owner also needs an employees row (id = company id) to punch and appear on dashboards.

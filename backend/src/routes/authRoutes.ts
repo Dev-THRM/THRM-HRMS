@@ -56,7 +56,7 @@ function toEmployeeDto(user: any) {
   };
 }
 
-async function recordSession(employeeId: string, token: string, deviceId: string | null, deviceName: string) {
+export async function recordSession(employeeId: string, token: string, deviceId: string | null, deviceName: string) {
   const sessionId = `sess-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   await pool
     .query(
@@ -84,7 +84,7 @@ authRouter.post('/register', (_req: Request, res: Response) => {
  */
 authRouter.post('/login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { identifier, password, deviceId, deviceName } = req.body || {};
+    const { identifier, password, deviceId, deviceName, portal } = req.body || {};
 
     if (!identifier || !password || typeof identifier !== 'string' || typeof password !== 'string') {
       res.status(400).json({ success: false, message: 'Email/Employee Code and Password are required.' });
@@ -144,6 +144,18 @@ authRouter.post('/login', async (req: Request, res: Response): Promise<void> => 
     if (!user) {
       recordFailure(limiterKey);
       res.status(401).json({ success: false, message: 'Employee account not found or inactive.' });
+      return;
+    }
+
+    // The Employee Sign In form must not open the admin portal: company owners / directors sign in
+    // from Company / Admin. (Credentials were valid, so tell them where to go.)
+    if (portal === 'employee' && resolveEffectiveRole(user) === 'ADMIN') {
+      clearFailures(limiterKey);
+      res.status(403).json({
+        success: false,
+        adminAccount: true,
+        message: 'This is a company admin / director account. Please sign in from the "Company / Admin" tab.',
+      });
       return;
     }
 
@@ -212,25 +224,28 @@ authRouter.get('/remembered-device', async (req: Request, res: Response): Promis
       return;
     }
 
+    // Most recent sign-in on this device wins (a device shared by several people must not keep
+    // showing the first person who ever signed in on it)
     let foundUser: any = null;
-    const [empRows]: any = await pool.query(
-      `SELECT id, company_id, employee_code, name, email, department, designation, role, policy_tier_code, pin_hash
-       FROM employees WHERE registered_device_id = ? AND status = 'ACTIVE' LIMIT 1`,
+    const [sessRows]: any = await pool.query(
+      `SELECT e.id, e.company_id, e.employee_code, e.name, e.email, e.department, e.designation, e.role, e.policy_tier_code, e.pin_hash
+       FROM employee_sessions s
+       JOIN employees e ON s.employee_id = e.id
+       WHERE s.device_id = ? AND e.status = 'ACTIVE'
+       ORDER BY s.created_at DESC, s.last_active_at DESC
+       LIMIT 1`,
       [targetDeviceId]
     );
-    if (empRows && empRows.length > 0) {
-      foundUser = empRows[0];
+    if (sessRows && sessRows.length > 0) {
+      foundUser = sessRows[0];
     } else {
-      const [sessRows]: any = await pool.query(
-        `SELECT e.id, e.company_id, e.employee_code, e.name, e.email, e.department, e.designation, e.role, e.policy_tier_code, e.pin_hash
-         FROM employee_sessions s
-         JOIN employees e ON s.employee_id = e.id
-         WHERE s.device_id = ? AND e.status = 'ACTIVE'
-         ORDER BY s.last_active_at DESC
-         LIMIT 1`,
+      const [empRows]: any = await pool.query(
+        `SELECT id, company_id, employee_code, name, email, department, designation, role, policy_tier_code, pin_hash
+         FROM employees WHERE registered_device_id = ? AND status = 'ACTIVE'
+         ORDER BY device_registered_at DESC LIMIT 1`,
         [targetDeviceId]
       );
-      if (sessRows && sessRows.length > 0) foundUser = sessRows[0];
+      if (empRows && empRows.length > 0) foundUser = empRows[0];
     }
 
     if (!foundUser) {
@@ -324,6 +339,26 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
 
     if (!user.pin_hash) {
       res.status(401).json({ success: false, pinNotSet: true, message: 'No PIN is set for this account. Please sign in with your email and password.' });
+      return;
+    }
+
+    // A PIN is a quick unlock for a TRUSTED device only: the device must be the account's registered
+    // device or one where it signed in with the password before. Otherwise anyone who knows an email
+    // could guess 4-digit PINs from any browser.
+    const cleanDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+    let trustedDevice = Boolean(cleanDeviceId && cleanDeviceId.length >= 8 && user.registered_device_id === cleanDeviceId);
+    if (!trustedDevice && cleanDeviceId.length >= 8) {
+      const [known]: any = await pool
+        .query('SELECT 1 FROM employee_sessions WHERE employee_id = ? AND device_id = ? LIMIT 1', [user.id, cleanDeviceId])
+        .catch(() => [[]]);
+      trustedDevice = Boolean(known && known.length > 0);
+    }
+    if (!trustedDevice) {
+      res.status(403).json({
+        success: false,
+        deviceMismatch: true,
+        message: 'PIN unlock only works on a device where you have signed in with your password. Please sign in with your email and password.',
+      });
       return;
     }
 
@@ -566,7 +601,9 @@ authRouter.post('/reset-password', async (req: Request, res: Response): Promise<
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 10);
-    await pool.query('UPDATE employees SET password_hash = ? WHERE id = ?', [passwordHash, record.employee_id]);
+    // New password signs the account out on every device (a stolen session stops working)
+    await pool.query('UPDATE employees SET password_hash = ?, sessions_valid_after = ? WHERE id = ?', [passwordHash, new Date(), record.employee_id]);
+    await pool.query('DELETE FROM employee_sessions WHERE employee_id = ?', [record.employee_id]).catch(() => {});
     // Keep the company owner's login (companies table) in sync when the owner resets their password
     await pool.query('UPDATE companies SET password_hash = ? WHERE id = ?', [passwordHash, record.employee_id]).catch(() => {});
     await pool.query('UPDATE password_reset_tokens SET used = 1 WHERE id = ?', [record.id]);

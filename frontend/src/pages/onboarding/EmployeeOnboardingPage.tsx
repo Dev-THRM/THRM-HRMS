@@ -24,6 +24,7 @@ import {
   type OnboardingProfile,
   type OnboardingStatusResponse,
 } from '../../services/onboardingService';
+import { sanitizePhoneInput } from '../../utils/validation';
 
 interface EmployeeOnboardingPageProps {
   employee: AuthenticatedEmployee;
@@ -374,7 +375,7 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
                   <span className="font-semibold text-slate-700 block mb-1">Full Legal Name (as on Aadhaar/PAN) *</span>
                   <input
                     value={profile.fullName}
-                    onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
+                    onChange={(e) => setProfile({ ...profile, fullName: e.target.value.replace(/[^A-Za-z .'-]/g, '') })}
                     className={inputCls}
                     placeholder="Full Name"
                   />
@@ -594,7 +595,9 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
                     <span className="font-semibold text-slate-700 block mb-1">Emergency Phone *</span>
                     <input
                       value={profile.emergencyContactPhone}
-                      onChange={(e) => setProfile({ ...profile, emergencyContactPhone: e.target.value })}
+                      inputMode="tel"
+                      maxLength={16}
+                      onChange={(e) => setProfile({ ...profile, emergencyContactPhone: sanitizePhoneInput(e.target.value) })}
                       className={`${inputCls} font-mono`}
                       placeholder="+91 98..."
                     />

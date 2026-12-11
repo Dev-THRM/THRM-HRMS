@@ -246,7 +246,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
                     type="time"
                     value={r.time}
                     onChange={(e) => setRows((rs) => rs.map((x) => (x.key === r.key ? { ...x, time: e.target.value } : x)))}
-                    className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium"
+                    className="w-28 px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium tabular-nums [color-scheme:light]"
                     aria-label="Actual time"
                   />
                   {r.type === 'IN' && (
@@ -304,7 +304,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
               maxLength={500}
               onChange={(e) => setReason(e.target.value)}
               placeholder="e.g. Left at 7:05 PM but my phone battery died before I could punch out"
-              className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+              className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-900 placeholder:text-slate-400 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/20"
             />
           </label>
 
