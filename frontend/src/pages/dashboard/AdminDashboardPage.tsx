@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Users,
   Clock,
@@ -101,6 +101,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   // Selected Attendance Date
   const [selectedDate, setSelectedDate] = useState<string>(getTodayISTString());
+  // The 15s background refresh is created once, so it reads the date the director picked from this ref
+  // (reading the state directly would always reload today's data and snap the picker back to today).
+  const selectedDateRef = useRef<string>(selectedDate);
+  selectedDateRef.current = selectedDate;
   const [availableDates, setAvailableDates] = useState<string[]>([getTodayISTString()]);
   const isToday = selectedDate === getTodayISTString();
 
@@ -177,7 +181,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     if (showLoadingSpinner) setIsLoading(true);
     else setIsRefreshing(true);
 
-    const dateToQuery = targetDate !== undefined ? targetDate : selectedDate;
+    const dateToQuery = targetDate !== undefined ? targetDate : selectedDateRef.current;
 
     try {
       const companyId = authenticatedEmployee.companyId || 'default';
@@ -193,7 +197,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         setKpi(overviewRes.kpi);
         setRoster(overviewRes.roster);
         setDayOff((overviewRes as any).dayOff || null);
-        if (overviewRes.selectedDate) {
+        // Ignore a reply for a date the director has since moved away from (e.g. a refresh still in flight)
+        if (overviewRes.selectedDate && dateToQuery === selectedDateRef.current) {
           setSelectedDate(overviewRes.selectedDate);
         }
         if (overviewRes.availableDates && overviewRes.availableDates.length > 0) {
@@ -222,6 +227,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   const handleDateChange = (newDate: string) => {
     if (!newDate) return;
+    selectedDateRef.current = newDate;
     setSelectedDate(newDate);
     loadDashboardData(true, newDate);
   };
