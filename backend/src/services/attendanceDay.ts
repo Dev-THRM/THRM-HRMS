@@ -324,7 +324,9 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
     checkInMins: toMins(firstIn.time)!,
     policy,
   });
-  if (finished && !isDirector && status !== 'HALF_DAY') {
+  // Same rule as punch-out: a late (second-half) arrival is still absent when under the half-day minimum.
+  // A day covered by an approved half-day leave keeps its half day.
+  if (finished && !isDirector && !halfDayLeave) {
     if (effectiveWork < policy.minHalfDayHours * 60) status = 'ABSENT';
     else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
   }

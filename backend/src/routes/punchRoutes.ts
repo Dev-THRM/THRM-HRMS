@@ -6,7 +6,7 @@ import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { handlePunch } from './punchHandler';
 import { decideCorrection } from './correctionRoutes';
-import { PUNCH_LABELS, TimelinePunch, fmt12 } from '../services/attendanceDay';
+import { PUNCH_LABELS, TimelinePunch, fmt12, recomputeDay } from '../services/attendanceDay';
 import { requireAdmin, requireEmployeeAccess, optionalAuth, authCompanyId, getCompanyIdOfEmployee } from '../middleware/auth';
 import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
 import { applyApprovedLeaveToAttendance } from './companyRoutes';
@@ -1063,6 +1063,14 @@ async function applyDecision(target: ApprovalTarget, approve: boolean, approverN
        WHERE id = ?`,
       [approverName, target.id]
     );
+    // Approving where someone worked from does not waive the hours rules: a finished day is
+    // recomputed from its punches (an approved 1-minute WFH day is still absent, not a paid full day).
+    const [recRows]: any = await pool.query(
+      `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, last_check_out FROM attendance_records WHERE id = ?`,
+      [target.id]
+    );
+    const rec = recRows?.[0];
+    if (rec && rec.last_check_out) await recomputeDay(rec.employee_id, rec.d);
     return;
   }
 
