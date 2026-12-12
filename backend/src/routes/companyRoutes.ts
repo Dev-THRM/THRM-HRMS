@@ -197,34 +197,52 @@ companyRouter.post('/register', async (req: Request, res: Response): Promise<voi
     const companyId = `comp-${Date.now()}`;
     const passwordHash = await bcrypt.hash(String(adminPassword), 10);
 
-    await pool.query(
-      `INSERT INTO companies (
-        id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, latitude, longitude, radius_meters
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [companyId, String(companyName).trim(), cleanCode, cleanEmail, String(adminName).trim(), passwordHash, finalPhone, finalAddress, finalLat, finalLng, finalRadius]
-    );
+    // All-or-nothing: a failure part-way used to leave a half-created company that blocked re-registering
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
 
-    await pool.query(
-      `INSERT INTO office_locations (id, company_id, name, address, latitude, longitude, radius_meters, wifi_ssid, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Corp-WiFi', 1)`,
-      [`loc-${Date.now()}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
-    );
+      await conn.query(
+        `INSERT INTO companies (
+          id, company_name, company_code, admin_email, admin_name, password_hash, phone, address, latitude, longitude, radius_meters
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [companyId, String(companyName).trim(), cleanCode, cleanEmail, String(adminName).trim(), passwordHash, finalPhone, finalAddress, finalLat, finalLng, finalRadius]
+      );
 
-    await pool.query(
-      `INSERT INTO company_settings (id, company_id, office_name, office_address, latitude, longitude, geofence_radius_meters)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE office_name = VALUES(office_name)`,
-      [`set-${companyId}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
-    );
+      await conn.query(
+        `INSERT INTO office_locations (id, company_id, name, address, latitude, longitude, radius_meters, wifi_ssid, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'Corp-WiFi', 1)`,
+        [`loc-${Date.now()}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
+      );
 
-    // The owner is also an employee row (id = company id) so they can punch, set a PIN and appear on dashboards.
-    await ensureOwnerEmployeeRow({
-      id: companyId,
-      admin_name: String(adminName).trim(),
-      admin_email: cleanEmail,
-      phone: finalPhone || null,
-      password_hash: passwordHash,
-    });
+      await conn.query(
+        `INSERT INTO company_settings (id, company_id, office_name, office_address, latitude, longitude, geofence_radius_meters)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE office_name = VALUES(office_name)`,
+        [`set-${companyId}`, companyId, `${String(companyName).trim()} Main Office`, finalAddress, finalLat, finalLng, finalRadius]
+      );
+
+      // The owner is also an employee row (id = company id) so they can punch, set a PIN and appear on dashboards.
+      await ensureOwnerEmployeeRow(
+        {
+          id: companyId,
+          admin_name: String(adminName).trim(),
+          admin_email: cleanEmail,
+          phone: finalPhone || null,
+          password_hash: passwordHash,
+        },
+        null,
+        null,
+        conn
+      );
+
+      await conn.commit();
+    } catch (txErr) {
+      await conn.rollback().catch(() => {});
+      throw txErr;
+    } finally {
+      conn.release();
+    }
 
     verifiedEmails.delete(cleanEmail);
 
