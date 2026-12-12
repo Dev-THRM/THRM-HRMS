@@ -1183,7 +1183,7 @@ export const EmployeeAuthPage: React.FC<EmployeeAuthPageProps> = ({ onAuthentica
                           required
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder="Work Email or Employee ID (e.g. THRM-0001)"
+                          placeholder="Work Email or Employee ID"
                           className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-teal-500 outline-none font-medium transition-all"
                         />
                       </div>

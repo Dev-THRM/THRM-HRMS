@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { pool, getDbStatus } from '../config/db';
 import { verifyAuthToken } from '../config/jwt';
+import { findActiveIntegrationKey, integrationRouteAllowed, isIntegrationKey } from '../utils/integrationKeys';
 
 export interface AuthUser {
   /** Canonical employee id used for attendance (company owners use their company id). */
@@ -12,6 +13,8 @@ export interface AuthUser {
   name: string;
   email: string;
   deviceId: string | null;
+  /** Set when the request was made with a company integration key (e.g. the THRM ATS), not a person's sign-in. */
+  integrationKeyId?: string;
 }
 
 declare global {
@@ -105,6 +108,29 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     }
     if (!getDbStatus()) {
       res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
+      return;
+    }
+    if (isIntegrationKey(token)) {
+      const key = await findActiveIntegrationKey(token);
+      if (!key) {
+        res.status(401).json({ success: false, message: 'This integration key is invalid or has been revoked.' });
+        return;
+      }
+      if (!integrationRouteAllowed(req.method, req.originalUrl)) {
+        res.status(403).json({ success: false, message: 'Integration keys cannot use this endpoint.' });
+        return;
+      }
+      req.authUser = {
+        id: key.companyId,
+        ids: [key.companyId, `admin-${key.companyId}`],
+        companyId: key.companyId,
+        role: 'ADMIN',
+        name: key.label,
+        email: '',
+        deviceId: null,
+        integrationKeyId: key.id,
+      };
+      next();
       return;
     }
     const user = await loadAuthUser(token);

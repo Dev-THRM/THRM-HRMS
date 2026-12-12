@@ -9,6 +9,7 @@ import { correctionRouter } from './routes/correctionRoutes';
 import { holidayRouter } from './routes/holidayRoutes';
 import { supportRouter } from './routes/supportRoutes';
 import { onboardingRouter } from './routes/onboardingRoutes';
+import { integrationRouter } from './routes/integrationRoutes';
 import { requireAuth } from './middleware/auth';
 
 dotenv.config();
@@ -105,6 +106,7 @@ app.use('/api/attendance', correctionRouter);
 app.use('/api/attendance', punchRouter);
 app.use('/api/company/reports', reportRouter);
 app.use('/api/company/holidays', holidayRouter);
+app.use('/api/company/integration-keys', integrationRouter);
 app.use('/api/company', supportRouter);
 app.use('/api/company', companyRouter);
 app.use('/api/onboarding', onboardingRouter);

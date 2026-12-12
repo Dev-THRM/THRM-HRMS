@@ -184,6 +184,10 @@ export async function testDbConnection(): Promise<boolean> {
     // Schema: approver names are longer than 36 characters
     await connection.query('ALTER TABLE employee_leaves MODIFY COLUMN approved_by VARCHAR(150) NULL').catch(() => {});
 
+    // Schema: per-company integration keys for the THRM ATS sync (replaces storing a director's 30-day sign-in token)
+    const { ensureIntegrationKeysTable } = await import('../utils/integrationKeys');
+    await ensureIntegrationKeysTable(connection).catch((e: any) => console.warn('company_integration_keys migration:', e?.message));
+
     // Schema: password reset / onboarding tokens
     await connection.query(`
       CREATE TABLE IF NOT EXISTS password_reset_tokens (

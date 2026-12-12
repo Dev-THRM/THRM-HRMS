@@ -11,6 +11,7 @@ import { sendEmployeeOnboardingEmail, sendVerificationCodeEmail } from '../utils
 import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidCompanyName, isValidCompanyCode, isStrongPassword } from '../utils/validation';
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
+import { nextEmployeeCode } from '../utils/employeeCode';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
@@ -1519,24 +1520,8 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
       void companyId;
       const targetCompanyId = authCompanyId(req);
 
-      // 4. Generate unique employee code (guaranteed no collision)
-      let employeeCode = '';
-      // Only numeric THRM-#### codes: owner codes like 'ADMIN-123abc' would otherwise cast to a huge number
-      const [maxRows]: any = await pool.query(
-        "SELECT MAX(CAST(SUBSTRING(employee_code, 6) AS UNSIGNED)) as maxCode FROM employees WHERE employee_code REGEXP '^THRM-[0-9]{1,9}$'"
-      );
-      let baseNum = ((maxRows && maxRows[0]?.maxCode) || 0) + 1;
-      for (let attempt = 0; attempt < 20; attempt++) {
-        const candidate = `THRM-${String(baseNum + attempt).padStart(4, '0')}`;
-        const [checkRows]: any = await pool.query('SELECT id FROM employees WHERE employee_code = ? LIMIT 1', [candidate]);
-        if (!checkRows || checkRows.length === 0) {
-          employeeCode = candidate;
-          break;
-        }
-      }
-      if (!employeeCode) {
-        employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
-      }
+      // 4. Employee code in the company's own series (THRM-0042, ACME-0001, …)
+      const employeeCode = await nextEmployeeCode(targetCompanyId);
 
       // 5. Phone: keep null if not provided, or save clean phone number if provided
       const cleanPhoneInput = phone && typeof phone === 'string' && phone.trim() ? phone.trim() : null;
@@ -1677,7 +1662,7 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
 
     // In-memory fallback
     const employeeId = `emp-${Date.now()}`;
-    const employeeCode = `THRM-${Math.floor(1000 + Math.random() * 9000)}`;
+    const employeeCode = `EMP-${Math.floor(1000 + Math.random() * 9000)}`;
     const setupToken = crypto.randomBytes(32).toString('hex');
     const requestOrigin = req.get('origin');
     void requestOrigin;

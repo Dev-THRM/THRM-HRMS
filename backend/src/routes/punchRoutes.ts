@@ -850,7 +850,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
           ...(employeeProfile || {
             id: employeeId,
             name: 'Employee',
-            employeeCode: 'THRM-EMP',
+            employeeCode: 'EMP',
             department: 'Staff',
             designation: 'Team Member',
           }),
