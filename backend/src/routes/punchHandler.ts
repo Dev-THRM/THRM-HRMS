@@ -88,7 +88,8 @@ export function arrivalStatus(opts: {
   const { isDirector, hasHalfDayLeave, mode, checkInMins, policy } = opts;
   if (hasHalfDayLeave) return 'HALF_DAY';
   if (isDirector) return mode === 'WFH' ? 'WFH' : 'PRESENT';
-  if (mode !== 'SHOOT' && checkInMins >= HALF_DAY_ARRIVAL_CUTOFF_MINS) return 'HALF_DAY';
+  // The cutoff follows the employee's own shift (1:00 PM for a normal day shift, the shift midpoint otherwise)
+  if (mode !== 'SHOOT' && checkInMins >= (policy.halfDayCutoffMins ?? HALF_DAY_ARRIVAL_CUTOFF_MINS)) return 'HALF_DAY';
   if (mode === 'WFH') return 'WFH';
   const lateAfter = (toMins(policy.shiftStart) ?? 630) + policy.gracePeriodMinutes;
   if (mode === 'OFFICE' && checkInMins > lateAfter) return 'LATE';
@@ -265,7 +266,11 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
           }
         } else if (mode === 'WFH') {
           if (!policy.allowWfh) throw new PunchError(403, 'Work From Home is not allowed under your workplace policy.');
-          if (!isDirector && policy.maxWfhDaysMonthly > 0) {
+          // A monthly allowance of 0 means "Office Only" (as labelled in Config), not unlimited
+          if (!isDirector && policy.maxWfhDaysMonthly <= 0) {
+            throw new PunchError(403, 'Your workplace policy is office only: Work From Home is not allowed.');
+          }
+          if (!isDirector) {
             const [wfhRows]: any = await pool.query(
               `SELECT COUNT(DISTINCT work_date) AS c FROM attendance_records
                WHERE employee_id = ? AND YEAR(work_date) = YEAR(?) AND MONTH(work_date) = MONTH(?) AND work_date <> ?

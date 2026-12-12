@@ -35,6 +35,8 @@ export interface EffectivePolicySettings {
    * out of the box.
    */
   breakIncludedInMinHours: boolean;
+  /** Minutes after midnight: a first check-in at or after this time is a second-half half day. */
+  halfDayCutoffMins: number;
 }
 
 const DEFAULT_POLICY: EffectivePolicySettings = {
@@ -64,7 +66,52 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   minFullDayHours: 8,
   // Full-day hours are work time only: breaks are added on top (8h work + 45m lunch = 8h 45m at work)
   breakIncludedInMinHours: false,
+  halfDayCutoffMins: 13 * 60,
 };
+
+/** Default "arrived for the second half" cutoff for a normal day shift (1:00 PM). */
+export const DEFAULT_HALF_DAY_CUTOFF_MINS = 13 * 60;
+
+const toMinutes = (hm: string): number | null => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || ''));
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+
+/**
+ * Day rules that follow the employee's own shift instead of a one-size-fits-all day:
+ *  - full day = the tier's full-day hours, or the shift length when the shift is shorter
+ *    (a 4–8 PM part-timer completes a full day in 4 hours);
+ *  - half day = the tier's half-day hours, at most half of that full day;
+ *  - arriving at or after the cutoff counts as a second-half half day. A normal shift starting
+ *    before 1 PM keeps the 1:00 PM cutoff; shorter or afternoon/evening shifts use the midpoint of
+ *    their own shift (4–8 PM → 6 PM) instead of being marked half day the moment they start.
+ * Normal full-length day shifts get exactly the same numbers as before.
+ */
+export function shiftAwareDayRules(
+  shiftStart: string,
+  shiftEnd: string,
+  tierFullDayHours: number,
+  tierHalfDayHours: number
+): { minFullDayHours: number; minHalfDayHours: number; halfDayCutoffMins: number } {
+  const start = toMinutes(shiftStart);
+  const end = toMinutes(shiftEnd);
+  let full = tierFullDayHours;
+  let half = tierHalfDayHours;
+  let cutoff = DEFAULT_HALF_DAY_CUTOFF_MINS;
+  if (start !== null && end !== null) {
+    let length = end - start;
+    if (length <= 0) length += 24 * 60; // overnight shift
+    const shortShift = length < tierFullDayHours * 60;
+    if (shortShift) {
+      full = Math.round((length / 60) * 100) / 100;
+      half = Math.min(tierHalfDayHours, Math.round((full / 2) * 100) / 100);
+    }
+    if (shortShift || start >= DEFAULT_HALF_DAY_CUTOFF_MINS) {
+      cutoff = start + Math.round(length / 2);
+    }
+  }
+  return { minFullDayHours: full, minHalfDayHours: half, halfDayCutoffMins: cutoff };
+}
 
 const hhmm = (v: any): string | null => (v ? String(v).substring(0, 5) : null);
 const num = (v: any): number | null => (v !== null && v !== undefined && v !== '' && !isNaN(Number(v)) ? Number(v) : null);
@@ -125,6 +172,15 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   const settingsBreaks = num(s.max_breaks_per_day);
   const settingsBreakMins = num(s.max_break_minutes_total);
 
+  const shiftStart = hhmm(emp.shift_start) || hhmm(t.shift_start_time) || hhmm(s.shift_start_time) || DEFAULT_POLICY.shiftStart;
+  const shiftEnd = hhmm(emp.shift_end) || hhmm(t.shift_end_time) || hhmm(s.shift_end_time) || DEFAULT_POLICY.shiftEnd;
+  const dayRules = shiftAwareDayRules(
+    shiftStart,
+    shiftEnd,
+    num(t.min_full_day_hours) ?? num(s.min_full_day_hours) ?? DEFAULT_POLICY.minFullDayHours,
+    num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours
+  );
+
   return {
     companyId,
     tierCode,
@@ -147,11 +203,12 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     lunchBreakEnd: hhmm(t.lunch_break_end) || hhmm(s.lunch_break_end) || DEFAULT_POLICY.lunchBreakEnd,
     teaBreakStart: hhmm(t.tea_break_start) || hhmm(s.tea_break_start) || DEFAULT_POLICY.teaBreakStart,
     teaBreakEnd: hhmm(t.tea_break_end) || hhmm(s.tea_break_end) || DEFAULT_POLICY.teaBreakEnd,
-    shiftStart: hhmm(emp.shift_start) || hhmm(t.shift_start_time) || hhmm(s.shift_start_time) || DEFAULT_POLICY.shiftStart,
-    shiftEnd: hhmm(emp.shift_end) || hhmm(t.shift_end_time) || hhmm(s.shift_end_time) || DEFAULT_POLICY.shiftEnd,
+    shiftStart,
+    shiftEnd,
     gracePeriodMinutes: num(t.grace_period_minutes) ?? num(s.grace_period_minutes) ?? DEFAULT_POLICY.gracePeriodMinutes,
-    minHalfDayHours: num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours,
-    minFullDayHours: num(t.min_full_day_hours) ?? num(s.min_full_day_hours) ?? DEFAULT_POLICY.minFullDayHours,
+    minHalfDayHours: dayRules.minHalfDayHours,
+    minFullDayHours: dayRules.minFullDayHours,
+    halfDayCutoffMins: dayRules.halfDayCutoffMins,
     // Break-inclusive hours: read from DB if present, otherwise default false (breaks are not work time)
     breakIncludedInMinHours: (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours)) !== null
       ? (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours))!

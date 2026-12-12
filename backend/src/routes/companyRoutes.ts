@@ -12,6 +12,7 @@ import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidC
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { nextEmployeeCode } from '../utils/employeeCode';
+import { shiftAwareDayRules } from '../utils/policy';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
@@ -550,7 +551,11 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const minHalfDayHours = data.minHalfDayHours ? Number(data.minHalfDayHours) : 4.0;
     const minFullDayHours = data.minFullDayHours ? Number(data.minFullDayHours) : 8.0;
     const allowWfh = data.allowWfh !== undefined ? (data.allowWfh ? 1 : 0) : 1;
-    const maxWfhDaysMonthly = data.maxWfhDaysMonthly ? Number(data.maxWfhDaysMonthly) : 4;
+    // 0 is a real setting ("Office Only"), not "unset"
+    const maxWfhDaysMonthly =
+      data.maxWfhDaysMonthly !== undefined && data.maxWfhDaysMonthly !== null && data.maxWfhDaysMonthly !== '' && !isNaN(Number(data.maxWfhDaysMonthly))
+        ? Math.max(0, Number(data.maxWfhDaysMonthly))
+        : 4;
     const requireWfhApproval = data.requireWfhApproval !== undefined ? (data.requireWfhApproval ? 1 : 0) : 1;
     const casualLeaveQuota = data.casualLeaveQuota ? Number(data.casualLeaveQuota) : 8;
     const sickLeaveQuota = data.sickLeaveQuota ? Number(data.sickLeaveQuota) : 6;
@@ -1409,6 +1414,15 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
           policyData.shiftStartTime = sStart;
           policyData.shiftEndTime = sEnd;
         }
+
+        // A monthly WFH allowance of 0 means "Office Only": don't offer WFH on the punch screen
+        if (!isDirector && Number(policyData.maxWfhDaysMonthly) <= 0) policyData.allowWfh = false;
+
+        // Full/half-day hours and the late-arrival cutoff follow the employee's own shift (same rule the punch server uses)
+        const dayRules = shiftAwareDayRules(policyData.shiftStartTime, policyData.shiftEndTime, policyData.minFullDayHours, policyData.minHalfDayHours);
+        policyData.minFullDayHours = dayRules.minFullDayHours;
+        policyData.minHalfDayHours = dayRules.minHalfDayHours;
+        policyData.halfDayCutoffMins = dayRules.halfDayCutoffMins;
 
         // Fetch approved leaves taken by this employee
         const [leavesRows]: any = await pool.query(
@@ -2372,7 +2386,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             halfDaysCount: (Number(monthly.half_days) || 0) + (empLeaves.halfDay || 0),
             totalHours: Number(monthly.total_hours) || 0,
             wfhDaysUsed: isWfh ? 1 : 0,
-            maxWfhAllowed: Number(tier.max_wfh_days_monthly) || 4,
+            maxWfhAllowed: tier.max_wfh_days_monthly != null && !isNaN(Number(tier.max_wfh_days_monthly)) ? Number(tier.max_wfh_days_monthly) : 4,
             leavesTaken: {
               casual: empLeaves.casual,
               sick: empLeaves.sick,
