@@ -77,13 +77,17 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  const load = useCallback(async () => {
+  /**
+   * keepProfile: refresh documents/status only and leave the form as the employee has it, so a document
+   * upload or delete does not wipe details they typed but have not saved yet.
+   */
+  const load = useCallback(async (opts?: { keepProfile?: boolean }) => {
     setLoading(true);
     try {
       const res = await onboardingService.getStatus(employee.id);
       if (res.success) {
         setData(res);
-        setProfile(res.profile);
+        if (!opts?.keepProfile) setProfile(res.profile);
         if (!res.isLocked && !optionalMode) {
           onUnlocked();
         }
@@ -143,7 +147,7 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
         return;
       }
       showMsg('ok', res.message);
-      await load();
+      await load({ keepProfile: true });
     } catch {
       showMsg('err', 'Network error uploading file.');
     } finally {
@@ -158,7 +162,7 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
         showMsg('err', res.message || 'Could not delete document.');
         return;
       }
-      await load();
+      await load({ keepProfile: true });
     } catch {
       showMsg('err', 'Could not delete document.');
     }
