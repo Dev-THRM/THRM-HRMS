@@ -324,17 +324,20 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         const finished = checkOutMins !== null;
         const isPast = date < today;
 
+        // Break-inclusive working hours: show break time included in worked hours (up to allowed break allowance),
+        // matching the live stopwatch and minimum full-day requirement without double-counting.
         let workMins = Number(rec.total_work_minutes) || 0;
+        const excessBreak = Math.max(0, day.breakMinutes - breakCreditMins);
         if (!finished && date === today && checkInMins !== null) {
-          // live day: net work so far (gross elapsed − break taken so far)
-          workMins = Math.max(0, (toMins(ist.timeStr24) ?? 0) - checkInMins - (Number(rec.total_break_minutes) || 0));
+          const grossSoFar = Math.max(0, (toMins(ist.timeStr24) ?? 0) - checkInMins);
+          workMins = policy.breakIncludedInMinHours
+            ? Math.max(0, grossSoFar - excessBreak)
+            : Math.max(0, grossSoFar - day.breakMinutes);
+        } else if (finished && checkInMins !== null && checkOutMins !== null && policy.breakIncludedInMinHours) {
+          const grossSpan = checkOutMins >= checkInMins ? checkOutMins - checkInMins : checkOutMins + 1440 - checkInMins;
+          workMins = Math.max(0, grossSpan - excessBreak);
         }
-        // For short/extra comparisons, credit back up to the allowed break time
-        // so that "8 hours including lunch" is evaluated correctly.
-        const allowedBreakCredit = policy.breakIncludedInMinHours
-          ? Math.min(Number(rec?.total_break_minutes) || (finished ? 0 : 0), breakCreditMins)
-          : 0;
-        const effectiveWorkMins = workMins + allowedBreakCredit;
+        const effectiveWorkMins = workMins;
         day.workMinutes = workMins;
         s.workMinutes += workMins;
         s.breakMinutes += day.breakMinutes;

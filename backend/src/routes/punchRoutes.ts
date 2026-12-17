@@ -192,7 +192,6 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
         approvedAt = r.approved_at || null;
         inOfficeMins = Number(r.in_office_minutes) || 0;
         outOfOfficeMins = Number(r.out_of_office_minutes) || 0;
-        let totalBreakMins = Number(r.total_break_minutes) || 0;
         currentWorkMode = r.current_work_mode || 'OFFICE';
         const hasClockedIn = Boolean(r.first_check_in);
         const hasClockedOut = Boolean(r.last_check_out);
@@ -206,9 +205,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             const [nH, nM] = String(timeStr24).split(':').map(Number);
             let segMins = (nH * 60 + nM) - (rH * 60 + rM);
             if (segMins < 0) segMins += 24 * 60;
-            if (latestPunch?.type === 'BREAK_START') {
-              totalBreakMins += segMins;
-            } else if (currentWorkMode === 'SHOOT') {
+            if (currentWorkMode === 'SHOOT') {
               outOfOfficeMins += segMins;
             } else {
               inOfficeMins += segMins;
@@ -239,8 +236,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
               if (diff < 0) diff += 24 * 60;
               if (pMode === 'SHOOT') {
                 calcOutOfOffice += diff;
-              } else if (pMode === 'OFFICE') {
-                // break time (pMode BREAK) is not work time
+              } else if (pMode === 'OFFICE' || pMode === 'BREAK') {
                 calcInOffice += diff;
               }
             }
@@ -272,7 +268,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (pMode === 'SHOOT') {
               calcOutOfOffice += liveDiff;
-            } else if (pMode !== 'BREAK') {
+            } else {
               calcInOffice += liveDiff;
             }
           }
@@ -289,7 +285,7 @@ punchRouter.get('/today/:employeeId', requireEmployeeAccess, async (req: Request
             currentWorkMode = liveMode;
           }
 
-          // Work hours exclude breaks: an 8h day with a 45m lunch means 8h 45m at work
+          // Working hours include break time
           inOfficeMins = Math.max(inOfficeMins, calcInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calcOutOfOffice);
         }

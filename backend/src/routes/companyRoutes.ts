@@ -2127,8 +2127,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               if (diff < 0) diff += 24 * 60;
               if (mode === 'SHOOT') {
                 calculatedOutOfOffice += diff;
-              } else if (mode === 'OFFICE') {
-                // break time (mode BREAK) is not work time
+              } else if (mode === 'OFFICE' || mode === 'BREAK') {
+                // Break time counts toward total working hours
                 calculatedInOffice += diff;
               }
             }
@@ -2160,7 +2160,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             if (liveDiff < 0) liveDiff += 24 * 60;
             if (mode === 'SHOOT') {
               calculatedOutOfOffice += liveDiff;
-            } else if (mode !== 'BREAK') {
+            } else {
               calculatedInOffice += liveDiff;
             }
           }
@@ -2176,8 +2176,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             currentWorkMode = liveMode;
           }
 
-          const totalBreakMins = Number(todayRec?.total_break_minutes) || 0;
-          // Work hours exclude breaks
+          // Reconstructed punch segments already include break time in calculatedInOffice
           inOfficeMins = Math.max(inOfficeMins, calculatedInOffice);
           outOfOfficeMins = Math.max(outOfOfficeMins, calculatedOutOfOffice);
         } else if (isViewingToday && (todayRec?.first_check_in || checkInDisplay) && !todayRec?.last_check_out && latestPunch?.punch_type !== 'OUT') {
@@ -2187,14 +2186,13 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             const [nH, nM] = String(timeStr24).split(':').map(Number);
             let liveSeg = (nH * 60 + nM) - (rH * 60 + rM);
             if (liveSeg < 0) liveSeg += 24 * 60;
-            if (latestPunch?.punch_type === 'BREAK_START') {
-              // on break: not work time
-            } else if (currentWorkMode === 'SHOOT') {
+            if (currentWorkMode === 'SHOOT') {
               outOfOfficeMins += liveSeg;
             } else {
               inOfficeMins += liveSeg;
             }
           }
+          inOfficeMins += Number(todayRec?.total_break_minutes) || 0;
         }
 
         const totalActiveMinutes = inOfficeMins + outOfOfficeMins;
@@ -2244,15 +2242,9 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           // Afternoon / 2nd-Half Arrival threshold: 1:00 PM (13:00 / 780 mins)
           const afternoonHalfDayCutoff = 13 * 60; // 1:00 PM
           const minFullMin = (Number(tier.min_full_day_hours) || 8) * 60;
-          // Credit back allowed break time when evaluating full-day threshold
-          // (break_included_in_min_hours = true means "8 hours including lunch break")
-          const tierBreakCredit = tier.break_included_in_min_hours !== undefined
-            ? Number(tier.break_included_in_min_hours) !== 0
-            : false; // default: breaks do NOT count toward the minimum (8h of work + breaks)
-          const breakCreditForHalfDay = tierBreakCredit
-            ? Math.min(Number(todayRec?.total_break_minutes) || 0, (Number(tier.max_break_minutes_total) || 90))
-            : 0;
-          const effectiveTodayWork = (Number(todayRec?.total_work_minutes) || 0) + breakCreditForHalfDay;
+          // Full-day hours include allowed break time; use reconstructed active total (already break-inclusive)
+          // without double-adding break on top of already-credited DB records.
+          const effectiveTodayWork = Math.max(Number(todayRec?.total_work_minutes) || 0, totalActiveMinutes);
 
           // Determine Half Day vs Late:
           // A. If employee has an active half-day leave for today -> HALF_DAY

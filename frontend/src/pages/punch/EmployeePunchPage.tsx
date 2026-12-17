@@ -744,7 +744,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         Clocked in at <strong className="text-slate-800">{clockInTime}</strong>
                       </p>
                       {(() => {
-                        // Full day = work time only; breaks are added on top (8h work + 45m lunch = 8h 45m at work)
+                        // Minimum full-day hours include break time (e.g. 8h shift includes lunch/tea breaks)
                         const targetSec = Math.round((Number(effectivePolicy?.minFullDayHours) || 8) * 3600);
                         const remaining = targetSec - elapsedSeconds;
                         if (remaining <= 0) {
@@ -757,8 +757,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         const eta = new Date(Date.now() + remaining * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
                         return (
                           <p className="text-[11px] text-slate-500 mt-1">
-                            {Math.floor(remaining / 3600)}h {Math.floor((remaining % 3600) / 60)}m of work left • full day at ~
-                            <strong className="text-slate-700">{eta}</strong> (breaks not counted)
+                            {Math.floor(remaining / 3600)}h {Math.floor((remaining % 3600) / 60)}m left • full day at ~
+                            <strong className="text-slate-700">{eta}</strong> (breaks included)
                           </p>
                         );
                       })()}

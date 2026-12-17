@@ -245,8 +245,11 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }, 1000);
     } else if (punchState === 'ON_BREAK') {
       timer = setInterval(() => {
-        // Break time is not work time: the work stopwatch pauses (8h work + 45m lunch = 8h 45m at work)
+        // Working hours include breaks, so both the break timer and shift stopwatch keep ticking
         setBreakSeconds((prev) => prev + 1);
+        setElapsedSeconds((prev) => prev + 1);
+        if (currentWorkMode === 'SHOOT') setOutOfOfficeMinutes((prev) => prev + 1 / 60);
+        else setInOfficeMinutes((prev) => prev + 1 / 60);
       }, 1000);
     }
     return () => {

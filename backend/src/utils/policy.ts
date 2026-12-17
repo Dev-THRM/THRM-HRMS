@@ -64,8 +64,8 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   gracePeriodMinutes: 15,
   minHalfDayHours: 4,
   minFullDayHours: 8,
-  // Full-day hours are work time only: breaks are added on top (8h work + 45m lunch = 8h 45m at work)
-  breakIncludedInMinHours: false,
+  // Minimum full-day hours include break time (e.g. 8h shift covers lunch/tea breaks too)
+  breakIncludedInMinHours: true,
   halfDayCutoffMins: 13 * 60,
 };
 
@@ -209,7 +209,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     minHalfDayHours: dayRules.minHalfDayHours,
     minFullDayHours: dayRules.minFullDayHours,
     halfDayCutoffMins: dayRules.halfDayCutoffMins,
-    // Break-inclusive hours: read from DB if present, otherwise default false (breaks are not work time)
+    // Break-inclusive hours: read from DB if present, otherwise default true (breaks count toward working hours)
     breakIncludedInMinHours: (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours)) !== null
       ? (bool(t.break_included_in_min_hours) ?? bool(s.break_included_in_min_hours))!
       : DEFAULT_POLICY.breakIncludedInMinHours,
