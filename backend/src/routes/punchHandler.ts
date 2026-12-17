@@ -335,11 +335,13 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
             const e = toMins(end);
             return s !== null && e !== null && nowMins >= s && nowMins <= e;
           };
-          if (!inWindow(policy.lunchBreakStart, policy.lunchBreakEnd) && !inWindow(policy.teaBreakStart, policy.teaBreakEnd)) {
-            throw new PunchError(
-              409,
-              `Breaks are only allowed during lunch (${fmt12(toMins(policy.lunchBreakStart)!)}–${fmt12(toMins(policy.lunchBreakEnd)!)}) or tea (${fmt12(toMins(policy.teaBreakStart)!)}–${fmt12(toMins(policy.teaBreakEnd)!)}).`
-            );
+          // One window per allowed break (1 break = lunch only, 2 = lunch + tea, 3+ = extra windows)
+          const windows = policy.breakWindows.filter((w) => toMins(w.start) !== null && toMins(w.end) !== null);
+          if (windows.length > 0 && !windows.some((w) => inWindow(w.start, w.end))) {
+            const list = windows
+              .map((w) => `${w.label.replace(/ Break$/, '').toLowerCase()} (${fmt12(toMins(w.start)!)}–${fmt12(toMins(w.end)!)})`)
+              .join(', ');
+            throw new PunchError(409, `Breaks are only allowed during: ${list}.`);
           }
         }
         mode = state.mode;

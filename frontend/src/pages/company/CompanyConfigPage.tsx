@@ -44,6 +44,7 @@ import { useCompanyBrand } from '../../hooks/useCompanyBrand';
 import { usePendingApprovalsCount } from '../../hooks/usePendingApprovalsCount';
 import { ProfileMenu } from '../../components/common/ProfileMenu';
 import { isValidEmail, isValidPersonName, isValidPhone, sanitizePhoneInput, suggestEmailCorrection } from '../../utils/validation';
+import { activeBreakWindows, normalizeExtraBreakWindows } from '../../utils/breakWindows';
 
 interface CompanyConfigPageProps {
   authenticatedEmployee: AuthenticatedEmployee;
@@ -234,6 +235,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   lunchBreakEnd: tierToSave.lunchBreakEnd,
                   teaBreakStart: tierToSave.teaBreakStart,
                   teaBreakEnd: tierToSave.teaBreakEnd,
+                  extraBreakWindows: tierToSave.extraBreakWindows,
                 }
           )
         );
@@ -1396,7 +1398,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       <div>
                         <span className="font-bold">Flexible Breaks Policy:</span>
                         <p className="mt-0.5">
-                          Employees can take breaks flexibly at any time during their shift within the total daily limit ({activeTierData.maxBreaksPerDay ?? 2} breaks, max {activeTierData.maxBreakMinutesTotal ?? 60}m total). Configured lunch and tea windows below act as flexible recommended guidelines.
+                          Employees can take breaks flexibly at any time during their shift within the total daily limit ({activeTierData.maxBreaksPerDay ?? 2} breaks, max {activeTierData.maxBreakMinutesTotal ?? 60}m total). The break windows below act as recommended guidelines.
                         </p>
                       </div>
                     </div>
@@ -1406,7 +1408,9 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       <div>
                         <span className="font-bold">Fixed Scheduled Windows:</span>
                         <p className="mt-0.5">
-                          Breaks are scheduled during the designated Lunch and Tea time slots below.
+                          {(activeTierData.maxBreaksPerDay ?? 2) <= 1
+                            ? 'The single break is allowed only during the Lunch window below.'
+                            : 'Each break must start inside one of the designated windows below — one window per allowed break.'}
                         </p>
                       </div>
                     </div>
@@ -1445,75 +1449,66 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Lunch Break Window */}
-                  <div className="bg-amber-50/70 p-3 rounded-xl border border-amber-200/80">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-bold text-amber-900 flex items-center gap-1">
-                        <span><StatusIcon name="lunch" /> Lunch Break</span>
-                      </label>
-                      <span className="text-[10px] font-mono font-bold text-amber-800">
-                        {format12Hour(activeTierData.lunchBreakStart || '13:30')} – {format12Hour(activeTierData.lunchBreakEnd || '14:15')}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="text-[9px] text-amber-800/80 block">Start</span>
-                        <input
-                          type="time"
-                          value={activeTierData.lunchBreakStart || '13:30'}
-                          onChange={(e) => setActiveTierData({ ...activeTierData, lunchBreakStart: e.target.value })}
-                          className="w-full text-xs bg-white border border-amber-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                        />
+                  {/* One window per allowed break: 1 = Lunch, 2 = Tea, 3+ = extra breaks */}
+                  {activeBreakWindows(activeTierData).map((w, idx) => {
+                    const style =
+                      idx === 0
+                        ? { box: 'bg-amber-50/70 border-amber-200/80', title: 'text-amber-900', time: 'text-amber-800', sub: 'text-amber-800/80', input: 'border-amber-200 focus:ring-amber-500', hint: 'text-amber-700/70' }
+                        : idx === 1
+                        ? { box: 'bg-orange-50/70 border-orange-200/80', title: 'text-orange-900', time: 'text-orange-800', sub: 'text-orange-800/80', input: 'border-orange-200 focus:ring-orange-500', hint: 'text-orange-700/70' }
+                        : { box: 'bg-sky-50/70 border-sky-200/80', title: 'text-sky-900', time: 'text-sky-800', sub: 'text-sky-800/80', input: 'border-sky-200 focus:ring-sky-500', hint: 'text-sky-700/70' };
+                    const setWindow = (field: 'start' | 'end', value: string) => {
+                      if (idx === 0) {
+                        setActiveTierData({ ...activeTierData, [field === 'start' ? 'lunchBreakStart' : 'lunchBreakEnd']: value });
+                      } else if (idx === 1) {
+                        setActiveTierData({ ...activeTierData, [field === 'start' ? 'teaBreakStart' : 'teaBreakEnd']: value });
+                      } else {
+                        const extras = normalizeExtraBreakWindows(activeTierData.extraBreakWindows);
+                        extras[idx - 2] = { ...extras[idx - 2], [field]: value };
+                        setActiveTierData({ ...activeTierData, extraBreakWindows: extras });
+                      }
+                    };
+                    return (
+                      <div key={w.label} className={`p-3 rounded-xl border ${style.box}`}>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className={`text-[11px] font-bold flex items-center gap-1 ${style.title}`}>
+                            <span>
+                              {idx === 0 ? <StatusIcon name="lunch" /> : idx === 1 ? <StatusIcon name="tea" /> : <Coffee className="w-3 h-3 inline" />}{' '}
+                              {idx === 1 ? 'Tea / Short Break' : w.label}
+                            </span>
+                          </label>
+                          <span className={`text-[10px] font-mono font-bold ${style.time}`}>
+                            {format12Hour(w.start)} – {format12Hour(w.end)}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <span className={`text-[9px] block ${style.sub}`}>Start</span>
+                            <input
+                              type="time"
+                              value={w.start}
+                              onChange={(e) => setWindow('start', e.target.value)}
+                              className={`w-full text-xs bg-white border rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 ${style.input}`}
+                            />
+                          </div>
+                          <div>
+                            <span className={`text-[9px] block ${style.sub}`}>End</span>
+                            <input
+                              type="time"
+                              value={w.end}
+                              onChange={(e) => setWindow('end', e.target.value)}
+                              className={`w-full text-xs bg-white border rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 ${style.input}`}
+                            />
+                          </div>
+                        </div>
+                        {activeTierData.breakType !== 'FIXED' && (
+                          <span className={`text-[9px] block mt-1 ${style.hint}`}>
+                            {idx === 0 ? 'Suggested ~45m guideline' : idx === 1 ? 'Suggested ~15m guideline' : 'Suggested guideline'}
+                          </span>
+                        )}
                       </div>
-                      <div>
-                        <span className="text-[9px] text-amber-800/80 block">End</span>
-                        <input
-                          type="time"
-                          value={activeTierData.lunchBreakEnd || '14:15'}
-                          onChange={(e) => setActiveTierData({ ...activeTierData, lunchBreakEnd: e.target.value })}
-                          className="w-full text-xs bg-white border border-amber-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                        />
-                      </div>
-                    </div>
-                    {activeTierData.breakType !== 'FIXED' && (
-                      <span className="text-[9px] text-amber-700/70 block mt-1">Suggested ~45m guideline</span>
-                    )}
-                  </div>
-
-                  {/* Tea / Short Break Window */}
-                  <div className="bg-orange-50/70 p-3 rounded-xl border border-orange-200/80">
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-[11px] font-bold text-orange-900 flex items-center gap-1">
-                        <span><StatusIcon name="tea" /> Tea / Short Break</span>
-                      </label>
-                      <span className="text-[10px] font-mono font-bold text-orange-800">
-                        {format12Hour(activeTierData.teaBreakStart || '16:30')} – {format12Hour(activeTierData.teaBreakEnd || '16:45')}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <span className="text-[9px] text-orange-800/80 block">Start</span>
-                        <input
-                          type="time"
-                          value={activeTierData.teaBreakStart || '16:30'}
-                          onChange={(e) => setActiveTierData({ ...activeTierData, teaBreakStart: e.target.value })}
-                          className="w-full text-xs bg-white border border-orange-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-orange-500"
-                        />
-                      </div>
-                      <div>
-                        <span className="text-[9px] text-orange-800/80 block">End</span>
-                        <input
-                          type="time"
-                          value={activeTierData.teaBreakEnd || '16:45'}
-                          onChange={(e) => setActiveTierData({ ...activeTierData, teaBreakEnd: e.target.value })}
-                          className="w-full text-xs bg-white border border-orange-200 rounded-lg px-2 py-1 font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-orange-500"
-                        />
-                      </div>
-                    </div>
-                    {activeTierData.breakType !== 'FIXED' && (
-                      <span className="text-[9px] text-orange-700/70 block mt-1">Suggested ~15m guideline</span>
-                    )}
-                  </div>
+                    );
+                  })}
                 </div>
               </div>
 

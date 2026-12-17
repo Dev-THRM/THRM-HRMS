@@ -1795,6 +1795,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                                     (<StatusIcon name="tea" /> {today.totalBreakMinutes}m)
                                   </span>
                                 ) : null}
+                                {today.breakOverMinutes ? (
+                                  <span
+                                    className="ml-1 inline-flex items-center text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded-md"
+                                    title="Break time beyond the daily allowance"
+                                  >
+                                    Over break +{today.breakOverMinutes}m
+                                  </span>
+                                ) : null}
                               </span>
                               {today.outOfOfficeMinutes && today.outOfOfficeMinutes > 0 ? (
                                 <div className="text-[10px] text-slate-500 font-mono mt-0.5">
@@ -2501,12 +2509,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="col-span-2 pt-1.5 border-t border-slate-200/60">
                       <span className="text-slate-400 text-[10px] block mb-1">Company Break Windows & Policy</span>
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200">
-                          <StatusIcon name="lunch" /> Lunch: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15')}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-orange-800 bg-orange-50 px-2 py-0.5 rounded-md border border-orange-200">
-                          <StatusIcon name="tea" /> Tea: {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30')} – {format12Hour(selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45')}
-                        </span>
+                        {(selectedEmployee.todayAttendance.breakPolicy?.breakWindows ?? [
+                          { label: 'Lunch Break', start: selectedEmployee.todayAttendance.breakPolicy?.lunchBreakStart || '13:30', end: selectedEmployee.todayAttendance.breakPolicy?.lunchBreakEnd || '14:15' },
+                          { label: 'Tea Break', start: selectedEmployee.todayAttendance.breakPolicy?.teaBreakStart || '16:30', end: selectedEmployee.todayAttendance.breakPolicy?.teaBreakEnd || '16:45' },
+                        ]).map((w, idx) => (
+                          <span
+                            key={w.label}
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                              idx === 0
+                                ? 'text-amber-800 bg-amber-50 border-amber-200'
+                                : idx === 1
+                                ? 'text-orange-800 bg-orange-50 border-orange-200'
+                                : 'text-sky-800 bg-sky-50 border-sky-200'
+                            }`}
+                          >
+                            {idx === 0 ? <StatusIcon name="lunch" /> : idx === 1 ? <StatusIcon name="tea" /> : null}
+                            {idx === 0 ? 'Lunch' : idx === 1 ? 'Tea' : w.label}: {format12Hour(w.start)} – {format12Hour(w.end)}
+                          </span>
+                        ))}
                         <span className="text-[10px] text-slate-500 font-medium">
                           ({selectedEmployee.todayAttendance.breakPolicy?.maxBreaksPerDay ?? 2} breaks / {selectedEmployee.todayAttendance.breakPolicy?.maxBreakMinutesTotal ?? 60}m)
                         </span>
@@ -2565,6 +2585,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                       <span className="font-mono font-bold text-amber-700">
                         {selectedEmployee.todayAttendance.totalBreakMinutes || 0}m
                       </span>
+                      {selectedEmployee.todayAttendance.breakOverMinutes ? (
+                        <span className="block text-[10px] font-bold text-rose-700">
+                          Over the allowance by {selectedEmployee.todayAttendance.breakOverMinutes}m
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 

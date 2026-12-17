@@ -12,7 +12,7 @@ import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidC
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { nextEmployeeCode } from '../utils/employeeCode';
-import { shiftAwareDayRules } from '../utils/policy';
+import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, type BreakWindow } from '../utils/policy';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
@@ -104,19 +104,28 @@ function generateTempPassword(): string {
  * Lunch + tea windows must fit inside the daily break allowance (e.g. 45m lunch + 15m tea = 60m),
  * and each window must end after it starts. Returns an error message, or null when valid.
  */
-function breakWindowError(lunchStart: string, lunchEnd: string, teaStart: string, teaEnd: string, maxTotal: number): string | null {
+function breakWindowError(windows: BreakWindow[], maxTotal: number, breakType: string): string | null {
   const mins = (t: string) => {
     const [h, m] = String(t).split(':').map(Number);
     return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : NaN;
   };
-  const lunch = mins(lunchEnd) - mins(lunchStart);
-  const tea = mins(teaEnd) - mins(teaStart);
-  if (!(lunch > 0)) return 'Lunch break must end after it starts.';
-  if (!(tea > 0)) return 'Tea break must end after it starts.';
-  if (mins(teaStart) < mins(lunchEnd) && mins(lunchStart) < mins(teaEnd)) return 'Lunch and tea break windows must not overlap.';
+  for (const w of windows) {
+    if (!(mins(w.end) - mins(w.start) > 0)) return `${w.label} must end after it starts.`;
+  }
+  for (let i = 0; i < windows.length; i++) {
+    for (let j = i + 1; j < windows.length; j++) {
+      const a = windows[i];
+      const b = windows[j];
+      if (mins(a.start) < mins(b.end) && mins(b.start) < mins(a.end)) return `${a.label} and ${b.label} windows must not overlap.`;
+    }
+  }
+  // In Flexible mode the windows are only suggestions, so they need not fit inside the allowance
+  if (breakType !== 'FIXED') return null;
   const total = Number(maxTotal) || 60;
-  if (lunch + tea > total) {
-    return `Break windows add up to ${lunch + tea}m (lunch ${lunch}m + tea ${tea}m) but the allowance is ${total}m. Shorten a window or raise the allowance.`;
+  const sum = windows.reduce((acc, w) => acc + (mins(w.end) - mins(w.start)), 0);
+  if (sum > total) {
+    const parts = windows.map((w) => `${w.label.replace(/ Break$/, '').toLowerCase()} ${mins(w.end) - mins(w.start)}m`).join(' + ');
+    return `Break windows add up to ${sum}m (${parts}) but the allowance is ${total}m. Shorten a window or raise the allowance.`;
   }
   return null;
 }
@@ -611,7 +620,11 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
     const teaBreakEnd = data.teaBreakEnd ? `${data.teaBreakEnd}:00` : '16:45:00';
-    const windowError = breakWindowError(lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, maxBreakMinutesTotal);
+    const windowError = breakWindowError(
+      activeBreakWindows(Math.min(maxBreaksPerDay, 2), lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, []),
+      maxBreakMinutesTotal,
+      breakType
+    );
     if (windowError) {
       res.status(400).json({ success: false, message: windowError });
       return;
@@ -990,6 +1003,7 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
           lunchBreakEnd: r.lunch_break_end ? String(r.lunch_break_end).substring(0, 5) : '14:15',
           teaBreakStart: r.tea_break_start ? String(r.tea_break_start).substring(0, 5) : '16:30',
           teaBreakEnd: r.tea_break_end ? String(r.tea_break_end).substring(0, 5) : '16:45',
+          extraBreakWindows: parseExtraBreakWindows(r.extra_break_windows),
           casualLeaveQuota: Number(r.casual_leave_quota),
           sickLeaveQuota: Number(r.sick_leave_quota),
           paidLeaveQuota: Number(r.paid_leave_quota),
@@ -1032,7 +1046,19 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
     const lunchBreakEnd = data.lunchBreakEnd ? `${data.lunchBreakEnd}:00` : '14:15:00';
     const teaBreakStart = data.teaBreakStart ? `${data.teaBreakStart}:00` : '16:30:00';
     const teaBreakEnd = data.teaBreakEnd ? `${data.teaBreakEnd}:00` : '16:45:00';
-    const tierWindowError = breakWindowError(lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, Number(data.maxBreakMinutesTotal ?? 60));
+    const extraBreakWindows = parseExtraBreakWindows(data.extraBreakWindows);
+    const tierWindowError = breakWindowError(
+      activeBreakWindows(
+        Number(data.maxBreaksPerDay ?? 2),
+        lunchBreakStart.substring(0, 5),
+        lunchBreakEnd.substring(0, 5),
+        teaBreakStart.substring(0, 5),
+        teaBreakEnd.substring(0, 5),
+        extraBreakWindows
+      ),
+      Number(data.maxBreakMinutesTotal ?? 60),
+      breakType
+    );
     if (tierWindowError) {
       res.status(400).json({ success: false, message: tierWindowError });
       return;
@@ -1047,8 +1073,8 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
           max_devices_per_employee, allow_device_reset_by_employee,
           allow_wfh, max_wfh_days_monthly, require_wfh_approval,
           max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
-          casual_leave_quota, sick_leave_quota, paid_leave_quota
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          extra_break_windows, casual_leave_quota, sick_leave_quota, paid_leave_quota
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON DUPLICATE KEY UPDATE
           tier_name = VALUES(tier_name),
           description = VALUES(description),
@@ -1072,6 +1098,7 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
           lunch_break_end = VALUES(lunch_break_end),
           tea_break_start = VALUES(tea_break_start),
           tea_break_end = VALUES(tea_break_end),
+          extra_break_windows = VALUES(extra_break_windows),
           casual_leave_quota = VALUES(casual_leave_quota),
           sick_leave_quota = VALUES(sick_leave_quota),
           paid_leave_quota = VALUES(paid_leave_quota)`,
@@ -1101,6 +1128,7 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
           lunchBreakEnd,
           teaBreakStart,
           teaBreakEnd,
+          JSON.stringify(extraBreakWindows),
           data.casualLeaveQuota ?? 8,
           data.sickLeaveQuota ?? 6,
           data.paidLeaveQuota ?? 12,
@@ -1187,6 +1215,7 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
         lunchBreakEnd: lunchBreakEnd.substring(0, 5),
         teaBreakStart: teaBreakStart.substring(0, 5),
         teaBreakEnd: teaBreakEnd.substring(0, 5),
+        extraBreakWindows,
         casualLeaveQuota: data.casualLeaveQuota ?? 8,
         sickLeaveQuota: data.sickLeaveQuota ?? 6,
         paidLeaveQuota: data.paidLeaveQuota ?? 12,
@@ -1510,6 +1539,15 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
           lunchBreakEnd,
           teaBreakStart,
           teaBreakEnd,
+          extraBreakWindows: parseExtraBreakWindows(tier?.extra_break_windows),
+          breakWindows: activeBreakWindows(
+            maxBreaksPerDay,
+            lunchBreakStart,
+            lunchBreakEnd,
+            teaBreakStart,
+            teaBreakEnd,
+            parseExtraBreakWindows(tier?.extra_break_windows)
+          ),
           casualLeaveQuota,
           sickLeaveQuota,
           paidLeaveQuota,
@@ -2225,6 +2263,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         let inOfficeMins = Number(todayRec?.in_office_minutes) || 0;
         let outOfOfficeMins = Number(todayRec?.out_of_office_minutes) || 0;
         let currentWorkMode = todayRec?.current_work_mode || (latestPunch?.work_mode === 'SHOOT' || latestPunch?.punch_type === 'SHOOT_START' ? 'SHOOT' : 'OFFICE');
+        // Break minutes taken on the viewed day, including a break still running (from punches below)
+        let breakMinsTaken = Number(todayRec?.total_break_minutes) || 0;
 
         // Reconstruct exact segment breakdown from punches if punches are present
         const empPunches = empPunchesMap[emp.id];
@@ -2232,6 +2272,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           const sorted = [...empPunches].sort((a, b) => new Date(a.punch_timestamp).getTime() - new Date(b.punch_timestamp).getTime());
           let calculatedInOffice = 0;
           let calculatedOutOfOffice = 0;
+          let calculatedBreak = 0;
           let mode = 'OFFICE';
           let segStartMins: number | null = null;
 
@@ -2253,6 +2294,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               } else if (mode === 'OFFICE' || mode === 'BREAK') {
                 // Break time counts toward total working hours
                 calculatedInOffice += diff;
+                if (mode === 'BREAK') calculatedBreak += diff;
               }
             }
 
@@ -2285,8 +2327,10 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               calculatedOutOfOffice += liveDiff;
             } else {
               calculatedInOffice += liveDiff;
+              if (mode === 'BREAK') calculatedBreak += liveDiff;
             }
           }
+          breakMinsTaken = Math.max(breakMinsTaken, calculatedBreak);
 
           // Live mode comes from the punches (the cached record column can lag behind approvals/edits)
           if (latestPunch?.punch_type !== 'OUT') {
@@ -2478,7 +2522,11 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             checkIn: checkInDisplay,
             checkOut: checkOutDisplay,
             totalWorkMinutes: totalActiveMinutes || todayRec?.total_work_minutes || 0,
-            totalBreakMinutes: todayRec?.total_break_minutes || 0,
+            totalBreakMinutes: breakMinsTaken,
+            // Minutes of break beyond the allowance (directors have no limit)
+            breakOverMinutes: isDirector
+              ? 0
+              : Math.max(0, breakMinsTaken - (Number(tier.max_break_minutes_total) || Number(companySetting?.max_break_minutes_total) || 60)),
             inOfficeMinutes: inOfficeMins,
             outOfOfficeMinutes: outOfOfficeMins,
             inOfficeHours: inOfficeHoursFormatted,
@@ -2498,6 +2546,14 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               lunchBreakEnd: tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : companySetting?.lunch_break_end ? String(companySetting.lunch_break_end).substring(0, 5) : '14:15',
               teaBreakStart: tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : companySetting?.tea_break_start ? String(companySetting.tea_break_start).substring(0, 5) : '16:30',
               teaBreakEnd: tier.tea_break_end ? String(tier.tea_break_end).substring(0, 5) : companySetting?.tea_break_end ? String(companySetting.tea_break_end).substring(0, 5) : '16:45',
+              breakWindows: activeBreakWindows(
+                Number(tier.max_breaks_per_day) || Number(companySetting?.max_breaks_per_day) || 2,
+                tier.lunch_break_start ? String(tier.lunch_break_start).substring(0, 5) : companySetting?.lunch_break_start ? String(companySetting.lunch_break_start).substring(0, 5) : '13:30',
+                tier.lunch_break_end ? String(tier.lunch_break_end).substring(0, 5) : companySetting?.lunch_break_end ? String(companySetting.lunch_break_end).substring(0, 5) : '14:15',
+                tier.tea_break_start ? String(tier.tea_break_start).substring(0, 5) : companySetting?.tea_break_start ? String(companySetting.tea_break_start).substring(0, 5) : '16:30',
+                tier.tea_break_end ? String(tier.tea_break_end).substring(0, 5) : companySetting?.tea_break_end ? String(companySetting.tea_break_end).substring(0, 5) : '16:45',
+                parseExtraBreakWindows(tier.extra_break_windows)
+              ),
             },
           },
           monthlyMetrics: {

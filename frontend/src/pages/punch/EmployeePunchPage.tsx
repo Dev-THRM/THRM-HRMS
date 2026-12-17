@@ -28,6 +28,7 @@ import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/Nav
 import { CorrectionRequestModal } from '../../components/attendance/CorrectionRequestModal';
 import { API_BASE } from '../../config/api';
 import { StatusIcon } from '../../components/common/StatusIcon';
+import { activeBreakWindows } from '../../utils/breakWindows';
 import { useCompanyBrand } from '../../hooks/useCompanyBrand';
 import { ProfileMenu } from '../../components/common/ProfileMenu';
 
@@ -56,6 +57,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     clockOutTime,
     elapsedSeconds,
     breakSeconds,
+    breaks,
     todayPunches,
     punchIn,
     punchOut,
@@ -133,6 +135,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     lunchBreakEnd?: string;
     teaBreakStart?: string;
     teaBreakEnd?: string;
+    /** Windows for breaks 3..6 */
+    extraBreakWindows?: { start: string; end: string }[];
     maxBreaksPerDay?: number;
     maxBreakMinutesTotal?: number;
     breakType?: 'FIXED' | 'FLEXIBLE';
@@ -914,6 +918,26 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
                       <span>On Break • Max {effectivePolicy?.maxBreakMinutesTotal ?? 60}m allowed</span>
                     </p>
+                    {(() => {
+                      // Today's earlier breaks plus the one running now, against the daily allowance
+                      if (isDirectorAdmin) return null;
+                      const allowedSec = (effectivePolicy?.maxBreakMinutesTotal ?? 60) * 60;
+                      const earlierSec = breaks.filter((b) => b.endTime).reduce((sum, b) => sum + (b.durationMinutes || 0) * 60, 0);
+                      const usedSec = earlierSec + breakSeconds;
+                      const leftSec = allowedSec - usedSec;
+                      if (leftSec >= 0) {
+                        return (
+                          <p className={`text-[11px] mt-1 font-medium ${leftSec <= 5 * 60 ? 'text-orange-600' : 'text-slate-500'}`}>
+                            {Math.ceil(leftSec / 60)} min of today's break allowance left
+                          </p>
+                        );
+                      }
+                      return (
+                        <p className="text-[11px] mt-1.5 font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1 inline-block">
+                          Over the break allowance by {Math.ceil(-leftSec / 60)} min — extra break time is not counted as working hours
+                        </p>
+                      );
+                    })()}
                   </div>
 
                   <button
@@ -1087,48 +1111,39 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 </span>
               </div>
 
-              {effectivePolicy?.breakType === 'FIXED' ? (
-                <div className="grid grid-cols-2 gap-2 pt-1">
-                  <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block"><StatusIcon name="lunch" /> Lunch Break</span>
-                    <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                      {format12Hour(effectivePolicy?.lunchBreakStart || '13:30')} – {format12Hour(effectivePolicy?.lunchBreakEnd || '14:15')}
-                    </span>
-                    <span className="text-[9px] text-amber-700/80">Designated Window</span>
-                  </div>
-
-                  <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                    <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block"><StatusIcon name="tea" /> Tea / Short Break</span>
-                    <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                      {format12Hour(effectivePolicy?.teaBreakStart || '16:30')} – {format12Hour(effectivePolicy?.teaBreakEnd || '16:45')}
-                    </span>
-                    <span className="text-[9px] text-orange-700/80">Designated Window</span>
-                  </div>
+              {/* One card per allowed break: 1 = Lunch, 2 = Tea, 3+ = extra breaks */}
+              <div className="space-y-2 pt-1">
+                <div className="grid grid-cols-2 gap-2">
+                  {activeBreakWindows(effectivePolicy || {}).map((w, idx) => {
+                    const isFixed = effectivePolicy?.breakType === 'FIXED';
+                    const tone =
+                      idx === 0
+                        ? { box: 'bg-amber-50/60 border-amber-200/70', title: 'text-amber-800', sub: 'text-amber-700/80' }
+                        : idx === 1
+                        ? { box: 'bg-orange-50/60 border-orange-200/70', title: 'text-orange-800', sub: 'text-orange-700/80' }
+                        : { box: 'bg-sky-50/60 border-sky-200/70', title: 'text-sky-800', sub: 'text-sky-700/80' };
+                    return (
+                      <div key={w.label} className={`border rounded-2xl p-2.5 ${tone.box}`}>
+                        <span className={`text-[10px] font-bold uppercase tracking-wider block ${tone.title}`}>
+                          {idx === 0 ? <StatusIcon name="lunch" /> : idx === 1 ? <StatusIcon name="tea" /> : <Coffee className="w-3 h-3 inline" />}{' '}
+                          {idx === 1 ? (isFixed ? 'Tea / Short Break' : 'Tea / Coffee') : w.label}
+                        </span>
+                        <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
+                          {isFixed ? `${format12Hour(w.start)} – ${format12Hour(w.end)}` : 'Flexible'}
+                        </span>
+                        <span className={`text-[9px] ${tone.sub}`}>
+                          {isFixed ? 'Designated Window' : idx === 0 ? 'Suggested ~45 mins' : idx === 1 ? 'Suggested ~15 mins' : 'Short break'}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
-              ) : (
-                <div className="space-y-2 pt-1">
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="bg-amber-50/60 border border-amber-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-amber-800 uppercase tracking-wider block"><StatusIcon name="lunch" /> Lunch Break</span>
-                      <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                        Flexible
-                      </span>
-                      <span className="text-[9px] text-amber-700/80">Suggested ~45 mins</span>
-                    </div>
-
-                    <div className="bg-orange-50/60 border border-orange-200/70 rounded-2xl p-2.5">
-                      <span className="text-[10px] font-bold text-orange-800 uppercase tracking-wider block"><StatusIcon name="tea" /> Tea / Coffee</span>
-                      <span className="text-xs font-extrabold text-slate-900 font-mono mt-0.5 block">
-                        Flexible
-                      </span>
-                      <span className="text-[9px] text-orange-700/80">Suggested ~15 mins</span>
-                    </div>
-                  </div>
+                {effectivePolicy?.breakType !== 'FIXED' && (
                   <p className="text-[10px] text-slate-400 text-center">
                     Take breaks flexibly at your convenience within daily shift limits.
                   </p>
-                </div>
-              )}
+                )}
+              </div>
             </div>
 
             {/* Today's Punches Card */}

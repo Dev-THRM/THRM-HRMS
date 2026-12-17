@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS `company_policy_tiers` (
   `lunch_break_end` TIME DEFAULT '14:15:00',
   `tea_break_start` TIME DEFAULT '16:30:00',
   `tea_break_end` TIME DEFAULT '16:45:00',
+  `extra_break_windows` TEXT NULL,
   `casual_leave_quota` INT DEFAULT 8,
   `sick_leave_quota` INT DEFAULT 6,
   `paid_leave_quota` INT DEFAULT 12,

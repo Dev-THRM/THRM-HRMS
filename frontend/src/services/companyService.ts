@@ -85,6 +85,8 @@ export interface EmployeeRosterItem {
     checkOut: string | null;
     totalWorkMinutes: number;
     totalBreakMinutes?: number;
+    /** Break minutes beyond the allowance today (0 when within it) */
+    breakOverMinutes?: number;
     inOfficeMinutes?: number;
     outOfOfficeMinutes?: number;
     inOfficeHours?: string;
@@ -104,6 +106,7 @@ export interface EmployeeRosterItem {
       lunchBreakEnd: string;
       teaBreakStart: string;
       teaBreakEnd: string;
+      breakWindows?: { label: string; start: string; end: string }[];
     };
   };
   monthlyMetrics: {
@@ -270,6 +273,10 @@ export interface PolicyTier {
   lunchBreakEnd?: string;
   teaBreakStart?: string;
   teaBreakEnd?: string;
+  /** Windows for breaks 3..6 */
+  extraBreakWindows?: { start: string; end: string }[];
+  /** Windows that apply, one per allowed break (effective policy only) */
+  breakWindows?: { label: string; start: string; end: string }[];
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;

@@ -23,6 +23,10 @@ export interface EffectivePolicySettings {
   lunchBreakEnd: string;
   teaBreakStart: string;
   teaBreakEnd: string;
+  /** Windows for breaks 3..6 (break 1 = lunch, break 2 = tea) */
+  extraBreakWindows: BreakWindowTime[];
+  /** The windows that apply, one per allowed break (lunch, tea, then the extras) */
+  breakWindows: BreakWindow[];
   /** FIXED = strict timings (late arrival applies, also on WFH days); FLEXIBLE = self-paced */
   shiftType: 'FIXED' | 'FLEXIBLE';
   /** HH:mm */
@@ -46,6 +50,62 @@ export interface EffectivePolicySettings {
 /** Policy tier for employees who only work from home. */
 export const REMOTE_TIER_CODE = 'REMOTE';
 
+export interface BreakWindowTime {
+  start: string;
+  end: string;
+}
+export interface BreakWindow extends BreakWindowTime {
+  label: string;
+}
+
+export const MAX_BREAK_WINDOWS = 6;
+/** Defaults for breaks 3..6 until a company sets them */
+export const DEFAULT_EXTRA_BREAK_WINDOWS: BreakWindowTime[] = [
+  { start: '11:30', end: '11:40' },
+  { start: '17:30', end: '17:40' },
+  { start: '12:30', end: '12:40' },
+  { start: '15:30', end: '15:40' },
+];
+
+const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d/;
+
+/** Reads stored extra_break_windows JSON (or an array from a request) as the windows for breaks 3..6. */
+export function parseExtraBreakWindows(raw: unknown): BreakWindowTime[] {
+  let list: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = null;
+    }
+  }
+  const arr: any[] = Array.isArray(list) ? list : [];
+  return DEFAULT_EXTRA_BREAK_WINDOWS.map((def, i) => {
+    const w = arr[i];
+    const start = w && typeof w.start === 'string' && HHMM_RE.test(w.start) ? w.start.substring(0, 5) : def.start;
+    const end = w && typeof w.end === 'string' && HHMM_RE.test(w.end) ? w.end.substring(0, 5) : def.end;
+    return { start, end };
+  });
+}
+
+/** One window per allowed break: 1 = Lunch, 2 = Tea, 3+ = the extra windows. */
+export function activeBreakWindows(
+  maxBreaksPerDay: number,
+  lunchStart: string,
+  lunchEnd: string,
+  teaStart: string,
+  teaEnd: string,
+  extras: BreakWindowTime[]
+): BreakWindow[] {
+  const count = Math.min(MAX_BREAK_WINDOWS, Math.max(1, Math.floor(Number(maxBreaksPerDay) || 2)));
+  const all: BreakWindow[] = [
+    { label: 'Lunch Break', start: lunchStart, end: lunchEnd },
+    { label: 'Tea Break', start: teaStart, end: teaEnd },
+    ...extras.map((w, i) => ({ label: `Break ${i + 3}`, start: w.start, end: w.end })),
+  ];
+  return all.slice(0, count);
+}
+
 const DEFAULT_POLICY: EffectivePolicySettings = {
   companyId: 'default',
   tierCode: 'FULL_TIME',
@@ -67,6 +127,11 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   lunchBreakEnd: '14:15',
   teaBreakStart: '16:30',
   teaBreakEnd: '16:45',
+  extraBreakWindows: DEFAULT_EXTRA_BREAK_WINDOWS,
+  breakWindows: [
+    { label: 'Lunch Break', start: '13:30', end: '14:15' },
+    { label: 'Tea Break', start: '16:30', end: '16:45' },
+  ],
   shiftType: 'FIXED',
   shiftStart: '10:30',
   shiftEnd: '19:00',
@@ -191,6 +256,14 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     num(t.min_half_day_hours) ?? num(s.min_half_day_hours) ?? DEFAULT_POLICY.minHalfDayHours
   );
 
+  const maxBreaksPerDay =
+    settingsBreaks && settingsBreaks > 0 ? settingsBreaks : !isStaleDefault && rawTierBreaks ? rawTierBreaks : DEFAULT_POLICY.maxBreaksPerDay;
+  const lunchBreakStart = hhmm(t.lunch_break_start) || hhmm(s.lunch_break_start) || DEFAULT_POLICY.lunchBreakStart;
+  const lunchBreakEnd = hhmm(t.lunch_break_end) || hhmm(s.lunch_break_end) || DEFAULT_POLICY.lunchBreakEnd;
+  const teaBreakStart = hhmm(t.tea_break_start) || hhmm(s.tea_break_start) || DEFAULT_POLICY.teaBreakStart;
+  const teaBreakEnd = hhmm(t.tea_break_end) || hhmm(s.tea_break_end) || DEFAULT_POLICY.teaBreakEnd;
+  const extraBreakWindows = parseExtraBreakWindows(t.extra_break_windows);
+
   return {
     companyId,
     tierCode,
@@ -210,15 +283,16 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
         : bool(t.require_wfh_approval) ?? bool(s.require_wfh_approval) ?? true,
     // Remote employees have no monthly WFH cap
     maxWfhDaysMonthly: wfhOnly ? 31 : num(t.max_wfh_days_monthly) ?? num(s.max_wfh_days_monthly) ?? DEFAULT_POLICY.maxWfhDaysMonthly,
-    maxBreaksPerDay:
-      settingsBreaks && settingsBreaks > 0 ? settingsBreaks : !isStaleDefault && rawTierBreaks ? rawTierBreaks : DEFAULT_POLICY.maxBreaksPerDay,
+    maxBreaksPerDay,
     maxBreakMinutesTotal:
       settingsBreakMins && settingsBreakMins > 0 ? settingsBreakMins : !isStaleDefault && rawTierMins ? rawTierMins : DEFAULT_POLICY.maxBreakMinutesTotal,
     breakType: (t.break_type || s.break_type) === 'FIXED' ? 'FIXED' : 'FLEXIBLE',
-    lunchBreakStart: hhmm(t.lunch_break_start) || hhmm(s.lunch_break_start) || DEFAULT_POLICY.lunchBreakStart,
-    lunchBreakEnd: hhmm(t.lunch_break_end) || hhmm(s.lunch_break_end) || DEFAULT_POLICY.lunchBreakEnd,
-    teaBreakStart: hhmm(t.tea_break_start) || hhmm(s.tea_break_start) || DEFAULT_POLICY.teaBreakStart,
-    teaBreakEnd: hhmm(t.tea_break_end) || hhmm(s.tea_break_end) || DEFAULT_POLICY.teaBreakEnd,
+    lunchBreakStart,
+    lunchBreakEnd,
+    teaBreakStart,
+    teaBreakEnd,
+    extraBreakWindows,
+    breakWindows: activeBreakWindows(maxBreaksPerDay, lunchBreakStart, lunchBreakEnd, teaBreakStart, teaBreakEnd, extraBreakWindows),
     shiftType: t.shift_type === 'FLEXIBLE' ? 'FLEXIBLE' : 'FIXED',
     shiftStart,
     shiftEnd,
