@@ -237,7 +237,8 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   if (!getDbStatus() || !employeeId) return { ...DEFAULT_POLICY };
 
   const [empRows]: any = await pool.query(
-    'SELECT id, company_id, policy_tier_code, designation, role, shift_start, shift_end, shift_custom FROM employees WHERE id = ? LIMIT 1',
+    // SELECT * so login/punch keep working even before the shift_custom column exists (treated as 0 = follows tier)
+    'SELECT * FROM employees WHERE id = ? LIMIT 1',
     [employeeId]
   );
   if (!empRows || empRows.length === 0) return { ...DEFAULT_POLICY };

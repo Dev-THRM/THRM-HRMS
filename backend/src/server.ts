@@ -145,10 +145,14 @@ app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
   });
 });
 
-// Start Server
-app.listen(PORT, async () => {
-  console.log(`🚀 [Server] Running on http://localhost:${PORT}`);
-  console.log(`🛡️ [Security] Configurable Device Policy & GPS Geofence: ACTIVE`);
-  await testDbConnection();
-});
+// Start Server: connect and run the schema auto-migrations first, so no request is served
+// before new columns exist (the server still starts if the database is unreachable)
+testDbConnection()
+  .catch(() => false)
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`🚀 [Server] Running on http://localhost:${PORT}`);
+      console.log(`🛡️ [Security] Configurable Device Policy & GPS Geofence: ACTIVE`);
+    });
+  });
 
