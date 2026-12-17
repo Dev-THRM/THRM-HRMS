@@ -37,7 +37,7 @@ import {
 } from '../../services/companyService';
 import { getCurrentGpsPosition } from '../../services/geoService';
 import type { AuthenticatedEmployee } from '../../services/authService';
-import { format12Hour } from '../../utils/timeUtils';
+import { format12Hour, normalizeShiftEnd } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { StatusIcon } from '../../components/common/StatusIcon';
 import { useCompanyBrand } from '../../hooks/useCompanyBrand';
@@ -211,11 +211,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
     // Normalize shift times if user typed PM in 12h format (e.g. 07:00 -> 19:00)
     const tierToSave = { ...activeTierData };
     if (tierToSave.shiftEndTime && tierToSave.shiftStartTime) {
-      const startH = parseInt(tierToSave.shiftStartTime.split(':')[0], 10);
-      const endH = parseInt(tierToSave.shiftEndTime.split(':')[0], 10);
-      if (endH < 12 && startH >= 8) {
-        tierToSave.shiftEndTime = `${String(endH + 12).padStart(2, '0')}:${tierToSave.shiftEndTime.split(':')[1]}`;
-      }
+      tierToSave.shiftEndTime = normalizeShiftEnd(tierToSave.shiftStartTime, tierToSave.shiftEndTime);
     }
 
     setIsSaving(true);
@@ -252,6 +248,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
             teaBreakEnd: tierToSave.teaBreakEnd,
           })
           .catch(() => {});
+        reloadEmployees();
         showToast(`Policy for "${res.tier.tierName}" saved successfully!`);
       } else {
         showToast(res.message || 'Failed to save policy tier.', 'error');
@@ -266,12 +263,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   // Helper to get exact configured timings for any policy tier
   const getTierTiming = (tierCode: string) => {
     const t = policyTiers.find((p) => p.tierCode === tierCode);
-    let start = t?.shiftStartTime || (tierCode === 'INTERN' ? '11:00' : '10:30');
-    let end = t?.shiftEndTime || (tierCode === 'INTERN' ? '19:30' : '19:00');
-    if (end && parseInt(end.split(':')[0], 10) < 12 && parseInt(start.split(':')[0], 10) >= 8) {
-      const h = parseInt(end.split(':')[0], 10);
-      end = `${String(h + 12).padStart(2, '0')}:${end.split(':')[1]}`;
-    }
+    const start = t?.shiftStartTime || '10:30';
+    const end = normalizeShiftEnd(start, t?.shiftEndTime || '19:00');
     return { start, end };
   };
 
@@ -317,13 +310,27 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   };
 
   // Assign policy or custom timings to an employee
+  // Reload the roster from the server: it decides which shift applies (custom or tier)
+  const reloadEmployees = () => {
+    companyService
+      .getCompanyEmployees(companyId)
+      .then((r) => {
+        if (r.success && r.employees) setEmployees(r.employees);
+      })
+      .catch(() => {});
+  };
+
   const handleSaveEmployeePolicy = async (empId: string) => {
     setIsSaving(true);
     try {
+      const tierTiming = getTierTiming(empPolicyDraft.policyTierCode);
+      const shiftEnd = normalizeShiftEnd(empPolicyDraft.shiftStart, empPolicyDraft.shiftEnd);
+      const followsTier = empPolicyDraft.shiftStart === tierTiming.start && shiftEnd === tierTiming.end;
       const res = await companyService.updateEmployeePolicy(empId, {
         policyTierCode: empPolicyDraft.policyTierCode,
         shiftStart: empPolicyDraft.shiftStart,
-        shiftEnd: empPolicyDraft.shiftEnd,
+        shiftEnd,
+        useTierShift: followsTier,
       });
 
       if (res.success) {
@@ -334,11 +341,13 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   ...emp,
                   policyTierCode: empPolicyDraft.policyTierCode,
                   shiftStart: empPolicyDraft.shiftStart,
-                  shiftEnd: empPolicyDraft.shiftEnd,
+                  shiftEnd,
+                  customShift: !followsTier,
                 }
               : emp
           )
         );
+        reloadEmployees();
         setEditingEmployeeId(null);
         showToast('Employee policy updated successfully!');
       } else {
@@ -432,8 +441,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           department: 'Engineering',
           designation: 'Software Engineer',
           policyTierCode: 'FULL_TIME',
-          shiftStart: '09:30',
-          shiftEnd: '18:30',
+          shiftStart: getTierTiming('FULL_TIME').start,
+          shiftEnd: getTierTiming('FULL_TIME').end,
           initialPassword: 'Welcome@123',
         });
       } else {
@@ -524,7 +533,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   const handleCopyCredentials = () => {
     if (!newlyOnboarded) return;
     const phoneLine = newlyOnboarded.phone ? `\nPhone: ${newlyOnboarded.phone}` : '\nPhone: Not provided';
-    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}${phoneLine}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${newlyOnboarded.shiftStart || '09:30'} - ${newlyOnboarded.shiftEnd || '18:30'}${newlyOnboarded.changePasswordUrl ? `\nChange Password Link: ${newlyOnboarded.changePasswordUrl}` : ''}\nLogin at: ${window.location.origin}`;
+    const credText = `THRM HRMS Login Credentials\nEmployee: ${newlyOnboarded.name} (${newlyOnboarded.designation})\nEmployee Code: ${newlyOnboarded.employeeCode}\nEmail: ${newlyOnboarded.email}${phoneLine}\nTemporary Password: ${newlyOnboarded.initialPassword}\nPolicy Tier: ${newlyOnboarded.policyTierCode}\nShift Timings: ${format12Hour(newlyOnboarded.shiftStart)} - ${format12Hour(newlyOnboarded.shiftEnd)}${newlyOnboarded.changePasswordUrl ? `\nChange Password Link: ${newlyOnboarded.changePasswordUrl}` : ''}\nLogin at: ${window.location.origin}`;
     navigator.clipboard.writeText(credText);
     setCopiedKey(true);
     setTimeout(() => setCopiedKey(false), 2500);
@@ -1619,7 +1628,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                             {isEditing ? (
                               <select
                                 value={empPolicyDraft.policyTierCode}
-                                onChange={(e) => setEmpPolicyDraft({ ...empPolicyDraft, policyTierCode: e.target.value })}
+                                onChange={(e) => {
+                                  const timing = getTierTiming(e.target.value);
+                                  setEmpPolicyDraft({ policyTierCode: e.target.value, shiftStart: timing.start, shiftEnd: timing.end });
+                                }}
                                 className="text-xs bg-white border border-teal-500 rounded-lg px-2 py-1 text-slate-900 focus:outline-none cursor-pointer"
                               >
                                 <option value="FULL_TIME">Regular Full-Time</option>
@@ -1669,11 +1681,27 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                   onChange={(e) => setEmpPolicyDraft({ ...empPolicyDraft, shiftEnd: e.target.value })}
                                   className="text-[11px] bg-white border border-slate-300 rounded px-1.5 py-0.5"
                                 />
+                                <button
+                                  type="button"
+                                  title="Follow the tier's shift timings (also when the tier changes later)"
+                                  onClick={() => {
+                                    const timing = getTierTiming(empPolicyDraft.policyTierCode);
+                                    setEmpPolicyDraft({ ...empPolicyDraft, shiftStart: timing.start, shiftEnd: timing.end });
+                                  }}
+                                  className="ml-1 font-sans text-[10px] font-semibold text-teal-700 hover:underline cursor-pointer whitespace-nowrap"
+                                >
+                                  Use tier timings
+                                </button>
                               </div>
                             ) : (
-                              <span className="font-mono text-slate-600 text-[11px]">
-                                {emp.shiftStart || '09:30'} – {emp.shiftEnd || '18:30'} ({getShiftDurationHours(emp.shiftStart, emp.shiftEnd)})
-                              </span>
+                              <div>
+                                <span className="font-mono text-slate-600 text-[11px]">
+                                  {format12Hour(emp.shiftStart)} – {format12Hour(emp.shiftEnd)} ({getShiftDurationHours(emp.shiftStart, emp.shiftEnd)})
+                                </span>
+                                <div className={`text-[10px] font-semibold ${emp.customShift ? 'text-amber-700' : 'text-slate-400'}`}>
+                                  {emp.customShift ? 'Custom timings' : 'Follows tier timings'}
+                                </div>
+                              </div>
                             )}
                           </td>
 
@@ -1736,8 +1764,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                     setEditingEmployeeId(emp.id);
                                     setEmpPolicyDraft({
                                       policyTierCode: emp.policyTierCode || 'FULL_TIME',
-                                      shiftStart: emp.shiftStart || '09:30',
-                                      shiftEnd: emp.shiftEnd || '18:30',
+                                      shiftStart: emp.shiftStart || getTierTiming(emp.policyTierCode || 'FULL_TIME').start,
+                                      shiftEnd: emp.shiftEnd || getTierTiming(emp.policyTierCode || 'FULL_TIME').end,
                                     });
                                   }}
                                   className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 font-medium text-[11px] hover:bg-slate-50 cursor-pointer"
@@ -1852,7 +1880,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       <div className="col-span-2">
                         <span className="text-[10px] text-slate-400 block">Shift Timing</span>
                         <span className="font-mono text-slate-700 text-[11px]">
-                          {newlyOnboarded.shiftStart || '09:30'} – {newlyOnboarded.shiftEnd || '18:30'}
+                          {format12Hour(newlyOnboarded.shiftStart)} – {format12Hour(newlyOnboarded.shiftEnd)}
                         </span>
                       </div>
                     </div>

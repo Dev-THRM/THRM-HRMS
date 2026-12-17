@@ -191,15 +191,53 @@ const hhmm = (v: any): string | null => (v ? String(v).substring(0, 5) : null);
 const num = (v: any): number | null => (v !== null && v !== undefined && v !== '' && !isNaN(Number(v)) ? Number(v) : null);
 const bool = (v: any): boolean | null => (v === null || v === undefined ? null : Boolean(Number(v)));
 
+export const DEFAULT_SHIFT_START = '10:30';
+export const DEFAULT_SHIFT_END = '19:00';
+
+/**
+ * Repairs an end time that was typed in 12-hour form: a morning shift "ending" at or before it
+ * starts (10:00 → 07:00) means 7 PM. Real overnight shifts start in the afternoon/evening and are kept.
+ */
+export function normalizeShiftEnd(start: string, end: string): string {
+  const s = toMinutes(start);
+  const e = toMinutes(end);
+  if (s === null || e === null) return end;
+  if (s < 12 * 60 && e <= s && e + 12 * 60 > s) {
+    const h = Math.floor(e / 60) + 12;
+    return `${String(h).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`;
+  }
+  return end;
+}
+
+/**
+ * The one rule for an employee's shift, used by every screen and calculation:
+ * the employee's own timings only when they were set as custom timings, otherwise the
+ * policy tier's timings, then company settings, then the default.
+ */
+export function resolveShift(
+  emp: { shift_start?: any; shift_end?: any; shift_custom?: any } | null | undefined,
+  tier: { shift_start_time?: any; shift_end_time?: any } | null | undefined,
+  settings?: { shift_start_time?: any; shift_end_time?: any } | null
+): { start: string; end: string; custom: boolean } {
+  const custom = Boolean(Number(emp?.shift_custom)) && !!hhmm(emp?.shift_start) && !!hhmm(emp?.shift_end);
+  const start = custom
+    ? hhmm(emp!.shift_start)!
+    : hhmm(tier?.shift_start_time) || hhmm(settings?.shift_start_time) || DEFAULT_SHIFT_START;
+  const rawEnd = custom
+    ? hhmm(emp!.shift_end)!
+    : hhmm(tier?.shift_end_time) || hhmm(settings?.shift_end_time) || DEFAULT_SHIFT_END;
+  return { start, end: normalizeShiftEnd(start, rawEnd), custom };
+}
+
 /**
  * Resolves the effective attendance policy for an employee.
- * Precedence: employee override (shift times) → company-specific policy tier → company settings → defaults.
+ * Precedence: employee custom shift (when set as custom) → company-specific policy tier → company settings → defaults.
  */
 export async function getEmployeePolicySettings(employeeId: string): Promise<EffectivePolicySettings> {
   if (!getDbStatus() || !employeeId) return { ...DEFAULT_POLICY };
 
   const [empRows]: any = await pool.query(
-    'SELECT id, company_id, policy_tier_code, designation, role, shift_start, shift_end FROM employees WHERE id = ? LIMIT 1',
+    'SELECT id, company_id, policy_tier_code, designation, role, shift_start, shift_end, shift_custom FROM employees WHERE id = ? LIMIT 1',
     [employeeId]
   );
   if (!empRows || empRows.length === 0) return { ...DEFAULT_POLICY };
@@ -247,8 +285,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   const settingsBreaks = num(s.max_breaks_per_day);
   const settingsBreakMins = num(s.max_break_minutes_total);
 
-  const shiftStart = hhmm(emp.shift_start) || hhmm(t.shift_start_time) || hhmm(s.shift_start_time) || DEFAULT_POLICY.shiftStart;
-  const shiftEnd = hhmm(emp.shift_end) || hhmm(t.shift_end_time) || hhmm(s.shift_end_time) || DEFAULT_POLICY.shiftEnd;
+  const { start: shiftStart, end: shiftEnd } = resolveShift(emp, t, s);
   const dayRules = shiftAwareDayRules(
     shiftStart,
     shiftEnd,

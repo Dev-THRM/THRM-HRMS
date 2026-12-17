@@ -12,7 +12,7 @@ import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidC
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { nextEmployeeCode } from '../utils/employeeCode';
-import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, type BreakWindow } from '../utils/policy';
+import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, resolveShift, type BreakWindow } from '../utils/policy';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
@@ -104,6 +104,29 @@ function generateTempPassword(): string {
  * Lunch + tea windows must fit inside the daily break allowance (e.g. 45m lunch + 15m tea = 60m),
  * and each window must end after it starts. Returns an error message, or null when valid.
  */
+/** A company's own tier rows by tier code (falling back to the 'default' company's rows). */
+async function loadTierShiftMap(companyId: string): Promise<Record<string, any>> {
+  const [rows]: any = await pool
+    .query(
+      `SELECT company_id, tier_code, shift_start_time, shift_end_time FROM company_policy_tiers
+       WHERE company_id = ? OR company_id = 'default'`,
+      [companyId]
+    )
+    .catch(() => [[]]);
+  const map: Record<string, any> = {};
+  for (const r of rows || []) {
+    if (!map[r.tier_code] || r.company_id === companyId) map[r.tier_code] = r;
+  }
+  return map;
+}
+
+/** True when the given HH:mm timings differ from the tier's own (so they are the employee's custom shift). */
+function differsFromTier(start: string, end: string, tier: any): boolean {
+  if (!tier) return true;
+  const t = resolveShift(null, tier);
+  return start.substring(0, 5) !== t.start || end.substring(0, 5) !== t.end;
+}
+
 function breakWindowError(windows: BreakWindow[], maxTotal: number, breakType: string): string | null {
   const mins = (t: string) => {
     const [h, m] = String(t).split(':').map(Number);
@@ -1245,7 +1268,7 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
                    ELSE 'FULL_TIME'
                  END
                ) as policy_tier_code,
-               shift_name, shift_start, shift_end, registered_device_id, registered_device_name
+               shift_name, shift_start, shift_end, shift_custom, registered_device_id, registered_device_name
         FROM employees
         WHERE company_id = ?
         ORDER BY name ASC
@@ -1253,6 +1276,7 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
 
       const [rows]: any = await pool.query(query, [companyId]);
       const deviceMap = await fetchCompanyDeviceMap(companyId);
+      const tierShifts = await loadTierShiftMap(companyId);
       res.json({
         success: true,
         employees: rows.map((e: any) => {
@@ -1268,8 +1292,11 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
             role: e.role,
             policyTierCode: e.policy_tier_code,
             shiftName: e.shift_name,
-            shiftStart: e.shift_start ? String(e.shift_start).substring(0, 5) : '09:30',
-            shiftEnd: e.shift_end ? String(e.shift_end).substring(0, 5) : '18:30',
+            // The shift that actually applies: custom timings, or the tier's
+            ...(() => {
+              const sh = resolveShift(e, tierShifts[e.policy_tier_code]);
+              return { shiftStart: sh.start, shiftEnd: sh.end, customShift: sh.custom };
+            })(),
             registeredDeviceId: devSummary.registeredDeviceId,
             registeredDeviceName: devSummary.registeredDeviceName,
             registeredDeviceCount: devSummary.registeredDeviceCount,
@@ -1294,11 +1321,21 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
 companyRouter.put('/employee-policy/:employeeId', requireAdmin, requireEmployeeAccess, async (req: Request, res: Response): Promise<void> => {
   try {
     const { employeeId } = req.params;
-    const { policyTierCode, shiftName, shiftStart, shiftEnd } = req.body;
+    const { policyTierCode, shiftName, shiftStart, shiftEnd, useTierShift } = req.body;
 
     if (getDbStatus()) {
-      const shiftStartTime = shiftStart ? `${shiftStart}:00` : null;
-      const shiftEndTime = shiftEnd ? `${shiftEnd}:00` : null;
+      const shiftStartTime = shiftStart ? `${String(shiftStart).substring(0, 5)}:00` : null;
+      const shiftEndTime = shiftEnd ? `${String(shiftEnd).substring(0, 5)}:00` : null;
+
+      // Timings equal to the tier's own are not custom, so the employee keeps following the tier
+      let shiftCustom: number | null = null;
+      if (useTierShift) {
+        shiftCustom = 0;
+      } else if (shiftStartTime && shiftEndTime) {
+        const [empCo]: any = await pool.query('SELECT company_id FROM employees WHERE id = ? LIMIT 1', [employeeId]);
+        const tierShifts = await loadTierShiftMap(empCo?.[0]?.company_id || 'default');
+        shiftCustom = differsFromTier(shiftStartTime, shiftEndTime, tierShifts[(policyTierCode || 'FULL_TIME').toUpperCase()]) ? 1 : 0;
+      }
 
       // The company owner always stays on the Director tier
       if ((policyTierCode || 'FULL_TIME') !== 'DIRECTOR') {
@@ -1318,9 +1355,10 @@ companyRouter.put('/employee-policy/:employeeId', requireAdmin, requireEmployeeA
              END,
              shift_name = COALESCE(?, shift_name),
              shift_start = COALESCE(?, shift_start),
-             shift_end = COALESCE(?, shift_end)
+             shift_end = COALESCE(?, shift_end),
+             shift_custom = COALESCE(?, shift_custom)
          WHERE id = ?`,
-        [policyTierCode || 'FULL_TIME', policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, employeeId]
+        [policyTierCode || 'FULL_TIME', policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, shiftCustom, employeeId]
       );
 
       res.json({ success: true, message: 'Employee workplace policy updated successfully!' });
@@ -1347,7 +1385,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
       let emp: any = null;
 
       const [empRows]: any = await pool.query(
-        `SELECT id, company_id, name, designation, role, policy_tier_code, shift_name, shift_start, shift_end 
+        `SELECT id, company_id, name, designation, role, policy_tier_code, shift_name, shift_start, shift_end, shift_custom
          FROM employees 
          WHERE id = ? LIMIT 1`,
         [employeeId]
@@ -1553,17 +1591,12 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
           paidLeaveQuota,
         };
 
-        // If employee has custom shift timings, override shift
-        if (emp.shift_start && emp.shift_end) {
-          let sStart = String(emp.shift_start).substring(0, 5);
-          let sEnd = String(emp.shift_end).substring(0, 5);
-          const [sH] = sStart.split(':').map(Number);
-          const [eH, eM] = sEnd.split(':').map(Number);
-          if (sH < 12 && eH < 12 && eH > 0) {
-            sEnd = `${String(eH + 12).padStart(2, '0')}:${String(eM || 0).padStart(2, '0')}`;
-          }
-          policyData.shiftStartTime = sStart;
-          policyData.shiftEndTime = sEnd;
+        // Same shift rule as attendance: custom timings, else tier, else company settings
+        {
+          const sh = resolveShift(emp, tier, companySetting);
+          policyData.shiftStartTime = sh.start;
+          policyData.shiftEndTime = sh.end;
+          policyData.customShift = sh.custom;
         }
 
         // A monthly WFH allowance of 0 means "Office Only": don't offer WFH on the punch screen
@@ -1726,8 +1759,12 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
       }
 
       // 6. Set shift timings according to tier or custom (format HH:MM:SS cleanly)
-      const shiftStartTime = shiftStart ? (shiftStart.length === 5 ? `${shiftStart}:00` : shiftStart) : cleanTier === 'INTERN' ? '10:00:00' : '09:30:00';
-      const shiftEndTime = shiftEnd ? (shiftEnd.length === 5 ? `${shiftEnd}:00` : shiftEnd) : cleanTier === 'INTERN' ? '16:00:00' : '18:30:00';
+      // No timings (or the tier's own) = the employee follows the tier, also when the tier changes later
+      const shiftStartTime = shiftStart ? (shiftStart.length === 5 ? `${shiftStart}:00` : shiftStart) : null;
+      const shiftEndTime = shiftEnd ? (shiftEnd.length === 5 ? `${shiftEnd}:00` : shiftEnd) : null;
+      const onboardTierShifts = await loadTierShiftMap(authCompanyId(req));
+      const shiftCustom =
+        shiftStartTime && shiftEndTime && differsFromTier(shiftStartTime, shiftEndTime, onboardTierShifts[cleanTier]) ? 1 : 0;
       const shiftName = cleanTier === 'INTERN' ? 'Intern / Student Shift' : cleanTier === 'DIRECTOR' ? 'Leadership Flexible Shift' : 'General Shift';
 
       // 7. Role
@@ -1741,10 +1778,10 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
         `INSERT INTO employees (
           id, company_id, employee_code, name, email, phone,
           password_hash, department, designation, policy_tier_code,
-          role, status, shift_name, shift_start, shift_end,
+          role, status, shift_name, shift_start, shift_end, shift_custom,
           registered_device_id, registered_device_name, device_registered_at,
           onboarding_status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, NULL, NULL, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
         [
           employeeId,
           targetCompanyId,
@@ -1760,6 +1797,7 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
           shiftName,
           shiftStartTime,
           shiftEndTime,
+          shiftCustom,
           initialOnboardingStatus,
         ]
       );
@@ -1842,8 +1880,14 @@ companyRouter.post('/employees/create', requireAdmin, async (req: Request, res: 
           policyTierCode: cleanTier,
           role,
           shiftName,
-          shiftStart: shiftStartTime.substring(0, 5),
-          shiftEnd: shiftEndTime.substring(0, 5),
+          // The shift that applies: custom timings, or the tier's
+          ...(() => {
+            const sh = resolveShift(
+              { shift_start: shiftStartTime, shift_end: shiftEndTime, shift_custom: shiftCustom },
+              onboardTierShifts[cleanTier]
+            );
+            return { shiftStart: sh.start, shiftEnd: sh.end, customShift: sh.custom };
+          })(),
           registeredDeviceName: null,
           initialPassword: finalPassword,
         },
@@ -2011,7 +2055,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       // 1. Fetch all active employees for this company
       const [employees]: any = await pool.query(
         `SELECT e.id, e.employee_code, e.name, e.email, e.phone, e.department, e.designation, e.role,
-                e.policy_tier_code, e.shift_name, e.shift_start, e.shift_end,
+                e.policy_tier_code, e.shift_name, e.shift_start, e.shift_end, e.shift_custom,
                 e.registered_device_name, e.registered_device_id
          FROM employees e
          WHERE e.company_id = ? AND IFNULL(e.status, 'ACTIVE') = 'ACTIVE'
@@ -2202,12 +2246,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         const monthly = monthlyAttMap[emp.id] || { days_present: 0, half_days: 0, total_hours: 0 };
         const empLeaves = leaveStatsMap[emp.id] || { casual: 0, sick: 0, paid: 0, unpaid: 0, halfDay: 0 };
 
-        const shiftStart = emp.shift_start ? String(emp.shift_start).substring(0, 5) : String(tier.shift_start_time || '10:30').substring(0, 5);
-        let shiftEnd = emp.shift_end ? String(emp.shift_end).substring(0, 5) : String(tier.shift_end_time || '19:00').substring(0, 5);
-        if (shiftEnd && parseInt(shiftEnd.split(':')[0], 10) < 12 && parseInt(shiftStart.split(':')[0], 10) >= 8) {
-          const h = parseInt(shiftEnd.split(':')[0], 10);
-          shiftEnd = `${String(h + 12).padStart(2, '0')}:${shiftEnd.split(':')[1]}`;
-        }
+        const { start: shiftStart, end: shiftEnd } = resolveShift(emp, tierMap[tierCode], companySetting);
 
         // Determine today's status
         let todayStatus = 'NOT_IN';

@@ -47,6 +47,29 @@ export async function testDbConnection(): Promise<boolean> {
     // Windows for breaks 3..6 as JSON [{start, end}] (break 1 = lunch, break 2 = tea)
     await connection.query('ALTER TABLE company_policy_tiers ADD COLUMN extra_break_windows TEXT NULL').catch(() => {});
 
+    // Auto-migrate schema: employees.shift_custom = 1 only when the employee has their own timings;
+    // 0 means the shift follows the policy tier. When the column is first added, mark as custom only the
+    // stored shifts that are not an old onboarding default and not the tier's own timing.
+    const shiftCustomAdded = await connection
+      .query('ALTER TABLE employees ADD COLUMN shift_custom TINYINT(1) NOT NULL DEFAULT 0')
+      .then(() => true)
+      .catch(() => false);
+    if (shiftCustomAdded) {
+      await connection
+        .query(
+          `UPDATE employees e
+           LEFT JOIN company_policy_tiers t
+             ON t.company_id = e.company_id AND t.tier_code = COALESCE(e.policy_tier_code, 'FULL_TIME')
+           SET e.shift_custom = 1
+           WHERE e.shift_start IS NOT NULL AND e.shift_end IS NOT NULL
+             AND (e.shift_start, e.shift_end) NOT IN (
+               ('09:30:00', '18:30:00'), ('10:00:00', '16:00:00'), ('10:30:00', '19:00:00'), ('11:00:00', '19:30:00')
+             )
+             AND NOT (t.id IS NOT NULL AND e.shift_start = t.shift_start_time AND e.shift_end = t.shift_end_time)`
+        )
+        .catch((err: any) => console.error('shift_custom backfill failed:', err?.message));
+    }
+
     // Auto-migrate schema: ensure break columns exist in company_settings
     await connection.query("ALTER TABLE company_settings ADD COLUMN break_type VARCHAR(20) DEFAULT 'FLEXIBLE'").catch(() => {});
     await connection.query("ALTER TABLE company_settings ADD COLUMN lunch_break_start TIME NULL DEFAULT '13:30:00'").catch(() => {});

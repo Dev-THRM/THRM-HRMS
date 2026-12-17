@@ -309,8 +309,11 @@ export interface CompanyEmployee {
   role: string;
   policyTierCode: string;
   shiftName?: string;
+  /** The shift that applies: the employee's custom timings, or their tier's */
   shiftStart?: string;
   shiftEnd?: string;
+  /** True when the employee has their own timings instead of following the tier */
+  customShift?: boolean;
   registeredDeviceName?: string | null;
   registeredDeviceId?: string | null;
   registeredDeviceCount?: number;
@@ -599,7 +602,7 @@ export const companyService = {
   /**
    * Assign Policy Tier or Custom Shift to an Employee
    */
-  async updateEmployeePolicy(employeeId: string, data: { policyTierCode: string; shiftName?: string; shiftStart?: string; shiftEnd?: string }): Promise<{ success: boolean; message: string }> {
+  async updateEmployeePolicy(employeeId: string, data: { policyTierCode: string; shiftName?: string; shiftStart?: string; shiftEnd?: string; useTierShift?: boolean }): Promise<{ success: boolean; message: string }> {
     try {
       const response = await fetch(`${API_BASE}/company/employee-policy/${encodeURIComponent(employeeId)}`, {
         method: 'PUT',

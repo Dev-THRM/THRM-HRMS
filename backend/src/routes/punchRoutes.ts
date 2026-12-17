@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
 import { pool, getDbStatus } from '../config/db';
 import { calculateDistanceMeters } from '../utils/geo';
-import { getEmployeePolicySettings, verifyEmployeeDevicePolicy } from '../utils/policy';
+import { getEmployeePolicySettings, verifyEmployeeDevicePolicy, resolveShift } from '../utils/policy';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { handlePunch } from './punchHandler';
 import { decideCorrection } from './correctionRoutes';
@@ -412,14 +412,10 @@ punchRouter.get('/summary/:employeeId', requireEmployeeAccess, async (req: Reque
     if (getDbStatus()) {
       const { month, year } = getISTDate();
 
-      // Fetch employee's actual shift for accurate summary
-      const [empRows]: any = await pool.query(
-        `SELECT shift_start, shift_end FROM employees WHERE id = ? LIMIT 1`,
-        [employeeId]
-      ).catch(() => [[]]);
-      const empShift = empRows && empRows.length > 0 ? empRows[0] : null;
-      const shiftStartStr = empShift?.shift_start ? String(empShift.shift_start).substring(0, 5) : '10:30';
-      const shiftEndStr = empShift?.shift_end ? String(empShift.shift_end).substring(0, 5) : '19:00';
+      // Same shift rule as attendance: custom timings, else the policy tier's
+      const shiftPolicy = await getEmployeePolicySettings(employeeId);
+      const shiftStartStr = shiftPolicy.shiftStart;
+      const shiftEndStr = shiftPolicy.shiftEnd;
       const fmtShift = (t: string) => {
         const [h, m] = t.split(':').map(Number);
         const ampm = h >= 12 ? 'PM' : 'AM';
@@ -498,7 +494,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
       }
 
       const [empRows]: any = await pool.query(
-        'SELECT id, name, employee_code, department, designation, company_id, email, policy_tier_code, role, shift_start FROM employees WHERE id = ? OR email = ? LIMIT 1',
+        'SELECT id, name, employee_code, department, designation, company_id, email, policy_tier_code, role, shift_start, shift_end, shift_custom FROM employees WHERE id = ? OR email = ? LIMIT 1',
         [employeeId, employeeId]
       ).catch(() => [[]]);
 
@@ -551,15 +547,14 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         const tierCode = empRows[0].policy_tier_code || 'FULL_TIME';
         const tierCompanyId = empRows[0].company_id || 'default';
         const [tierRows]: any = await pool.query(
-          `SELECT shift_type, shift_start_time, grace_period_minutes FROM company_policy_tiers
+          `SELECT shift_type, shift_start_time, shift_end_time, grace_period_minutes FROM company_policy_tiers
            WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
            ORDER BY (company_id = ?) DESC LIMIT 1`,
           [tierCompanyId, tierCode, tierCompanyId]
         ).catch(() => [[]]);
         const tier = tierRows && tierRows.length > 0 ? tierRows[0] : null;
         flexibleShift = tier?.shift_type === 'FLEXIBLE';
-        if (empRows[0].shift_start) shiftStartForLate = String(empRows[0].shift_start).substring(0, 5);
-        else if (tier?.shift_start_time) shiftStartForLate = String(tier.shift_start_time).substring(0, 5);
+        shiftStartForLate = resolveShift(empRows[0], tier).start;
         if (tier?.grace_period_minutes != null && !isNaN(Number(tier.grace_period_minutes))) {
           graceForLate = Number(tier.grace_period_minutes);
         }

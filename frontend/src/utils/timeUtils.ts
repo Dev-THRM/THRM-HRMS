@@ -54,3 +54,23 @@ export const getTodayISTString = (): string => {
   }).format(new Date());
 };
 
+
+/**
+ * Repairs a shift end time typed in 12-hour form: a morning shift "ending" at or before it starts
+ * (10:00 → 07:00) means 7 PM. Real overnight shifts start in the afternoon/evening and are kept.
+ * Must match normalizeShiftEnd in the backend (utils/policy.ts).
+ */
+export const normalizeShiftEnd = (start: string, end: string): string => {
+  const toMins = (t: string) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(t || '');
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+  const s = toMins(start);
+  const e = toMins(end);
+  if (s === null || e === null) return end;
+  if (s < 12 * 60 && e <= s && e + 12 * 60 > s) {
+    const h = Math.floor(e / 60) + 12;
+    return `${String(h).padStart(2, '0')}:${String(e % 60).padStart(2, '0')}`;
+  }
+  return end;
+};

@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS `employees` (
   `shift_name` VARCHAR(100) DEFAULT 'General Shift',
   `shift_start` TIME DEFAULT '09:30:00',
   `shift_end` TIME DEFAULT '18:30:00',
+  `shift_custom` TINYINT(1) NOT NULL DEFAULT 0, -- 1 = own timings; 0 = follows the policy tier
   
   -- Anti-Proxy 1-Device Binding
   `registered_device_id` VARCHAR(100) NULL,

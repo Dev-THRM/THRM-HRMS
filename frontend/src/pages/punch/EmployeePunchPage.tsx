@@ -116,7 +116,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     latitude: 0,
     longitude: 0,
     radiusMeters: 50,
-    shiftTiming: '10:30 – 19:00',
+    // Filled from the employee's effective policy (their custom shift, or their tier's)
+    shiftTiming: '',
   });
 
   // Effective Policy for logged-in employee (Full-Time, Intern, Director)
@@ -163,7 +164,6 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           latitude: res.config!.latitude || prev.latitude,
           longitude: res.config!.longitude || prev.longitude,
           radiusMeters: res.config!.geofenceRadiusMeters || prev.radiusMeters,
-          shiftTiming: `${res.config!.shiftStartTime || '10:30'} – ${res.config!.shiftEndTime || '19:00'}`,
         }));
         if (res.config!.maxBreaksPerDay) {
           setEffectivePolicy((prev) => prev ? ({
@@ -194,7 +194,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             radiusMeters: Number(ep.allowedRadiusMeters ?? ep.office?.radiusMeters) || prev.radiusMeters,
             shiftTiming:
               ep.shiftStartTime && ep.shiftEndTime
-                ? `${ep.shiftStartTime} – ${ep.shiftEndTime}`
+                ? `${format12Hour(ep.shiftStartTime)} – ${format12Hour(ep.shiftEndTime)}`
                 : prev.shiftTiming,
           }));
           if (!ep.geofenceEnforced) {
@@ -1008,7 +1008,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
             <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500 font-medium">
               <span className="flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-teal-600" />
-                Shift: {officeConfig.shiftTiming}
+                Shift: {officeConfig.shiftTiming || '—'}
               </span>
               <span className="truncate max-w-[200px] text-slate-600 font-semibold" title={officeConfig.name}>{officeConfig.name}</span>
             </div>
