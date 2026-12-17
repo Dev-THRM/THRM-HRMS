@@ -363,7 +363,9 @@ onboardingRouter.put('/profile/:employeeId', requireEmployeeAccess, async (req: 
 onboardingRouter.post('/documents/:employeeId', requireEmployeeAccess, (req: Request, res: Response) => {
   upload.single('file')(req, res, async (uploadErr: any) => {
     if (uploadErr) {
-      res.status(400).json({ success: false, message: uploadErr.message || 'Invalid file upload.' });
+      const message =
+        uploadErr.code === 'LIMIT_FILE_SIZE' ? 'File must be 5 MB or smaller.' : uploadErr.message || 'Invalid file upload.';
+      res.status(uploadErr.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ success: false, message });
       return;
     }
 
@@ -423,8 +425,13 @@ onboardingRouter.post('/documents/:employeeId', requireEmployeeAccess, (req: Req
         message: `${def.label} uploaded successfully.`,
       });
     } catch (err: any) {
-      console.error('Upload document error:', err);
-      res.status(500).json({ success: false, message: 'Server error uploading document.' });
+      console.error('Upload document error:', err?.code, err?.message);
+      if (err?.code === 'ER_NET_PACKET_TOO_LARGE') {
+        // MySQL's max_allowed_packet is smaller than this file
+        res.status(413).json({ success: false, message: 'This file is too large for the database. Please upload a smaller or compressed PDF/JPG.' });
+        return;
+      }
+      res.status(500).json({ success: false, message: 'Server error uploading document. Please try again.' });
     }
   });
 });

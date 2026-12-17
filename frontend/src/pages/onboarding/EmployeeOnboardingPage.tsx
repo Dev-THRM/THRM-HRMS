@@ -73,6 +73,8 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingType, setUploadingType] = useState<string | null>(null);
+  // Result of the last upload per document, shown on that document's card (where the employee is looking)
+  const [docResult, setDocResult] = useState<Record<string, { type: 'ok' | 'err'; text: string }>>({});
   const [submitting, setSubmitting] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -134,22 +136,31 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
 
   const handleFileUpload = async (docType: string, file: File | undefined) => {
     if (!file) return;
+    const report = (type: 'ok' | 'err', text: string) => {
+      setDocResult((prev) => ({ ...prev, [docType]: { type, text } }));
+      showMsg(type, text);
+    };
     if (file.size > 5 * 1024 * 1024) {
-      showMsg('err', 'File must be 5 MB or smaller.');
+      report('err', `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB. Files must be 5 MB or smaller.`);
       return;
     }
     setUploadingType(docType);
     setFeedback(null);
+    setDocResult((prev) => {
+      const next = { ...prev };
+      delete next[docType];
+      return next;
+    });
     try {
       const res = await onboardingService.uploadDocument(employee.id, docType, file);
       if (!res.success) {
-        showMsg('err', res.message || 'Upload failed.');
+        report('err', res.message || 'Upload failed.');
         return;
       }
-      showMsg('ok', res.message);
+      report('ok', res.message || 'Uploaded.');
       await load({ keepProfile: true });
     } catch {
-      showMsg('err', 'Network error uploading file.');
+      report('err', 'Could not reach the server. Check your internet connection and try again.');
     } finally {
       setUploadingType(null);
     }
@@ -300,7 +311,8 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
       <main className="max-w-5xl mx-auto px-4 py-6 space-y-5">
         {feedback && (
           <div
-            className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
+            role="status"
+            className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-md shadow-lg p-3.5 rounded-xl border text-xs font-semibold flex items-center gap-2 ${
               feedback.type === 'ok'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 : 'bg-rose-50 border-rose-200 text-rose-800'
@@ -710,6 +722,18 @@ export const EmployeeOnboardingPage: React.FC<EmployeeOnboardingPageProps> = ({
                             <p className="text-[10px] font-semibold text-rose-700">Note: {uploaded.reviewNote}</p>
                           )}
                         </div>
+                      )}
+
+                      {docResult[def.type] && (
+                        <p
+                          className={`text-[11px] font-semibold rounded-lg px-2.5 py-1.5 border ${
+                            docResult[def.type].type === 'ok'
+                              ? 'text-emerald-800 bg-emerald-50 border-emerald-200'
+                              : 'text-rose-800 bg-rose-50 border-rose-200'
+                          }`}
+                        >
+                          {docResult[def.type].text}
+                        </p>
                       )}
 
                       {uploaded?.status !== 'APPROVED' && (

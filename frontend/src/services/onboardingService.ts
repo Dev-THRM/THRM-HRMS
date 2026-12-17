@@ -133,7 +133,16 @@ export const onboardingService = {
       method: 'POST',
       body: form,
     });
-    return await res.json();
+    // A proxy in front of the API can answer with an HTML error page (e.g. 413 Request Entity Too Large)
+    const body = await res.json().catch(() => null);
+    if (body && typeof body.success === 'boolean') return body;
+    if (res.status === 413) {
+      return { success: false, message: 'This file is too large for the server. Please upload a smaller or compressed PDF/JPG.' };
+    }
+    if (res.status === 401) {
+      return { success: false, message: 'Your session has expired. Please sign in again and retry the upload.' };
+    }
+    return { success: false, message: `Upload failed (server error ${res.status}). Please try again.` };
   },
 
   async deleteDocument(docId: string): Promise<{ success: boolean; message: string }> {
