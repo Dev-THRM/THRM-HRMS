@@ -450,7 +450,11 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
       if (res.success) {
         showToast(`Device binding cleared for ${employeeName}`);
         setEmployees((prev) =>
-          prev.map((e) => (e.id === employeeId ? { ...e, registeredDeviceName: undefined } : e))
+          prev.map((e) =>
+            e.id === employeeId
+              ? { ...e, registeredDeviceName: undefined, registeredDeviceId: null, registeredDeviceCount: 0, registeredDevices: [] }
+              : e
+          )
         );
       } else {
         showToast(res.message || 'Failed to reset device', 'error');
@@ -1626,15 +1630,23 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                           </td>
 
                           <td className="py-3 px-3">
-                            {emp.registeredDeviceName ? (
+                            {(emp.registeredDeviceName || emp.registeredDeviceId || (emp.registeredDeviceCount ?? 0) > 0) ? (
                               <div className="flex items-center gap-1.5">
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                <span
+                                  title={(emp.registeredDevices || []).map((d) => d.name).join(', ') || emp.registeredDeviceName || 'Registered Device'}
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md"
+                                >
                                   <Smartphone className="w-3 h-3 text-emerald-600" />
-                                  <span className="truncate max-w-[110px]">{emp.registeredDeviceName}</span>
+                                  <span className="truncate max-w-[110px]">
+                                    {emp.registeredDeviceName || 'Registered Device'}
+                                  </span>
+                                  {(emp.registeredDeviceCount ?? 0) > 1 && (
+                                    <span className="text-[10px] font-bold text-amber-700">+{emp.registeredDeviceCount! - 1}</span>
+                                  )}
                                 </span>
                                 <button
                                   type="button"
-                                  title="Reset device binding (allow new phone)"
+                                  title="Reset all registered devices & sessions"
                                   onClick={() => handleResetDevice(emp.id, emp.name)}
                                   className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                                 >

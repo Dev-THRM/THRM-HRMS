@@ -273,13 +273,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         setRoster((prev) =>
           prev.map((emp) =>
             emp.id === employeeId
-              ? { ...emp, registeredDeviceName: null, registeredDeviceId: null }
+              ? { ...emp, registeredDeviceName: null, registeredDeviceId: null, registeredDeviceCount: 0, registeredDevices: [] }
               : emp
           )
         );
         if (selectedEmployee && selectedEmployee.id === employeeId) {
           setSelectedEmployee((prev) =>
-            prev ? { ...prev, registeredDeviceName: null, registeredDeviceId: null } : null
+            prev ? { ...prev, registeredDeviceName: null, registeredDeviceId: null, registeredDeviceCount: 0, registeredDevices: [] } : null
           );
         }
       } else {
@@ -2616,26 +2616,47 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 </div>
 
                 {/* Device Security */}
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                      <Smartphone className="w-4 h-4 text-teal-600" />
-                      <span>Registered Device</span>
-                    </h4>
-                    <p className="text-xs text-slate-600 mt-0.5">
-                      {selectedEmployee.registeredDeviceName || 'No permanent device bound yet.'}
-                    </p>
-                  </div>
-                  {selectedEmployee.registeredDeviceName && (
-                    <button
-                      type="button"
-                      onClick={() => handleResetDevice(selectedEmployee.id, selectedEmployee.name)}
-                      className="px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
-                    >
-                      Reset Device
-                    </button>
-                  )}
-                </div>
+                {(() => {
+                  const hasBoundDevices = Boolean(
+                    selectedEmployee.registeredDeviceName ||
+                    selectedEmployee.registeredDeviceId ||
+                    (selectedEmployee.registeredDeviceCount ?? 0) > 0
+                  );
+                  const deviceList = selectedEmployee.registeredDevices || [];
+                  const deviceLabel =
+                    deviceList.length > 0
+                      ? deviceList.map((d) => d.name).join(' • ')
+                      : selectedEmployee.registeredDeviceName ||
+                        (selectedEmployee.registeredDeviceId ? 'Bound Device (Unnamed)' : 'No permanent device bound yet.');
+
+                  return (
+                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                          <Smartphone className="w-4 h-4 text-teal-600 shrink-0" />
+                          <span>Registered Device</span>
+                          {(selectedEmployee.registeredDeviceCount ?? 0) > 1 && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                              {selectedEmployee.registeredDeviceCount} devices
+                            </span>
+                          )}
+                        </h4>
+                        <p className="text-xs text-slate-600 mt-0.5 break-words">
+                          {deviceLabel}
+                        </p>
+                      </div>
+                      {hasBoundDevices && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetDevice(selectedEmployee.id, selectedEmployee.name)}
+                          className="shrink-0 px-3 py-1.5 text-xs font-bold rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors cursor-pointer"
+                        >
+                          Reset Device
+                        </button>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Onboarding Dossier & Combined PDF */}
                 <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

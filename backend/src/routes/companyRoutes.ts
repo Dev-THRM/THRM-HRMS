@@ -23,6 +23,74 @@ function setDeviceCookie(res: Response, deviceId: string) {
   res.setHeader('Set-Cookie', `thrm_device_id=${encodeURIComponent(deviceId)}; Max-Age=315360000; Path=/; SameSite=Lax; Secure`);
 }
 
+interface EmployeeDeviceSummary {
+  registeredDeviceId: string | null;
+  registeredDeviceName: string | null;
+  registeredDeviceCount: number;
+  registeredDevices: { id: string; name: string }[];
+}
+
+/**
+ * Loads distinct active session devices per employee for a company so the UI reflects every
+ * device counted against maxDevicesPerEmployee (even if registered_device_name was NULL).
+ */
+async function fetchCompanyDeviceMap(companyId: string): Promise<Map<string, { id: string; name: string }[]>> {
+  const map = new Map<string, { id: string; name: string }[]>();
+  const [rows]: any = await pool
+    .query(
+      `SELECT s.employee_id, s.device_id,
+              COALESCE(
+                NULLIF(MAX(CASE WHEN s.device_name IS NOT NULL AND s.device_name <> '' AND s.device_name <> 'PIN Unlock' THEN s.device_name END), ''),
+                NULLIF(MAX(s.device_name), ''),
+                'Registered Device'
+              ) AS device_name
+       FROM employee_sessions s
+       INNER JOIN employees e ON e.id = s.employee_id
+       WHERE e.company_id = ?
+         AND s.device_id IS NOT NULL
+         AND s.device_id <> ''
+         AND s.device_id <> 'unknown'
+         AND (s.expires_at IS NULL OR s.expires_at > NOW())
+       GROUP BY s.employee_id, s.device_id
+       ORDER BY MAX(s.created_at) DESC`,
+      [companyId]
+    )
+    .catch(() => [[]]);
+
+  for (const row of rows || []) {
+    const list = map.get(row.employee_id) || [];
+    list.push({ id: row.device_id, name: row.device_name || 'Registered Device' });
+    map.set(row.employee_id, list);
+  }
+  return map;
+}
+
+function summarizeEmployeeDevices(emp: any, sessionDevices: { id: string; name: string }[] = []): EmployeeDeviceSummary {
+  const byId = new Map<string, string>();
+  if (emp.registered_device_id) {
+    byId.set(emp.registered_device_id, emp.registered_device_name || 'Registered Device');
+  }
+  for (const dev of sessionDevices) {
+    if (!dev.id) continue;
+    const existing = byId.get(dev.id);
+    if (!existing || existing === 'Registered Device' || existing === 'Trusted Device' || existing === 'PIN Unlock') {
+      byId.set(dev.id, dev.name || existing || 'Registered Device');
+    }
+  }
+  const registeredDevices = Array.from(byId.entries()).map(([id, name]) => ({ id, name }));
+  const primaryName =
+    emp.registered_device_name ||
+    registeredDevices[0]?.name ||
+    (emp.registered_device_id ? 'Registered Device' : null);
+
+  return {
+    registeredDeviceId: emp.registered_device_id || registeredDevices[0]?.id || null,
+    registeredDeviceName: primaryName,
+    registeredDeviceCount: registeredDevices.length,
+    registeredDevices,
+  };
+}
+
 /** Random temporary password for newly onboarded employees (they set their own via the emailed link). */
 function generateTempPassword(): string {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
@@ -1111,30 +1179,37 @@ companyRouter.get('/employees/:companyId', requireAdmin, async (req: Request, re
                    ELSE 'FULL_TIME'
                  END
                ) as policy_tier_code,
-               shift_name, shift_start, shift_end, registered_device_name
+               shift_name, shift_start, shift_end, registered_device_id, registered_device_name
         FROM employees
         WHERE company_id = ?
         ORDER BY name ASC
       `;
 
       const [rows]: any = await pool.query(query, [companyId]);
+      const deviceMap = await fetchCompanyDeviceMap(companyId);
       res.json({
         success: true,
-        employees: rows.map((e: any) => ({
-          id: e.id,
-          employeeCode: e.employee_code,
-          name: e.name,
-          email: e.email,
-          phone: e.phone,
-          department: e.department,
-          designation: e.designation,
-          role: e.role,
-          policyTierCode: e.policy_tier_code,
-          shiftName: e.shift_name,
-          shiftStart: e.shift_start ? String(e.shift_start).substring(0, 5) : '09:30',
-          shiftEnd: e.shift_end ? String(e.shift_end).substring(0, 5) : '18:30',
-          registeredDeviceName: e.registered_device_name,
-        })),
+        employees: rows.map((e: any) => {
+          const devSummary = summarizeEmployeeDevices(e, deviceMap.get(e.id));
+          return {
+            id: e.id,
+            employeeCode: e.employee_code,
+            name: e.name,
+            email: e.email,
+            phone: e.phone,
+            department: e.department,
+            designation: e.designation,
+            role: e.role,
+            policyTierCode: e.policy_tier_code,
+            shiftName: e.shift_name,
+            shiftStart: e.shift_start ? String(e.shift_start).substring(0, 5) : '09:30',
+            shiftEnd: e.shift_end ? String(e.shift_end).substring(0, 5) : '18:30',
+            registeredDeviceId: devSummary.registeredDeviceId,
+            registeredDeviceName: devSummary.registeredDeviceName,
+            registeredDeviceCount: devSummary.registeredDeviceCount,
+            registeredDevices: devSummary.registeredDevices,
+          };
+        }),
       });
       return;
     }
@@ -1741,8 +1816,9 @@ companyRouter.post('/employees/reset-device/:employeeId', requireAdmin, requireE
          WHERE id = ?`,
         [employeeId]
       );
+      await pool.query('DELETE FROM employee_sessions WHERE employee_id = ?', [employeeId]);
 
-      res.json({ success: true, message: 'Device binding cleared! The employee can now bind a new device on next login.' });
+      res.json({ success: true, message: 'All registered devices and active sessions cleared! The employee can now bind a new device on next login.' });
       return;
     }
 
@@ -1858,6 +1934,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
          ORDER BY e.name ASC`,
         [resolvedCompanyId]
       );
+      const companyDeviceMap = await fetchCompanyDeviceMap(resolvedCompanyId);
 
       // 2. Fetch company settings for baseline default quotas
       const [settingRows]: any = await pool.query(
@@ -2332,6 +2409,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         const totalLeavesTaken = empLeaves.casual + empLeaves.sick + empLeaves.paid;
         const remainingLeaves = Math.max(0, totalQuota - totalLeavesTaken);
 
+        const devSummary = summarizeEmployeeDevices(emp, companyDeviceMap.get(emp.id));
+
         return {
           id: emp.id,
           employeeCode: emp.employee_code,
@@ -2344,8 +2423,10 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           tierName: tier.tier_name || tierCode,
           shiftStart,
           shiftEnd,
-          registeredDeviceName: emp.registered_device_name,
-          registeredDeviceId: emp.registered_device_id,
+          registeredDeviceName: devSummary.registeredDeviceName,
+          registeredDeviceId: devSummary.registeredDeviceId,
+          registeredDeviceCount: devSummary.registeredDeviceCount,
+          registeredDevices: devSummary.registeredDevices,
           todayAttendance: {
             status: todayStatus,
             checkIn: checkInDisplay,

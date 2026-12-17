@@ -283,7 +283,7 @@ authRouter.get('/remembered-device', async (req: Request, res: Response): Promis
  */
 authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { employeeId, pin, deviceId } = req.body || {};
+    const { employeeId, pin, deviceId, deviceName } = req.body || {};
 
     if (typeof pin !== 'string' || !PIN_PATTERN.test(pin)) {
       res.status(400).json({ success: false, message: 'A valid 4-digit numeric PIN is required.' });
@@ -370,10 +370,15 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
     }
 
     // Device policy: bind on first use, verify otherwise
+    const cleanDeviceName = typeof deviceName === 'string' && deviceName.trim() ? deviceName.trim() : 'Trusted Device';
     if (deviceId && !user.registered_device_id) {
       user.registered_device_id = deviceId;
+      if (!user.registered_device_name) user.registered_device_name = cleanDeviceName;
       await pool
-        .query('UPDATE employees SET registered_device_id = ?, device_registered_at = NOW() WHERE id = ?', [deviceId, user.id])
+        .query(
+          'UPDATE employees SET registered_device_id = ?, registered_device_name = COALESCE(registered_device_name, ?), device_registered_at = NOW() WHERE id = ?',
+          [deviceId, cleanDeviceName, user.id]
+        )
         .catch(() => {});
     } else if (deviceId && user.registered_device_id !== deviceId) {
       const policy = await getEmployeePolicySettings(user.id);
@@ -391,7 +396,7 @@ authRouter.post('/pin-login', async (req: Request, res: Response): Promise<void>
     clearFailures(limiterKey);
 
     const token = signAuthToken({ id: user.id, companyId: user.company_id, email: user.email, deviceId: deviceId || user.registered_device_id });
-    await recordSession(user.id, token, deviceId || null, 'PIN Unlock');
+    await recordSession(user.id, token, deviceId || null, cleanDeviceName || 'PIN Unlock');
 
     const effectiveRole = resolveEffectiveRole(user);
     if (user.role !== effectiveRole) {

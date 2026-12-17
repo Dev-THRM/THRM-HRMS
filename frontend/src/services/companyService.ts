@@ -77,6 +77,8 @@ export interface EmployeeRosterItem {
   shiftEnd: string;
   registeredDeviceName?: string | null;
   registeredDeviceId?: string | null;
+  registeredDeviceCount?: number;
+  registeredDevices?: { id: string; name: string }[];
   todayAttendance: {
     status: 'PRESENT' | 'LATE' | 'HALF_DAY' | 'WFH' | 'ON_LEAVE' | 'NOT_IN' | 'ON_BREAK' | 'ON_SHOOT' | 'ABSENT';
     checkIn: string | null;
@@ -302,7 +304,10 @@ export interface CompanyEmployee {
   shiftName?: string;
   shiftStart?: string;
   shiftEnd?: string;
-  registeredDeviceName?: string;
+  registeredDeviceName?: string | null;
+  registeredDeviceId?: string | null;
+  registeredDeviceCount?: number;
+  registeredDevices?: { id: string; name: string }[];
   initialPassword?: string;
 }
 

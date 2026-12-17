@@ -241,7 +241,13 @@ export async function verifyEmployeeDevicePolicy(
 
   if (getDbStatus()) {
     const [sessionRows]: any = await pool.query(
-      'SELECT DISTINCT device_id FROM employee_sessions WHERE employee_id = ? AND device_id IS NOT NULL',
+      `SELECT DISTINCT device_id
+       FROM employee_sessions
+       WHERE employee_id = ?
+         AND device_id IS NOT NULL
+         AND device_id <> ''
+         AND device_id <> 'unknown'
+         AND (expires_at IS NULL OR expires_at > NOW())`,
       [employee.id]
     );
     const knownDevices = new Set<string>([employee.registered_device_id]);

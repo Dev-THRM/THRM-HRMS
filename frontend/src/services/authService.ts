@@ -344,12 +344,13 @@ export const authService = {
    */
   async pinLogin(employeeId: string, pin: string): Promise<{ success: boolean; message: string; data?: AuthenticatedEmployee; deviceMismatch?: boolean; pinNotSet?: boolean }> {
     const deviceId = getOrCreateDeviceId();
+    const deviceName = getDeviceName();
 
     try {
       const response = await fetch(`${API_BASE}/auth/pin-login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ employeeId, pin, deviceId }),
+        body: JSON.stringify({ employeeId, pin, deviceId, deviceName }),
       });
 
       const res = await response.json();
