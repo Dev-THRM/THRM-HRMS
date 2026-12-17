@@ -865,7 +865,81 @@ const DEFAULT_TIERS = [
     sickLeaveQuota: 10,
     paidLeaveQuota: 20,
   },
+  {
+    tierCode: 'REMOTE',
+    tierName: 'Remote / WFH-only Staff',
+    description: 'Employees who always work from home: every punch-in is a WFH day, with no office geofence and no monthly WFH limit.',
+    shiftType: 'FIXED',
+    shiftStartTime: '10:30',
+    shiftEndTime: '19:00',
+    gracePeriodMinutes: 15,
+    minHalfDayHours: 4.0,
+    minFullDayHours: 8.0,
+    geofenceEnforced: false,
+    allowedRadiusMeters: 50,
+    maxDevicesPerEmployee: 1,
+    allowDeviceResetByEmployee: false,
+    allowWfh: true,
+    maxWfhDaysMonthly: 31,
+    requireWfhApproval: false,
+    maxBreaksPerDay: 2,
+    maxBreakMinutesTotal: 60,
+    breakType: 'FLEXIBLE',
+    lunchBreakStart: '13:30',
+    lunchBreakEnd: '14:15',
+    teaBreakStart: '16:30',
+    teaBreakEnd: '16:45',
+    casualLeaveQuota: 8,
+    sickLeaveQuota: 6,
+    paidLeaveQuota: 12,
+  },
 ];
+
+/** Inserts one of the DEFAULT_TIERS for a company (no-op if the company already has that tier). */
+async function insertDefaultTier(companyId: string, t: (typeof DEFAULT_TIERS)[number]): Promise<void> {
+  const tierId = `tier-${companyId}-${t.tierCode.toLowerCase()}`;
+  await pool.query(
+    `INSERT IGNORE INTO company_policy_tiers (
+      id, company_id, tier_code, tier_name, description, shift_type,
+      shift_start_time, shift_end_time, grace_period_minutes,
+      min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
+      max_devices_per_employee, allow_device_reset_by_employee,
+      allow_wfh, max_wfh_days_monthly, require_wfh_approval,
+      max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
+      casual_leave_quota, sick_leave_quota, paid_leave_quota
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      tierId,
+      companyId,
+      t.tierCode,
+      t.tierName,
+      t.description,
+      t.shiftType,
+      `${t.shiftStartTime}:00`,
+      `${t.shiftEndTime}:00`,
+      t.gracePeriodMinutes,
+      t.minHalfDayHours,
+      t.minFullDayHours,
+      t.geofenceEnforced ? 1 : 0,
+      t.allowedRadiusMeters,
+      t.maxDevicesPerEmployee,
+      t.allowDeviceResetByEmployee ? 1 : 0,
+      t.allowWfh ? 1 : 0,
+      t.maxWfhDaysMonthly,
+      t.requireWfhApproval ? 1 : 0,
+      t.maxBreaksPerDay,
+      t.maxBreakMinutesTotal,
+      t.breakType,
+      `${t.lunchBreakStart}:00`,
+      `${t.lunchBreakEnd}:00`,
+      `${t.teaBreakStart}:00`,
+      `${t.teaBreakEnd}:00`,
+      t.casualLeaveQuota,
+      t.sickLeaveQuota,
+      t.paidLeaveQuota,
+    ]
+  );
+}
 
 /**
  * 6.1 Get all Policy Tiers for Company
@@ -876,6 +950,14 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
     const companyId = authCompanyId(req);
 
     if (getDbStatus()) {
+      // Seed any default tier the company doesn't have yet (new companies get all of them;
+      // existing companies pick up tiers added later, such as REMOTE)
+      const [existingRows]: any = await pool.query('SELECT tier_code FROM company_policy_tiers WHERE company_id = ?', [companyId]);
+      const existingCodes = new Set((existingRows || []).map((r: any) => String(r.tier_code).toUpperCase()));
+      for (const t of DEFAULT_TIERS) {
+        if (!existingCodes.has(t.tierCode)) await insertDefaultTier(companyId, t);
+      }
+
       const [rows]: any = await pool.query(
         'SELECT * FROM company_policy_tiers WHERE company_id = ? ORDER BY created_at ASC',
         [companyId]
@@ -917,53 +999,7 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
         return;
       }
 
-      // If no tiers exist yet, seed the default 3 tiers for this company
-      for (const t of DEFAULT_TIERS) {
-        const tierId = `tier-${companyId}-${t.tierCode.toLowerCase()}`;
-        await pool.query(
-          `INSERT INTO company_policy_tiers (
-            id, company_id, tier_code, tier_name, description, shift_type,
-            shift_start_time, shift_end_time, grace_period_minutes,
-            min_half_day_hours, min_full_day_hours, geofence_enforced, allowed_radius_meters,
-            max_devices_per_employee, allow_device_reset_by_employee,
-            allow_wfh, max_wfh_days_monthly, require_wfh_approval,
-            max_breaks_per_day, max_break_minutes_total, break_type, lunch_break_start, lunch_break_end, tea_break_start, tea_break_end,
-            casual_leave_quota, sick_leave_quota, paid_leave_quota
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE tier_name = VALUES(tier_name)`,
-          [
-            tierId,
-            companyId,
-            t.tierCode,
-            t.tierName,
-            t.description,
-            t.shiftType,
-            `${t.shiftStartTime}:00`,
-            `${t.shiftEndTime}:00`,
-            t.gracePeriodMinutes,
-            t.minHalfDayHours,
-            t.minFullDayHours,
-            t.geofenceEnforced ? 1 : 0,
-            t.allowedRadiusMeters,
-            t.maxDevicesPerEmployee,
-            t.allowDeviceResetByEmployee ? 1 : 0,
-            t.allowWfh ? 1 : 0,
-            t.maxWfhDaysMonthly,
-            t.requireWfhApproval ? 1 : 0,
-            t.maxBreaksPerDay,
-            t.maxBreakMinutesTotal,
-            t.breakType,
-            `${t.lunchBreakStart}:00`,
-            `${t.lunchBreakEnd}:00`,
-            `${t.teaBreakStart}:00`,
-            `${t.teaBreakEnd}:00`,
-            t.casualLeaveQuota,
-            t.sickLeaveQuota,
-            t.paidLeaveQuota,
-          ]
-        );
-      }
-
+      // Defaults were seeded above; this only runs if those inserts were rejected
       res.json({
         success: true,
         tiers: DEFAULT_TIERS.map((t) => ({ ...t, companyId, id: `tier-${companyId}-${t.tierCode.toLowerCase()}` })),
@@ -1072,7 +1108,8 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
       );
 
       // Sync company_settings and companies geofence radius to match tier configuration
-      if (data.allowedRadiusMeters != null) {
+      // (Not for the REMOTE tier: it has no office geofence, so its radius must not change the office's)
+      if (data.allowedRadiusMeters != null && tierCode.toUpperCase() !== 'REMOTE') {
         const radiusNum = Number(data.allowedRadiusMeters);
         await pool.query(
           `UPDATE company_settings 
@@ -1425,7 +1462,8 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
           : baseDefault.paidLeaveQuota;
 
         const isDirector = effectiveTierCode === 'DIRECTOR';
-        const geofenceEnforced = isDirector ? false : (tier ? Boolean(tier.geofence_enforced) : baseDefault.geofenceEnforced);
+        const wfhOnly = effectiveTierCode === 'REMOTE';
+        const geofenceEnforced = isDirector || wfhOnly ? false : (tier ? Boolean(tier.geofence_enforced) : baseDefault.geofenceEnforced);
         
         // Tier's allowed_radius_meters MUST take strict precedence over default company_settings!
         const allowedRadiusMeters =
@@ -1492,6 +1530,14 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
 
         // A monthly WFH allowance of 0 means "Office Only": don't offer WFH on the punch screen
         if (!isDirector && Number(policyData.maxWfhDaysMonthly) <= 0) policyData.allowWfh = false;
+
+        // Remote (WFH-only) employees: every punch-in is WFH, with no monthly cap (same rule the punch server uses)
+        policyData.wfhOnly = wfhOnly;
+        if (wfhOnly) {
+          policyData.allowWfh = true;
+          policyData.maxWfhDaysMonthly = 31;
+          if (tier?.require_wfh_approval == null) policyData.requireWfhApproval = false;
+        }
 
         // Full/half-day hours and the late-arrival cutoff follow the employee's own shift (same rule the punch server uses)
         const dayRules = shiftAwareDayRules(policyData.shiftStartTime, policyData.shiftEndTime, policyData.minFullDayHours, policyData.minHalfDayHours);

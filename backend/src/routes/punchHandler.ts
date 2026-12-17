@@ -90,9 +90,13 @@ export function arrivalStatus(opts: {
   if (isDirector) return mode === 'WFH' ? 'WFH' : 'PRESENT';
   // The cutoff follows the employee's own shift (1:00 PM for a normal day shift, the shift midpoint otherwise)
   if (mode !== 'SHOOT' && checkInMins >= (policy.halfDayCutoffMins ?? HALF_DAY_ARRIVAL_CUTOFF_MINS)) return 'HALF_DAY';
-  if (mode === 'WFH') return 'WFH';
   const lateAfter = (toMins(policy.shiftStart) ?? 630) + policy.gracePeriodMinutes;
-  if (mode === 'OFFICE' && checkInMins > lateAfter) return 'LATE';
+  // Late arrival applies only to strict (FIXED) timings, in the office and on WFH alike; flexible-hours
+  // tiers have no late rule (same as the director dashboard). A late WFH day stays a WFH day through
+  // approval_type = 'WFH'.
+  const late = policy.shiftType === 'FIXED' && checkInMins > lateAfter;
+  if (mode === 'WFH') return late ? 'LATE' : 'WFH';
+  if (mode === 'OFFICE' && late) return 'LATE';
   return 'PRESENT';
 }
 
@@ -238,6 +242,8 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         }
         const requested = String(body.workMode || '').toUpperCase();
         mode = requested === 'SHOOT' ? 'SHOOT' : requested === 'WFH' || body.isWfh === true ? 'WFH' : 'OFFICE';
+        // Remote (WFH-only) employees never punch in at the office: a normal punch-in is a WFH day
+        if (policy.wfhOnly && mode === 'OFFICE') mode = 'WFH';
 
         if (mode === 'OFFICE') {
           if (geofenceApplies && (gpsMissing || !withinRadius)) {
@@ -270,7 +276,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
           if (!isDirector && policy.maxWfhDaysMonthly <= 0) {
             throw new PunchError(403, 'Your workplace policy is office only: Work From Home is not allowed.');
           }
-          if (!isDirector) {
+          if (!isDirector && !policy.wfhOnly) {
             const [wfhRows]: any = await pool.query(
               `SELECT COUNT(DISTINCT work_date) AS c FROM attendance_records
                WHERE employee_id = ? AND YEAR(work_date) = YEAR(?) AND MONTH(work_date) = MONTH(?) AND work_date <> ?
@@ -283,7 +289,9 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
             }
           }
           approvalType = 'WFH';
-          exceptionReason = `Work From Home (WFH)${reason ? ` — ${reason}` : ''}`;
+          exceptionReason = policy.wfhOnly
+            ? `Remote employee — Work From Home${reason ? ` — ${reason}` : ''}`
+            : `Work From Home (WFH)${reason ? ` — ${reason}` : ''}`;
           if (!isDirector && policy.requireWfhApproval) {
             approvalStatus = 'PENDING';
             notifyType = 'WFH';
@@ -313,7 +321,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       case 'SHOOT_END': {
         requireClockedIn();
         if (state.mode !== 'SHOOT') throw new PunchError(409, 'You are not on a shoot / field work right now.');
-        mode = 'OFFICE';
+        mode = policy.wfhOnly ? 'WFH' : 'OFFICE';
         break;
       }
       case 'BREAK_START': {

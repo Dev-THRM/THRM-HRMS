@@ -545,16 +545,19 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
       // (company-specific tier preferred over the 'default' one, same as the director dashboard).
       let shiftStartForLate = '10:30';
       let graceForLate = 15;
+      // Flexible-hours tiers have no late rule (same as the punch server and the director dashboard)
+      let flexibleShift = false;
       if (empRows && empRows.length > 0) {
         const tierCode = empRows[0].policy_tier_code || 'FULL_TIME';
         const tierCompanyId = empRows[0].company_id || 'default';
         const [tierRows]: any = await pool.query(
-          `SELECT shift_start_time, grace_period_minutes FROM company_policy_tiers
+          `SELECT shift_type, shift_start_time, grace_period_minutes FROM company_policy_tiers
            WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
            ORDER BY (company_id = ?) DESC LIMIT 1`,
           [tierCompanyId, tierCode, tierCompanyId]
         ).catch(() => [[]]);
         const tier = tierRows && tierRows.length > 0 ? tierRows[0] : null;
+        flexibleShift = tier?.shift_type === 'FLEXIBLE';
         if (empRows[0].shift_start) shiftStartForLate = String(empRows[0].shift_start).substring(0, 5);
         else if (tier?.shift_start_time) shiftStartForLate = String(tier.shift_start_time).substring(0, 5);
         if (tier?.grace_period_minutes != null && !isNaN(Number(tier.grace_period_minutes))) {
@@ -698,7 +701,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         }
 
         // Late if first check-in is after shift start + tier grace period - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
-        if (!isDirectorUser && firstCheckIn && !isSunday) {
+        if (!isDirectorUser && !flexibleShift && firstCheckIn && !isSunday) {
           const firstInPunch = dayPunches.find((p: any) => p.type === 'IN' || p.type === 'SHOOT_START');
           let checkInMins: number | null = null;
           if (rec?.first_check_in) {
@@ -752,7 +755,12 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
             daysAbsent++;
           } else {
             status = 'PRESENT';
-            statusBadgeLabel = rec.status === 'WFH' ? 'Work From Home' : rec.status === 'LATE' ? 'Present (Late)' : 'Present';
+            statusBadgeLabel =
+              rec.status === 'WFH'
+                ? 'Work From Home'
+                : rec.status === 'LATE'
+                ? rec.approval_type === 'WFH' ? 'Work From Home (Late)' : 'Present (Late)'
+                : 'Present';
             daysPresent++;
           }
 
@@ -1054,7 +1062,7 @@ async function applyDecision(target: ApprovalTarget, approve: boolean, approverN
     await pool.query(
       `UPDATE attendance_records
        SET approval_status = 'APPROVED', approved_by = ?, approved_at = NOW(),
-           status = IF(approval_type = 'WFH' AND status IN ('PRESENT', 'LATE', 'ABSENT'), 'WFH',
+           status = IF(approval_type = 'WFH' AND status IN ('PRESENT', 'ABSENT'), 'WFH',
                        IF(status = 'ABSENT' AND last_check_out IS NULL, 'PRESENT', status))
        WHERE id = ?`,
       [approverName, target.id]

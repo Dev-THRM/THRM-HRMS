@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   Crown,
   GraduationCap,
+  House,
   Sparkles,
   Clapperboard,
   X,
@@ -135,6 +136,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     maxBreaksPerDay?: number;
     maxBreakMinutesTotal?: number;
     breakType?: 'FIXED' | 'FLEXIBLE';
+    /** Remote tier: every punch-in is Work From Home (no office geofence) */
+    wfhOnly?: boolean;
     office?: any;
     officeName?: string;
     officeAddress?: string;
@@ -288,7 +291,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   };
 
   // Directors/founders (and tiers without geofence enforcement) are exempt from location prompts
-  const isDirectorUser = Boolean(isDirectorAdmin || (effectivePolicy && !effectivePolicy.geofenceEnforced));
+  // Remote (WFH-only) staff have no geofence either, but they are NOT directors: shoots still need a reason
+  const isWfhOnly = Boolean(effectivePolicy?.wfhOnly) && !isDirectorAdmin;
+  const isDirectorUser = Boolean(isDirectorAdmin || (effectivePolicy && !effectivePolicy.geofenceEnforced && !isWfhOnly));
 
   const openReasonModal = (action: 'PUNCH_IN' | 'SWITCH_SHOOT' | 'LEFT_GEOFENCE', category: typeof reasonCategory, notice?: string | null) => {
     setPendingAction(action);
@@ -318,6 +323,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
         // Shoot / field punch-in always needs the shoot or meeting details for the directors
         openReasonModal('PUNCH_IN', 'SHOOT');
       }
+      return;
+    }
+
+    // Remote employees: a normal punch-in is always Work From Home, with no office location check
+    if (isWfhOnly) {
+      const wfhRes = await punchIn('WFH');
+      showToast(wfhRes.message);
       return;
     }
 
@@ -413,7 +425,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   // allowed radius (two consecutive readings, allowing for GPS accuracy), ask why and send the
   // directors a field-work request. Works while the app is open (browsers pause GPS in the background).
   useEffect(() => {
-    if (punchState !== 'CLOCKED_IN' || currentWorkMode !== 'OFFICE' || isDirectorUser) return;
+    // Not on WFH days either (remote staff, or a regular employee who punched in as Work From Home)
+    if (punchState !== 'CLOCKED_IN' || currentWorkMode !== 'OFFICE' || isDirectorUser || isWfhOnly || approvalType === 'WFH') return;
     if (!officeConfig.latitude || !officeConfig.longitude || typeof navigator === 'undefined' || !navigator.geolocation) return;
 
     const radius = Number(effectivePolicy?.allowedRadiusMeters ?? officeConfig.radiusMeters) || 50;
@@ -448,7 +461,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     );
     return () => navigator.geolocation.clearWatch(watchId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [punchState, currentWorkMode, isDirectorUser, officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.allowedRadiusMeters]);
+  }, [punchState, currentWorkMode, isDirectorUser, isWfhOnly, approvalType, officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.allowedRadiusMeters]);
 
   const formatTimer = (sec: number) => {
     const h = Math.floor(sec / 3600);
@@ -586,6 +599,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         ? 'bg-amber-50 text-amber-800 border-amber-200'
                         : effectivePolicy.tierCode === 'INTERN'
                         ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : isWfhOnly
+                        ? 'bg-violet-50 text-violet-800 border-violet-200'
                         : 'bg-teal-50 text-teal-800 border-teal-200'
                     }`}
                   >
@@ -600,6 +615,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <>
                         <GraduationCap className="w-3.5 h-3.5 text-indigo-600" />
                         <span>Intern Policy • {effectivePolicy.minFullDayHours}h Target</span>
+                      </>
+                    ) : isWfhOnly ? (
+                      <>
+                        <House className="w-3.5 h-3.5 text-violet-600" />
+                        <span>Remote Staff • Work From Home • {effectivePolicy.minFullDayHours}h Target</span>
                       </>
                     ) : (
                       <>
@@ -641,8 +661,17 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                           : 'text-slate-500 hover:text-slate-900'
                       }`}
                     >
-                      <Building2 className="w-3.5 h-3.5 text-teal-600" />
-                      <span>Office Punch</span>
+                      {isWfhOnly ? (
+                        <>
+                          <House className="w-3.5 h-3.5 text-violet-600" />
+                          <span>Work From Home</span>
+                        </>
+                      ) : (
+                        <>
+                          <Building2 className="w-3.5 h-3.5 text-teal-600" />
+                          <span>Office Punch</span>
+                        </>
+                      )}
                     </button>
                     <button
                       type="button"
@@ -669,6 +698,17 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <Clapperboard className="w-8 h-8 mb-1 fill-white" />
                       <span className="tracking-wide">PUNCH IN</span>
                       <span className="text-[10px] font-bold text-amber-200 uppercase tracking-widest mt-0.5">ON SHOOT</span>
+                    </button>
+                  ) : isWfhOnly ? (
+                    <button
+                      onClick={handlePunchIn}
+                      disabled={isPunching}
+                      className="disabled:opacity-60 disabled:cursor-wait relative w-44 h-44 sm:w-48 sm:h-48 rounded-full font-extrabold text-base flex flex-col items-center justify-center shadow-lg transition-all cursor-pointer hover:scale-105 active:scale-95 text-white bg-gradient-to-tr from-violet-700 via-violet-600 to-purple-500 shadow-violet-600/30"
+                    >
+                      <span className="absolute inset-0 rounded-full border-2 border-violet-400/50 animate-ping pointer-events-none" />
+                      <House className="w-9 h-9 mb-1.5" />
+                      <span className="tracking-wide text-lg">{isPunching ? 'PUNCHING…' : 'PUNCH IN'}</span>
+                      <span className="text-[10px] font-bold text-violet-100 uppercase tracking-widest mt-0.5">WORK FROM HOME</span>
                     </button>
                   ) : (
                     <button
@@ -701,6 +741,10 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {selectedWorkMode === 'SHOOT' ? (
                     <p className="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-3 py-1 rounded-full">
                       <StatusIcon name="shoot" /> Direct Shoot / Field Attendance • 100% active work hours
+                    </p>
+                  ) : isWfhOnly ? (
+                    <p className="text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200/80 px-3 py-1 rounded-full">
+                      ● Remote employee • No office location check
                     </p>
                   ) : (
                     <p className={`text-xs font-semibold ${isLocating ? 'text-amber-600' : isInsideGeofence ? 'text-emerald-700' : 'text-rose-600'}`}>
@@ -789,7 +833,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Hours Bento Tile */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block"><StatusIcon name="office" /> In-Office</span>
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        {approvalType === 'WFH' ? <><StatusIcon name="wfh" /> Work From Home</> : <><StatusIcon name="office" /> In-Office</>}
+                      </span>
                       <span className="text-sm font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
@@ -819,8 +865,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       onClick={() => runAction(returnToOffice)}
                       className="w-full py-2.5 px-3 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-bold border border-teal-200 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
                     >
-                      <Building2 className="w-4 h-4 text-teal-600" />
-                      <span>Return to Office Base</span>
+                      {isWfhOnly ? <House className="w-4 h-4 text-teal-600" /> : <Building2 className="w-4 h-4 text-teal-600" />}
+                      <span>{isWfhOnly ? 'Back to Work From Home' : 'Return to Office Base'}</span>
                     </button>
                   )}
 
@@ -897,7 +943,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   {/* Split Summary */}
                   <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid grid-cols-2 gap-2 text-left">
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
-                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block"><StatusIcon name="office" /> In-Office</span>
+                      <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
+                        {approvalType === 'WFH' ? <><StatusIcon name="wfh" /> Work From Home</> : <><StatusIcon name="office" /> In-Office</>}
+                      </span>
                       <span className="text-xs font-black text-teal-800 font-mono">
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>

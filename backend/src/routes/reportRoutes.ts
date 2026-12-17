@@ -399,7 +399,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           s.missedPunchOuts++;
           day.flags.push('No punch-out — hours not counted');
         }
-        if (countsAsWorkDay && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && !isWfh) {
+        if (countsAsWorkDay && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && policy.shiftType === 'FIXED') {
           day.lateMinutes = checkInMins - shiftStart;
           s.lateArrivals++;
           s.lateMinutes += day.lateMinutes;

@@ -335,7 +335,11 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
   if (override) status = override;
 
   const approvalStatusUpdate = override && override !== 'ABSENT' ? 'APPROVED' : record?.approval_status || 'APPROVED';
-  const approvalTypeUpdate = override === 'WFH' ? 'WFH' : record?.approval_type || 'NONE';
+  // A WFH first punch marks the day as WFH even when its status is LATE (strict-timing WFH late arrival)
+  const approvalTypeUpdate =
+    override === 'WFH' || (firstMode === 'WFH' && (record?.approval_type || 'NONE') === 'NONE')
+      ? 'WFH'
+      : record?.approval_type || 'NONE';
 
   const values = {
     status,

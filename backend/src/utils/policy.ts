@@ -5,6 +5,8 @@ export interface EffectivePolicySettings {
   companyId: string;
   tierCode: string;
   isDirector: boolean;
+  /** REMOTE tier: the employee always works from home (no geofence, no monthly WFH cap). */
+  wfhOnly: boolean;
   officeName: string;
   officeLat: number;
   officeLng: number;
@@ -21,6 +23,8 @@ export interface EffectivePolicySettings {
   lunchBreakEnd: string;
   teaBreakStart: string;
   teaBreakEnd: string;
+  /** FIXED = strict timings (late arrival applies, also on WFH days); FLEXIBLE = self-paced */
+  shiftType: 'FIXED' | 'FLEXIBLE';
   /** HH:mm */
   shiftStart: string;
   /** HH:mm */
@@ -39,10 +43,14 @@ export interface EffectivePolicySettings {
   halfDayCutoffMins: number;
 }
 
+/** Policy tier for employees who only work from home. */
+export const REMOTE_TIER_CODE = 'REMOTE';
+
 const DEFAULT_POLICY: EffectivePolicySettings = {
   companyId: 'default',
   tierCode: 'FULL_TIME',
   isDirector: false,
+  wfhOnly: false,
   officeName: 'Main Office',
   officeLat: 0,
   officeLng: 0,
@@ -59,6 +67,7 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   lunchBreakEnd: '14:15',
   teaBreakStart: '16:30',
   teaBreakEnd: '16:45',
+  shiftType: 'FIXED',
   shiftStart: '10:30',
   shiftEnd: '19:00',
   gracePeriodMinutes: 15,
@@ -160,6 +169,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
 
   const s = settingRows?.[0] || {};
   const t = tierRows?.[0] || {};
+  const wfhOnly = !isDirector && tierCode === REMOTE_TIER_CODE;
 
   const tierRadius = num(t.allowed_radius_meters);
   const settingsRadius = num(s.geofence_radius_meters);
@@ -185,15 +195,21 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     companyId,
     tierCode,
     isDirector,
+    wfhOnly,
     officeName: s.office_name || DEFAULT_POLICY.officeName,
     officeLat: num(s.latitude) || 0,
     officeLng: num(s.longitude) || 0,
-    geofenceEnforced: isDirector ? false : bool(t.geofence_enforced) ?? true,
+    geofenceEnforced: isDirector || wfhOnly ? false : bool(t.geofence_enforced) ?? true,
     allowedRadiusMeters,
     maxDevicesPerEmployee: isDirector ? 99 : num(t.max_devices_per_employee) || num(s.max_devices_per_employee) || 1,
-    allowWfh: isDirector ? true : bool(t.allow_wfh) ?? bool(s.allow_wfh) ?? DEFAULT_POLICY.allowWfh,
-    requireWfhApproval: isDirector ? false : bool(t.require_wfh_approval) ?? bool(s.require_wfh_approval) ?? true,
-    maxWfhDaysMonthly: num(t.max_wfh_days_monthly) ?? num(s.max_wfh_days_monthly) ?? DEFAULT_POLICY.maxWfhDaysMonthly,
+    allowWfh: isDirector || wfhOnly ? true : bool(t.allow_wfh) ?? bool(s.allow_wfh) ?? DEFAULT_POLICY.allowWfh,
+    requireWfhApproval: isDirector
+      ? false
+      : wfhOnly
+        ? bool(t.require_wfh_approval) ?? false
+        : bool(t.require_wfh_approval) ?? bool(s.require_wfh_approval) ?? true,
+    // Remote employees have no monthly WFH cap
+    maxWfhDaysMonthly: wfhOnly ? 31 : num(t.max_wfh_days_monthly) ?? num(s.max_wfh_days_monthly) ?? DEFAULT_POLICY.maxWfhDaysMonthly,
     maxBreaksPerDay:
       settingsBreaks && settingsBreaks > 0 ? settingsBreaks : !isStaleDefault && rawTierBreaks ? rawTierBreaks : DEFAULT_POLICY.maxBreaksPerDay,
     maxBreakMinutesTotal:
@@ -203,6 +219,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     lunchBreakEnd: hhmm(t.lunch_break_end) || hhmm(s.lunch_break_end) || DEFAULT_POLICY.lunchBreakEnd,
     teaBreakStart: hhmm(t.tea_break_start) || hhmm(s.tea_break_start) || DEFAULT_POLICY.teaBreakStart,
     teaBreakEnd: hhmm(t.tea_break_end) || hhmm(s.tea_break_end) || DEFAULT_POLICY.teaBreakEnd,
+    shiftType: t.shift_type === 'FLEXIBLE' ? 'FLEXIBLE' : 'FIXED',
     shiftStart,
     shiftEnd,
     gracePeriodMinutes: num(t.grace_period_minutes) ?? num(s.grace_period_minutes) ?? DEFAULT_POLICY.gracePeriodMinutes,

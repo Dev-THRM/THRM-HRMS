@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   GraduationCap,
   Crown,
+  House,
   Users,
   Shield,
   Sparkles,
@@ -94,8 +95,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   
   // Multi-Tier Workplace Policies
   const [policyTiers, setPolicyTiers] = useState<PolicyTier[]>([]);
-  const [activeTierCode, setActiveTierCode] = useState<'FULL_TIME' | 'INTERN' | 'DIRECTOR' | 'EMPLOYEES'>('FULL_TIME');
+  const [activeTierCode, setActiveTierCode] = useState<'FULL_TIME' | 'INTERN' | 'DIRECTOR' | 'REMOTE' | 'EMPLOYEES'>('FULL_TIME');
   const [activeTierData, setActiveTierData] = useState<PolicyTier | null>(null);
+  // The Remote tier is WFH-only: WFH is always on and unlimited, and there is no office geofence
+  const isRemoteTier = activeTierCode === 'REMOTE';
 
   // Employee Rostering
   const [employees, setEmployees] = useState<CompanyEmployee[]>([]);
@@ -189,7 +192,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
   }, [companyId]);
 
   // Switch between policy tiers
-  const handleSelectTier = (tierCode: 'FULL_TIME' | 'INTERN' | 'DIRECTOR' | 'EMPLOYEES') => {
+  const handleSelectTier = (tierCode: 'FULL_TIME' | 'INTERN' | 'DIRECTOR' | 'REMOTE' | 'EMPLOYEES') => {
     setActiveTierCode(tierCode);
     if (tierCode !== 'EMPLOYEES') {
       const found = policyTiers.find((t) => t.tierCode === tierCode);
@@ -779,8 +782,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
         </section>
 
         {/* POLICY TIER SELECTOR CARDS */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+
           {/* 1. Full Time */}
           <button
             type="button"
@@ -861,7 +864,31 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
             </div>
           </button>
 
-          {/* 4. Employee Roster & Custom Shifts */}
+          {/* 4. Remote / WFH-only */}
+          <button
+            type="button"
+            onClick={() => handleSelectTier('REMOTE')}
+            className={`p-4 rounded-2xl text-left border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+              activeTierCode === 'REMOTE'
+                ? 'bg-violet-50/80 border-violet-500 shadow-sm ring-1 ring-violet-500/30'
+                : 'bg-white border-slate-200 hover:border-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="w-8 h-8 rounded-xl bg-violet-100/70 text-violet-800 flex items-center justify-center font-bold">
+                <House className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-violet-700 bg-white px-2 py-0.5 rounded-md border border-violet-200/60">
+                Tier 4
+              </span>
+            </div>
+            <div>
+              <h3 className="font-bold text-xs text-slate-900">Remote / WFH-only</h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">Always WFH, No Geofence, No WFH Limit</p>
+            </div>
+          </button>
+
+          {/* 5. Employee Roster & Custom Shifts */}
           <button
             type="button"
             onClick={() => handleSelectTier('EMPLOYEES')}
@@ -897,16 +924,20 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 ? 'bg-amber-50/50 border-amber-200 text-amber-950'
                 : activeTierCode === 'INTERN'
                 ? 'bg-indigo-50/50 border-indigo-200 text-indigo-950'
+                : isRemoteTier
+                ? 'bg-violet-50/50 border-violet-200 text-violet-950'
                 : 'bg-teal-50/50 border-teal-200 text-teal-950'
             }`}>
               <div className="flex items-center gap-3">
                 <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${
                   activeTierCode === 'DIRECTOR' ? 'bg-amber-200/70 text-amber-900' :
                   activeTierCode === 'INTERN' ? 'bg-indigo-200/70 text-indigo-900' :
+                  isRemoteTier ? 'bg-violet-200/70 text-violet-900' :
                   'bg-teal-200/70 text-teal-900'
                 }`}>
                   {activeTierCode === 'DIRECTOR' ? <Crown className="w-5 h-5" /> :
                    activeTierCode === 'INTERN' ? <GraduationCap className="w-5 h-5" /> :
+                   isRemoteTier ? <House className="w-5 h-5" /> :
                    <ShieldCheck className="w-5 h-5" />}
                 </div>
                 <div>
@@ -916,6 +947,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {isRemoteTier ? (
+                  <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-violet-100 text-violet-800 border border-violet-300">
+                    Work From Home only — every punch-in is WFH
+                  </span>
+                ) : (
+                <>
                 {activeTierData.geofenceEnforced ? (
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700">
                     Geofence: {activeTierData.allowedRadiusMeters}m
@@ -928,6 +965,8 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700">
                   WFH: {activeTierData.maxWfhDaysMonthly} Days/mo
                 </span>
+                </>
+                )}
               </div>
             </div>
 
@@ -1024,10 +1063,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     <div className="pt-2">
                       <button
                         type="button"
+                        disabled={isRemoteTier}
+                        title={isRemoteTier ? 'Always on for the Remote tier' : undefined}
                         onClick={() => setActiveTierData({ ...activeTierData, allowWfh: !activeTierData.allowWfh })}
                         className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors cursor-pointer ${
-                          activeTierData.allowWfh ? 'bg-sky-600' : 'bg-slate-300'
-                        }`}
+                          activeTierData.allowWfh || isRemoteTier ? 'bg-sky-600' : 'bg-slate-300'
+                        } disabled:opacity-40 disabled:cursor-not-allowed`}
                       >
                         <span
                           className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
@@ -1066,15 +1107,15 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-[11px] font-semibold text-slate-700">Max Monthly WFH Allowance</label>
                     <span className="text-xs font-bold text-sky-700 font-mono">
-                      {activeTierData.maxWfhDaysMonthly === 31 ? 'Unlimited (31 Days)' : `${activeTierData.maxWfhDaysMonthly} Days / Month`}
+                      {isRemoteTier || activeTierData.maxWfhDaysMonthly === 31 ? 'Unlimited (31 Days)' : `${activeTierData.maxWfhDaysMonthly} Days / Month`}
                     </span>
                   </div>
                   <input
                     type="range"
                     min="0"
                     max="31"
-                    disabled={!activeTierData.allowWfh}
-                    value={activeTierData.maxWfhDaysMonthly}
+                    disabled={!activeTierData.allowWfh || isRemoteTier}
+                    value={isRemoteTier ? 31 : activeTierData.maxWfhDaysMonthly}
                     onChange={(e) => setActiveTierData({ ...activeTierData, maxWfhDaysMonthly: parseInt(e.target.value) || 0 })}
                     className="w-full accent-sky-600 cursor-pointer h-1.5 bg-slate-200 rounded-lg disabled:opacity-40"
                   />
@@ -1084,6 +1125,11 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     <span>12 (Interns)</span>
                     <span>31 (Unlimited)</span>
                   </div>
+                  {isRemoteTier && (
+                    <p className="text-[10px] text-violet-700 pt-2">
+                      Remote staff always work from home, so WFH is always on and unlimited. Turn on Manager Pre-Approval if each WFH day should still be approved.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1113,10 +1159,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                     </div>
                     <button
                       type="button"
+                      disabled={isRemoteTier}
+                      title={isRemoteTier ? 'Remote staff have no office geofence' : undefined}
                       onClick={() => setActiveTierData({ ...activeTierData, geofenceEnforced: !activeTierData.geofenceEnforced })}
                       className={`relative inline-flex h-5 w-10 items-center rounded-full transition-colors cursor-pointer ${
-                        activeTierData.geofenceEnforced ? 'bg-emerald-600' : 'bg-slate-300'
-                      }`}
+                        activeTierData.geofenceEnforced && !isRemoteTier ? 'bg-emerald-600' : 'bg-slate-300'
+                      } disabled:opacity-40 disabled:cursor-not-allowed`}
                     >
                       <span
                         className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
@@ -1582,6 +1630,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                 <option value="FULL_TIME">Regular Full-Time</option>
                                 <option value="INTERN">Intern / Student</option>
                                 <option value="DIRECTOR">Director / Leadership</option>
+                                <option value="REMOTE">Remote / WFH-only</option>
                               </select>
                             ) : (
                               <span
@@ -1590,15 +1639,19 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                                     ? 'bg-amber-50 text-amber-800 border-amber-200'
                                     : emp.policyTierCode === 'INTERN'
                                     ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                                    : emp.policyTierCode === 'REMOTE'
+                                    ? 'bg-violet-50 text-violet-800 border-violet-200'
                                     : 'bg-teal-50 text-teal-800 border-teal-200'
                                 }`}
                               >
                                 {emp.policyTierCode === 'DIRECTOR' ? <Crown className="w-3 h-3 text-amber-600" /> :
                                  emp.policyTierCode === 'INTERN' ? <GraduationCap className="w-3 h-3 text-indigo-600" /> :
+                                 emp.policyTierCode === 'REMOTE' ? <House className="w-3 h-3 text-violet-600" /> :
                                  <Shield className="w-3 h-3 text-teal-600" />}
                                 <span>
                                   {emp.policyTierCode === 'DIRECTOR' ? 'Director' :
                                    emp.policyTierCode === 'INTERN' ? 'Intern / Student' :
+                                   emp.policyTierCode === 'REMOTE' ? 'Remote / WFH-only' :
                                    'Full-Time'}
                                 </span>
                               </span>
@@ -1771,10 +1824,12 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
                         newlyOnboarded.policyTierCode === 'DIRECTOR' ? 'bg-amber-50 text-amber-800 border-amber-200' :
                         newlyOnboarded.policyTierCode === 'INTERN' ? 'bg-indigo-50 text-indigo-800 border-indigo-200' :
+                        newlyOnboarded.policyTierCode === 'REMOTE' ? 'bg-violet-50 text-violet-800 border-violet-200' :
                         'bg-teal-50 text-teal-800 border-teal-200'
                       }`}>
                         {newlyOnboarded.policyTierCode === 'DIRECTOR' ? 'Director' :
-                         newlyOnboarded.policyTierCode === 'INTERN' ? 'Intern' : 'Full-Time'}
+                         newlyOnboarded.policyTierCode === 'INTERN' ? 'Intern' :
+                         newlyOnboarded.policyTierCode === 'REMOTE' ? 'Remote' : 'Full-Time'}
                       </span>
                     </div>
 
@@ -2044,9 +2099,10 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                       const ftTiming = getTierTiming('FULL_TIME');
                       const internTiming = getTierTiming('INTERN');
                       const dirTiming = getTierTiming('DIRECTOR');
+                      const remoteTiming = getTierTiming('REMOTE');
 
                       return (
-                        <div className="grid grid-cols-3 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {/* Tier 1: FULL_TIME */}
                           <button
                             type="button"
@@ -2109,6 +2165,28 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                               <span className="font-bold text-[11px] text-slate-900 block">Director</span>
                               <span className="text-[10px] text-amber-700 font-mono font-medium block leading-tight">
                                 {format12Hour(dirTiming.start)} – {format12Hour(dirTiming.end)}
+                              </span>
+                            </div>
+                          </button>
+
+                          {/* Tier 4: REMOTE */}
+                          <button
+                            type="button"
+                            onClick={() => handleTierChangeInForm('REMOTE')}
+                            className={`p-2.5 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-1.5 ${
+                              onboardForm.policyTierCode === 'REMOTE'
+                                ? 'bg-violet-50/80 border-violet-500 ring-1 ring-violet-500/20 shadow-xs'
+                                : 'bg-white border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <House className="w-3.5 h-3.5 text-violet-600" />
+                              <span className="text-[9px] font-bold text-violet-800 bg-violet-100/60 px-1.5 py-0.5 rounded">Tier 4</span>
+                            </div>
+                            <div>
+                              <span className="font-bold text-[11px] text-slate-900 block">Remote / WFH</span>
+                              <span className="text-[10px] text-violet-700 font-mono font-medium block leading-tight">
+                                {format12Hour(remoteTiming.start)} – {format12Hour(remoteTiming.end)}
                               </span>
                             </div>
                           </button>

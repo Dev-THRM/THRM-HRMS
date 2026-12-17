@@ -20,6 +20,7 @@ import {
   Check,
   AlertTriangle,
   GraduationCap,
+  House,
   Crown,
   Shield,
   Coffee,
@@ -495,7 +496,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
       const matchTier = selectedTier === 'ALL' || emp.policyTierCode === selectedTier;
 
       // Status
-      const matchStatus = selectedStatus === 'ALL' || emp.todayAttendance.status === selectedStatus;
+      // A late WFH employee shows as WFH but must also be found under Late (and on a break, under both)
+      const today = emp.todayAttendance;
+      const matchStatus =
+        selectedStatus === 'ALL' ||
+        today.status === selectedStatus ||
+        (selectedStatus === 'LATE' && today.isLate && emp.policyTierCode !== 'DIRECTOR') ||
+        (selectedStatus === 'WFH' && today.isWfh && today.status !== 'ON_LEAVE' && today.status !== 'NOT_IN');
 
       return matchSearch && matchDept && matchTier && matchStatus;
     });
@@ -558,7 +565,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
         return (
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 text-sky-700 border border-sky-200">
             <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-            Work From Home
+            {isLate && !isDirectorEmp ? 'Work From Home · Late' : 'Work From Home'}
           </span>
         );
       case 'ON_LEAVE':
@@ -593,6 +600,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
             <GraduationCap className="w-3 h-3 text-indigo-600" />
             Intern / Student
+          </span>
+        );
+      case 'REMOTE':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
+            <House className="w-3 h-3 text-violet-600" />
+            Remote / WFH
           </span>
         );
       default:
