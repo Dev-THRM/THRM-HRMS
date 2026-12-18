@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { KeyRound, Copy, Check, Mail } from 'lucide-react';
 import { API_BASE } from '../../config/api';
 import { ChangeEmailForm } from '../common/ChangeEmailForm';
+import { ChangeNameForm } from '../common/ChangeNameForm';
 
 interface EmailLogRow {
   kind: string;
@@ -28,11 +29,13 @@ export const AccountAccessCard: React.FC<{
   employeeName: string;
   email?: string | null;
   onEmailChanged: (email: string) => void;
+  onNameChanged: (name: string) => void;
 }> = ({
   employeeId,
   employeeName,
   email,
   onEmailChanged,
+  onNameChanged,
 }) => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string; link?: string } | null>(null);
@@ -119,6 +122,7 @@ export const AccountAccessCard: React.FC<{
         </div>
       )}
 
+      <ChangeNameForm employeeId={employeeId} currentName={employeeName} onChanged={onNameChanged} />
       <ChangeEmailForm
         employeeId={employeeId}
         employeeName={employeeName}

@@ -2754,6 +2754,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   employeeId={selectedEmployee.id}
                   employeeName={selectedEmployee.name}
                   email={selectedEmployee.email}
+                  onNameChanged={(name) => {
+                    setSelectedEmployee((prev) => (prev ? { ...prev, name } : prev));
+                    void loadDashboardData(false);
+                  }}
                   onEmailChanged={(email) => {
                     setSelectedEmployee((prev) => (prev ? { ...prev, email } : prev));
                     void loadDashboardData(false);

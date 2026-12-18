@@ -45,6 +45,9 @@ const SESSION_ALIVE_KEY = 'thrm_session_alive';
 // Signed in with a password but the required 4-digit PIN is not chosen yet: a refresh must not skip it
 const PIN_SETUP_PENDING_KEY = 'thrm_pin_setup_pending';
 
+/** Fired after the signed-in user changes their own name, so every header shows it straight away. */
+export const PROFILE_CHANGED_EVENT = 'thrm-profile-changed';
+
 export const authService = {
   // Get active session token
   getToken(): string | null {
@@ -424,6 +427,21 @@ export const authService = {
     patch('thrm_company_admin', 'email');
     patch('thrm_company_data', 'adminEmail');
     if (getPersistentItem(LAST_EMAIL_KEY)) setPersistentItem(LAST_EMAIL_KEY, email);
+  },
+
+  /** After changing your own name: update it everywhere it is kept on this device. */
+  applyNameChange(name: string) {
+    const avatarText = name.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase();
+    for (const key of [EMPLOYEE_KEY, REMEMBERED_KEY, 'thrm_company_admin']) {
+      const raw = getPersistentItem(key);
+      if (!raw) continue;
+      try {
+        setPersistentItem(key, JSON.stringify({ ...JSON.parse(raw), name, avatarText }));
+      } catch {
+        // unreadable entry: leave it
+      }
+    }
+    window.dispatchEvent(new CustomEvent(PROFILE_CHANGED_EVENT, { detail: { name, avatarText } }));
   },
 
   /**

@@ -3,6 +3,7 @@ import { Settings, LogOut, X, Phone, KeyRound, Mail, CheckCircle2, AlertCircle }
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { API_BASE } from '../../config/api';
 import { ChangeEmailForm } from './ChangeEmailForm';
+import { ChangeNameForm } from './ChangeNameForm';
 import { isValidPhone, sanitizePhoneInput } from '../../utils/validation';
 
 interface ProfileMenuProps {
@@ -183,9 +184,12 @@ const ProfileSettingsModal: React.FC<{
         </div>
 
         {employee.role === 'ADMIN' ? (
-          <ChangeEmailForm employeeId={employee.id} onChanged={onEmailChanged} />
+          <>
+            <ChangeNameForm employeeId={employee.id} currentName={employee.name} />
+            <ChangeEmailForm employeeId={employee.id} onChanged={onEmailChanged} />
+          </>
         ) : (
-          <p className="text-[11px] text-slate-500">To change your email, ask your company director.</p>
+          <p className="text-[11px] text-slate-500">To change your name or email, ask your company director.</p>
         )}
 
         <div className="space-y-1.5">

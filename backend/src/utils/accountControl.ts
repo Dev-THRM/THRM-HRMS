@@ -9,7 +9,7 @@ export interface ManageableAccount {
 }
 
 /**
- * Who may manage whose sign-in (change the email, create a password-reset link): directors manage their own
+ * Who may manage whose account (change the name or email, create a password-reset link): directors manage their own
  * and their employees'. Another director's can only be managed by the company owner, and the owner's only
  * by the owner. Anything that lets someone into an account must check this, or a director could take it over.
  */
@@ -29,9 +29,9 @@ export async function loadManageableAccount(
     if (!emp || !actor.companyId || emp.company_id !== actor.companyId) {
       return { status: 403, message: 'You do not have access to this employee.' };
     }
-    if (ownedCompany) return { status: 403, message: "Only the company owner can manage the owner's sign-in details." };
+    if (ownedCompany) return { status: 403, message: "Only the company owner can manage the owner's account details." };
     if (resolveEffectiveRole(emp) === 'ADMIN' && actor.id !== actor.companyId) {
-      return { status: 403, message: "Only the company owner can manage another director's sign-in details." };
+      return { status: 403, message: "Only the company owner can manage another director's account details." };
     }
   }
   return {

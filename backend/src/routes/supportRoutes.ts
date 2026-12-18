@@ -4,6 +4,7 @@ import { requireAdmin, requireEmployeeAccess } from '../middleware/auth';
 import { sendPasswordResetEmail, describeMailError } from '../utils/mailer';
 import { createResetLink } from '../utils/resetLinks';
 import { loadManageableAccount } from '../utils/accountControl';
+import { isValidPersonName } from '../utils/validation';
 
 /**
  * Director account-support tools. Mounted at /api/company (directors only).
@@ -60,6 +61,47 @@ supportRouter.post('/employees/:employeeId/send-reset-link', requireAdmin, async
   } catch (err: any) {
     console.error('Send reset link error:', err);
     res.status(500).json({ success: false, message: 'Server error creating the reset link.' });
+  }
+});
+
+/**
+ * Change the name shown across the app (dashboards, reports, emails).
+ * The owner's name lives in both `companies` and `employees` (same id); both are updated together.
+ * PUT /api/company/employees/:employeeId/name   body: { name }
+ */
+supportRouter.put('/employees/:employeeId/name', requireAdmin, async (req: Request, res: Response): Promise<void> => {
+  try {
+    if (!getDbStatus()) {
+      res.status(503).json({ success: false, message: 'Database is unavailable. Please try again shortly.' });
+      return;
+    }
+    const { target, status, message } = await loadManageableAccount(req.authUser!, String(req.params.employeeId));
+    if (!target) {
+      res.status(status!).json({ success: false, message });
+      return;
+    }
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim().replace(/\s+/g, ' ') : '';
+    if (!isValidPersonName(name)) {
+      res.status(400).json({ success: false, message: 'Enter a valid full name (2–60 letters; spaces, dots, hyphens and apostrophes are allowed).' });
+      return;
+    }
+
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      await conn.query('UPDATE employees SET name = ? WHERE id = ?', [name, target.id]);
+      await conn.query('UPDATE companies SET admin_name = ? WHERE id = ?', [name, target.id]);
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+    res.json({ success: true, name, isSelf: target.isSelf, message: target.isSelf ? 'Your name was updated.' : `Name changed to ${name}.` });
+  } catch (err: any) {
+    console.error('Change name error:', err);
+    res.status(500).json({ success: false, message: 'Server error changing the name.' });
   }
 });
 

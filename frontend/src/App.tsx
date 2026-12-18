@@ -7,7 +7,7 @@ import { AdminDashboardPage } from './pages/dashboard/AdminDashboardPage';
 import { CompanyConfigPage } from './pages/company/CompanyConfigPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { EmployeeOnboardingPage } from './pages/onboarding/EmployeeOnboardingPage';
-import { authService, type AuthenticatedEmployee } from './services/authService';
+import { authService, PROFILE_CHANGED_EVENT, type AuthenticatedEmployee } from './services/authService';
 import { onboardingService } from './services/onboardingService';
 import { SESSION_EXPIRED_EVENT } from './services/apiClient';
 
@@ -106,6 +106,15 @@ export function App() {
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
+  }, []);
+
+  useEffect(() => {
+    const onProfileChanged = (e: Event) => {
+      const changes = (e as CustomEvent<Pick<AuthenticatedEmployee, 'name' | 'avatarText'>>).detail;
+      setEmployee((prev) => (prev ? { ...prev, ...changes } : prev));
+    };
+    window.addEventListener(PROFILE_CHANGED_EVENT, onProfileChanged);
+    return () => window.removeEventListener(PROFILE_CHANGED_EVENT, onProfileChanged);
   }, []);
 
   const handleAuthenticated = (authenticatedEmp: AuthenticatedEmployee, initialView?: 'dashboard' | 'punch' | 'config') => {
