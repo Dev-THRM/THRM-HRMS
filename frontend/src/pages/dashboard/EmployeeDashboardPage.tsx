@@ -599,6 +599,14 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 <span className="text-[10px] text-slate-400 font-medium">Days Left</span>
               </div>
             </div>
+
+            {(effectivePolicy?.leaveBalances?.absentDays ?? 0) > 0 && (
+              <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                {effectivePolicy?.leaveBalances?.absentDays} day(s) absent without applying for leave this year:{' '}
+                {effectivePolicy?.leaveBalances?.absentCoveredByPaid ?? 0} taken from Paid Leave,{' '}
+                {effectivePolicy?.leaveBalances?.absentUnpaid ?? 0} unpaid (salary deducted).
+              </p>
+            )}
           </div>
 
           {/* Right Column (6 cols): Workplace Profile Card */}

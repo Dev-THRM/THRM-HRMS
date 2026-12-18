@@ -4,6 +4,7 @@ import { requireAdmin, authCompanyId, requireEmployeeAccess } from '../middlewar
 import { getEmployeePolicySettings } from '../utils/policy';
 import { getISTDate } from '../utils/timeUtils';
 import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
+import { computeLeaveUsage } from '../services/leaveUsage';
 
 /**
  * Salary-audit attendance reports for directors / company admins.
@@ -156,6 +157,16 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       for (const r of salRows || []) salaryByEmp.set(r.employee_id, r);
     }
 
+    // Unmarked absences count as leave: they use up the year's paid leave (PL) first, in date order
+    const coveredAbsences = new Map<string, Set<string>>();
+    for (const y of Array.from(new Set(dates.map((d) => Number(d.slice(0, 4)))))) {
+      const usage = await computeLeaveUsage(empIds, { year: y });
+      for (const [id, u] of usage) {
+        if (!coveredAbsences.has(id)) coveredAbsences.set(id, new Set());
+        for (const d of u.coveredAbsenceDates) coveredAbsences.get(id)!.add(d);
+      }
+    }
+
     const report = [];
     const totals = {
       employees: 0,
@@ -204,6 +215,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         fieldDays: 0,
         halfDays: 0,
         absentDays: 0,
+        /** Absent days paid out of the PL balance (no loss of pay) */
+        absentPaidLeaveDays: 0,
         weekOffWorkedDays: 0,
         leaves: { casual: 0, sick: 0, paid: 0, unpaid: 0, halfDay: 0, total: 0 },
         pendingLeaveDays: 0,
@@ -225,6 +238,17 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         onTimeRate: 100,
       };
       const days: DayRow[] = [];
+      const paidAbsences = coveredAbsences.get(emp.id) || new Set<string>();
+      /** An absent day the PL balance pays for: counted as paid leave, no loss of pay */
+      const payFromPaidLeave = (day: DayRow): void => {
+        if (!paidAbsences.has(day.date)) return;
+        day.label += ' — paid leave (PL) used';
+        day.leaveType = 'PAID';
+        day.lop = 0;
+        s.leaves.paid++;
+        s.leaves.total++;
+        s.absentPaidLeaveDays++;
+      };
 
       for (const date of dates) {
         const weekdayIdx = new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -313,6 +337,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
             day.label = rec?.status === 'ON_LEAVE' ? 'Absent' : 'Absent — no punch';
             s.absentDays++;
             day.lop = 1;
+            payFromPaidLeave(day);
           }
           days.push(day);
           continue;
@@ -363,11 +388,13 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           s.absentDays++;
           s.rejectedDays++;
           day.lop = 1;
+          payFromPaidLeave(day);
         } else if (rec.status === 'ABSENT') {
           day.status = 'ABSENT';
           day.label = `Absent — under ${policy.minHalfDayHours}h worked`;
           s.absentDays++;
           day.lop = 1;
+          payFromPaidLeave(day);
         } else if (rec.status === 'HALF_DAY' || leaveIsHalf) {
           day.status = 'HALF_DAY';
           s.halfDays++;
@@ -525,7 +552,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         'For the current month, pay is an estimate: only days up to today can be deducted.',
         'Weekly offs and company holidays (set by directors in Holidays) are paid days off; work on them counts entirely as extra hours.',
         'Extra hours = time worked beyond the full-day requirement on completed days (all hours on a worked week off).',
-        'Payable days = days in the period up to today, minus loss-of-pay (absent, unpaid leave, half of each unpaid half day).',
+        "An absent day without approved leave counts as leave taken: it uses up paid leave (PL) while the year's balance lasts, then becomes loss of pay.",
+        'Payable days = days in the period up to today, minus loss-of-pay (absent beyond the PL balance, unpaid leave, half of each unpaid half day).',
         'Days with no punch-out are not counted towards hours until corrected.',
       ],
       employees: report,

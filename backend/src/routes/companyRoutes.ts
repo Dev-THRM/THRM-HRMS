@@ -6,6 +6,7 @@ import { signAuthToken } from '../config/jwt';
 import { requireAdmin, authCompanyId, canAccessEmployee, requireEmployeeAccess, getCompanyIdOfEmployee } from '../middleware/auth';
 import { loadWorkCalendar, classifyDay, classifyCompanyDay } from '../services/workCalendar';
 import { recomputeDay } from '../services/attendanceDay';
+import { computeLeaveUsage } from '../services/leaveUsage';
 import { lockedMinutesRemaining, recordFailure, clearFailures } from '../utils/rateLimit';
 import { sendEmployeeOnboardingEmail, sendVerificationCodeEmail } from '../utils/mailer';
 import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidCompanyName, isValidCompanyCode, isStrongPassword } from '../utils/validation';
@@ -1616,31 +1617,24 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         policyData.minHalfDayHours = dayRules.minHalfDayHours;
         policyData.halfDayCutoffMins = dayRules.halfDayCutoffMins;
 
-        // Fetch approved leaves taken by this employee
-        const [leavesRows]: any = await pool.query(
-          `SELECT leave_type, SUM(days_count) as total_days 
-           FROM employee_leaves 
-           WHERE employee_id = ? AND status = 'APPROVED'
-           GROUP BY leave_type`,
-          [employeeId]
-        );
-
-        let casualTaken = 0;
-        let sickTaken = 0;
-        let paidTaken = 0;
-        if (leavesRows && Array.isArray(leavesRows)) {
-          for (const l of leavesRows) {
-            if (l.leave_type === 'CASUAL') casualTaken = Number(l.total_days) || 0;
-            if (l.leave_type === 'SICK') sickTaken = Number(l.total_days) || 0;
-            if (l.leave_type === 'PAID') paidTaken = Number(l.total_days) || 0;
-          }
-        }
+        // Leave used this year: approved leave, plus unmarked absences (which use up PL first)
+        const usage = (
+          await computeLeaveUsage([employeeId], { paidQuotas: new Map([[employeeId, Number(policyData.paidLeaveQuota) || 0]]) })
+        ).get(employeeId);
+        const casualTaken = usage?.taken.casual ?? 0;
+        const sickTaken = usage?.taken.sick ?? 0;
+        const casualLeft = Math.max(0, policyData.casualLeaveQuota - casualTaken);
+        const sickLeft = Math.max(0, policyData.sickLeaveQuota - sickTaken);
+        const paidLeft = usage ? usage.paidBalance : Math.max(0, policyData.paidLeaveQuota);
 
         const leaveBalances = {
-          casual: Math.max(0, policyData.casualLeaveQuota - casualTaken),
-          sick: Math.max(0, policyData.sickLeaveQuota - sickTaken),
-          paid: Math.max(0, policyData.paidLeaveQuota - paidTaken),
-          total: Math.max(0, (policyData.casualLeaveQuota + policyData.sickLeaveQuota + policyData.paidLeaveQuota) - (casualTaken + sickTaken + paidTaken)),
+          casual: casualLeft,
+          sick: sickLeft,
+          paid: paidLeft,
+          total: casualLeft + sickLeft + paidLeft,
+          absentDays: usage?.absentDays ?? 0,
+          absentCoveredByPaid: usage?.absentCoveredByPaid ?? 0,
+          absentUnpaid: usage?.absentUnpaid ?? 0,
         };
 
         res.json({
@@ -2231,6 +2225,22 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       let wfhTodayCount = 0;
       let onBreakTodayCount = 0;
 
+      // PL quota as the roster shows it (tier, else company settings, else 12), and the year's PL use
+      // including unmarked absences, which count as leave and use up PL first
+      const plQuotaOf = (emp: any): number => {
+        const t = tierMap[emp.policy_tier_code || 'FULL_TIME'];
+        if (t?.paid_leave_quota != null && !isNaN(Number(t.paid_leave_quota))) return Number(t.paid_leave_quota);
+        if (companySetting?.paid_leave_quota != null && !isNaN(Number(companySetting.paid_leave_quota))) return Number(companySetting.paid_leave_quota);
+        return 12;
+      };
+      const leaveUsageMap = await computeLeaveUsage(
+        employees.map((e: any) => e.id),
+        { year, paidQuotas: new Map(employees.map((e: any) => [e.id, plQuotaOf(e)])) }
+      ).catch((e: any) => {
+        console.warn('Leave usage error:', e?.message);
+        return new Map();
+      });
+
       const roster = employees.map((emp: any) => {
         const tierCode = emp.policy_tier_code || 'FULL_TIME';
         const tier = tierMap[tierCode] || DEFAULT_TIERS.find((t) => t.tierCode === tierCode) || DEFAULT_TIERS[0];
@@ -2534,9 +2544,13 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           ? Number(tier.paid_leave_quota)
           : defPl;
 
+        const usage = leaveUsageMap.get(emp.id);
+        // PL used = approved paid leave + absent days paid from PL
+        const paidUsed = usage ? usage.taken.paid + usage.absentCoveredByPaid : empLeaves.paid;
+        const paidLeft = usage ? usage.paidBalance : Math.max(0, plQuota - empLeaves.paid);
         const totalQuota = clQuota + slQuota + plQuota;
-        const totalLeavesTaken = empLeaves.casual + empLeaves.sick + empLeaves.paid;
-        const remainingLeaves = Math.max(0, totalQuota - totalLeavesTaken);
+        const totalLeavesTaken = empLeaves.casual + empLeaves.sick + paidUsed;
+        const remainingLeaves = Math.max(0, clQuota - empLeaves.casual) + Math.max(0, slQuota - empLeaves.sick) + paidLeft;
 
         const devSummary = summarizeEmployeeDevices(emp, companyDeviceMap.get(emp.id));
 
@@ -2604,10 +2618,13 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             leavesTaken: {
               casual: empLeaves.casual,
               sick: empLeaves.sick,
-              paid: empLeaves.paid,
-              unpaid: empLeaves.unpaid,
+              paid: paidUsed,
+              unpaid: empLeaves.unpaid + (usage?.absentUnpaid ?? 0),
               halfDay: empLeaves.halfDay,
               total: totalLeavesTaken,
+              absentDays: usage?.absentDays ?? 0,
+              absentCoveredByPaid: usage?.absentCoveredByPaid ?? 0,
+              absentUnpaid: usage?.absentUnpaid ?? 0,
             },
             leaveQuotas: {
               casual: clQuota,
@@ -2618,7 +2635,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             leaveBalance: {
               casual: Math.max(0, clQuota - empLeaves.casual),
               sick: Math.max(0, slQuota - empLeaves.sick),
-              paid: Math.max(0, plQuota - empLeaves.paid),
+              paid: paidLeft,
               total: remainingLeaves,
             },
           },

@@ -1,0 +1,213 @@
+import { pool } from '../config/db';
+import { getISTDate } from '../utils/timeUtils';
+import { loadWorkCalendar, classifyDay, type WorkCalendar } from './workCalendar';
+
+/**
+ * Leave usage for the calendar year, counting unmarked absences as leave.
+ *
+ * A working day that has passed with no approved full-day leave and no valid attendance
+ * (no punch, a rejected day, or under the half-day minimum) is an absence. Absences are
+ * leave the employee took without applying: in date order, together with approved paid
+ * leave, each one uses up a paid leave (PL) while any is left, and becomes unpaid leave
+ * (loss of pay) once PL runs out.
+ *
+ * The payroll report and both dashboards read this, so the balance and the pay always agree.
+ */
+
+export interface LeaveUsage {
+  year: number;
+  paidQuota: number;
+  /** Approved leave days by type (half-day leave under halfDay) */
+  taken: { casual: number; sick: number; paid: number; unpaid: number; halfDay: number };
+  /** Unmarked absent days so far this year */
+  absentDays: number;
+  /** Absent days paid out of the PL balance */
+  absentCoveredByPaid: number;
+  /** Absent days beyond the PL balance (loss of pay) */
+  absentUnpaid: number;
+  /** PL left after approved paid leave and absences */
+  paidBalance: number;
+  /** The absent dates that used up a PL */
+  coveredAbsenceDates: Set<string>;
+}
+
+const PAID_LEAVE_TIER_DEFAULTS: Record<string, number> = { INTERN: 0, DIRECTOR: 20 };
+
+function datesOfYear(year: number, untilExclusive: string): string[] {
+  const out: string[] = [];
+  const cur = new Date(Date.UTC(year, 0, 1));
+  for (;;) {
+    const d = cur.toISOString().slice(0, 10);
+    if (d >= untilExclusive || cur.getUTCFullYear() !== year) break;
+    out.push(d);
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return out;
+}
+
+/** PL quota: the employee's policy tier, then company settings, then the tier's default. */
+async function resolvePaidQuotas(emps: any[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  for (const e of emps) {
+    const cid = e.company_id || 'default';
+    const tierCode = e.policy_tier_code || 'FULL_TIME';
+    const [tierRows]: any = await pool
+      .query(
+        `SELECT paid_leave_quota FROM company_policy_tiers
+         WHERE (company_id = ? OR company_id = 'default') AND tier_code = ?
+         ORDER BY (company_id = ?) DESC LIMIT 1`,
+        [cid, tierCode, cid]
+      )
+      .catch(() => [[]]);
+    const [setRows]: any = await pool
+      .query('SELECT paid_leave_quota FROM company_settings WHERE company_id = ? LIMIT 1', [cid])
+      .catch(() => [[]]);
+    const tierQ = tierRows?.[0]?.paid_leave_quota;
+    const setQ = setRows?.[0]?.paid_leave_quota;
+    const q =
+      tierQ != null && !isNaN(Number(tierQ))
+        ? Number(tierQ)
+        : setQ != null && !isNaN(Number(setQ))
+        ? Number(setQ)
+        : PAID_LEAVE_TIER_DEFAULTS[tierCode] ?? 12;
+    out.set(e.id, q);
+  }
+  return out;
+}
+
+/**
+ * Year-to-date leave usage for several employees (days before today only; today is still open).
+ * paidQuotas: the PL quota each screen already shows; any employee left out is resolved here.
+ */
+export async function computeLeaveUsage(
+  employeeIds: string[],
+  opts: { year?: number; paidQuotas?: Map<string, number> } = {}
+): Promise<Map<string, LeaveUsage>> {
+  const result = new Map<string, LeaveUsage>();
+  const ids = Array.from(new Set(employeeIds.filter(Boolean)));
+  if (ids.length === 0) return result;
+
+  const ist = getISTDate();
+  const year = opts.year || ist.year;
+  const yearStart = `${year}-01-01`;
+  const yearEnd = `${year}-12-31`;
+  // Only finished days can be absences
+  const until = ist.dateStr < yearEnd ? ist.dateStr : `${year + 1}-01-01`;
+
+  const [empRows]: any = await pool.query(
+    `SELECT id, company_id, policy_tier_code, DATE_FORMAT(created_at, '%Y-%m-%d') AS created_on
+     FROM employees WHERE id IN (?)`,
+    [ids]
+  );
+  const emps: any[] = empRows || [];
+  if (emps.length === 0) return result;
+
+  const [salRows]: any = await pool
+    .query(
+      "SELECT employee_id, DATE_FORMAT(joining_date, '%Y-%m-%d') AS joining_on FROM employee_salaries WHERE employee_id IN (?)",
+      [ids]
+    )
+    .catch(() => [[]]);
+  const joinOn = new Map<string, string | null>((salRows || []).map((r: any) => [r.employee_id, r.joining_on || null]));
+
+  const [recRows]: any = await pool.query(
+    `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, first_check_in,
+            in_office_minutes, approval_status, approval_type
+     FROM attendance_records
+     WHERE employee_id IN (?) AND work_date BETWEEN ? AND ?`,
+    [ids, yearStart, yearEnd]
+  );
+  const recs = new Map<string, Map<string, any>>();
+  for (const r of recRows || []) {
+    if (!recs.has(r.employee_id)) recs.set(r.employee_id, new Map());
+    recs.get(r.employee_id)!.set(r.d, r);
+  }
+
+  const [leaveRows]: any = await pool.query(
+    `SELECT employee_id, leave_type, is_half_day, days_count,
+            DATE_FORMAT(start_date, '%Y-%m-%d') AS s, DATE_FORMAT(end_date, '%Y-%m-%d') AS e
+     FROM employee_leaves
+     WHERE employee_id IN (?) AND status = 'APPROVED' AND start_date <= ? AND end_date >= ?`,
+    [ids, yearEnd, yearStart]
+  );
+  const leaves = new Map<string, any[]>();
+  for (const l of leaveRows || []) {
+    if (!leaves.has(l.employee_id)) leaves.set(l.employee_id, []);
+    leaves.get(l.employee_id)!.push(l);
+  }
+
+  const missingQuota = emps.filter((e) => !opts.paidQuotas?.has(e.id));
+  const resolved = missingQuota.length > 0 ? await resolvePaidQuotas(missingQuota) : new Map<string, number>();
+
+  const calendars = new Map<string, WorkCalendar>();
+  const days = datesOfYear(year, until);
+
+  for (const emp of emps) {
+    const cid = emp.company_id || 'default';
+    if (!calendars.has(cid)) calendars.set(cid, await loadWorkCalendar(cid, yearStart, yearEnd));
+    const cal = calendars.get(cid)!;
+    const paidQuota = Math.max(0, opts.paidQuotas?.get(emp.id) ?? resolved.get(emp.id) ?? 12);
+    const empRecs = recs.get(emp.id) || new Map();
+    const empLeaves = leaves.get(emp.id) || [];
+    // Days before joining or before the employee was added to the app were not tracked
+    const trackedFrom = [joinOn.get(emp.id), emp.created_on].filter(Boolean).sort().pop() || yearStart;
+
+    const taken = { casual: 0, sick: 0, paid: 0, unpaid: 0, halfDay: 0 };
+    // Events that draw on the PL balance, in date order
+    const events: { date: string; days: number; absence: boolean }[] = [];
+    for (const l of empLeaves) {
+      const count = Number(l.days_count) || (l.is_half_day ? 0.5 : 1);
+      if (l.is_half_day || l.leave_type === 'HALF_DAY') taken.halfDay += count;
+      else if (l.leave_type === 'SICK') taken.sick += count;
+      else if (l.leave_type === 'PAID') {
+        taken.paid += count;
+        events.push({ date: l.s, days: count, absence: false });
+      } else if (l.leave_type === 'UNPAID') taken.unpaid += count;
+      else taken.casual += count;
+    }
+
+    for (const date of days) {
+      if (date < trackedFrom || classifyDay(cal, date).off) continue;
+      const rec = empRecs.get(date);
+      const worked = Boolean(rec && rec.first_check_in);
+      const leave = empLeaves.find((l: any) => date >= l.s && date <= l.e);
+      const fullDayLeave = leave && !(leave.is_half_day || leave.leave_type === 'HALF_DAY');
+      if (fullDayLeave && !worked) continue;
+      // Same absence rules as the payroll report
+      const rejected = worked && rec.approval_status === 'REJECTED' && !(rec.approval_type === 'SHOOT' && Number(rec.in_office_minutes) > 0);
+      const absent = !worked || rejected || rec.status === 'ABSENT';
+      if (absent) events.push({ date, days: 1, absence: true });
+    }
+
+    events.sort((a, b) => (a.date === b.date ? Number(a.absence) - Number(b.absence) : a.date < b.date ? -1 : 1));
+    let left = paidQuota;
+    let absentDays = 0;
+    let covered = 0;
+    const coveredAbsenceDates = new Set<string>();
+    for (const ev of events) {
+      if (!ev.absence) {
+        left = Math.max(0, left - ev.days);
+        continue;
+      }
+      absentDays++;
+      if (left >= 1) {
+        left -= 1;
+        covered++;
+        coveredAbsenceDates.add(ev.date);
+      }
+    }
+
+    result.set(emp.id, {
+      year,
+      paidQuota,
+      taken,
+      absentDays,
+      absentCoveredByPaid: covered,
+      absentUnpaid: absentDays - covered,
+      paidBalance: Math.max(0, paidQuota - taken.paid - covered),
+      coveredAbsenceDates,
+    });
+  }
+
+  return result;
+}

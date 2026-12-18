@@ -2642,6 +2642,14 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                   </div>
 
+                  {(selectedEmployee.monthlyMetrics.leavesTaken.absentDays ?? 0) > 0 && (
+                    <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                      Absent without leave this year: <strong>{selectedEmployee.monthlyMetrics.leavesTaken.absentDays}d</strong> —{' '}
+                      {selectedEmployee.monthlyMetrics.leavesTaken.absentCoveredByPaid ?? 0}d taken from PL,{' '}
+                      {selectedEmployee.monthlyMetrics.leavesTaken.absentUnpaid ?? 0}d unpaid (LOP).
+                    </p>
+                  )}
+
                   <div className="flex items-center justify-between text-xs pt-1">
                     <span className="text-slate-600">
                       Half-days this month: <strong>{selectedEmployee.monthlyMetrics.halfDaysCount}</strong>

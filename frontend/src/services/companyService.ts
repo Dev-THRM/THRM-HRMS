@@ -47,6 +47,12 @@ export interface CompanyConfig {
     sick: number;
     paid: number;
     total: number;
+    /** Working days absent without approved leave this year (counted as leave) */
+    absentDays?: number;
+    /** Of those, days paid from the PL balance */
+    absentCoveredByPaid?: number;
+    /** Of those, days beyond the PL balance (loss of pay) */
+    absentUnpaid?: number;
   };
 }
 
@@ -122,6 +128,12 @@ export interface EmployeeRosterItem {
       unpaid: number;
       halfDay: number;
       total: number;
+      /** Working days absent without approved leave this year (counted as leave) */
+      absentDays?: number;
+      /** Of those, days paid from the PL balance */
+      absentCoveredByPaid?: number;
+      /** Of those, days beyond the PL balance (loss of pay) */
+      absentUnpaid?: number;
     };
     leaveQuotas: {
       casual: number;
