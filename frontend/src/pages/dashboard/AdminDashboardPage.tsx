@@ -2753,7 +2753,11 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   key={selectedEmployee.id}
                   employeeId={selectedEmployee.id}
                   employeeName={selectedEmployee.name}
-                  email={(selectedEmployee as any).email}
+                  email={selectedEmployee.email}
+                  onEmailChanged={(email) => {
+                    setSelectedEmployee((prev) => (prev ? { ...prev, email } : prev));
+                    void loadDashboardData(false);
+                  }}
                 />
 
                 {/* Offboarding / Danger Zone (Fired or Resigned) */}

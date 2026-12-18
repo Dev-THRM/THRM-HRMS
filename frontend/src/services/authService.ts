@@ -406,6 +406,26 @@ export const authService = {
     }
   },
 
+  /** After changing your own email: store the new session and the new email everywhere it is kept on this device. */
+  applyEmailChange(token: string, email: string) {
+    const patch = (key: string, field: string) => {
+      const raw = getPersistentItem(key);
+      if (!raw) return;
+      try {
+        setPersistentItem(key, JSON.stringify({ ...JSON.parse(raw), [field]: email }));
+      } catch {
+        // unreadable entry: leave it
+      }
+    };
+    setPersistentItem(TOKEN_KEY, token);
+    if (getPersistentItem('thrm_company_token')) setPersistentItem('thrm_company_token', token);
+    patch(EMPLOYEE_KEY, 'email');
+    patch(REMEMBERED_KEY, 'email');
+    patch('thrm_company_admin', 'email');
+    patch('thrm_company_data', 'adminEmail');
+    if (getPersistentItem(LAST_EMAIL_KEY)) setPersistentItem(LAST_EMAIL_KEY, email);
+  },
+
   /**
    * 4. Update Profile (Phone number, etc.)
    */

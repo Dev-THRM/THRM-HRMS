@@ -600,10 +600,16 @@ export function describeMailError(err: any): string {
 }
 
 /**
- * Sends a 6-digit email verification code (company registration).
+ * Sends a 6-digit email verification code (company registration, or changing an account's email).
+ * `purpose` completes "If you did not try to …".
  * Without SMTP the code is only logged outside production so local setups can still register.
  */
-export async function sendVerificationCodeEmail(toEmail: string, name: string, code: string): Promise<void> {
+export async function sendVerificationCodeEmail(
+  toEmail: string,
+  name: string,
+  code: string,
+  purpose = 'register a company'
+): Promise<void> {
   if (!isSmtpConfigured()) {
     if (process.env.NODE_ENV !== 'production') {
       console.warn(`⚠️ [Mailer] SMTP not configured. Verification code for ${toEmail}: ${code}`);
@@ -618,12 +624,38 @@ export async function sendVerificationCodeEmail(toEmail: string, name: string, c
     from: `"THRM HRMS" <${from}>`,
     to: toEmail,
     subject: `${code} is your THRM HRMS verification code`,
-    text: `Hi ${safeName},\n\nYour verification code is ${code}. It expires in 10 minutes.\n\nIf you did not try to register a company, you can ignore this email.\n\nTHRM HRMS`,
+    text: `Hi ${safeName},\n\nYour verification code is ${code}. It expires in 10 minutes.\n\nIf you did not try to ${purpose}, you can ignore this email.\n\nTHRM HRMS`,
     html: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">
   <p>Hi ${safeName},</p>
   <p>Use this code to verify your email address:</p>
   <p style="font-size:28px;font-weight:800;letter-spacing:6px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:12px 0;text-align:center">${code}</p>
-  <p style="color:#64748b;font-size:13px">The code expires in 10 minutes. If you did not try to register a company, you can ignore this email.</p>
+  <p style="color:#64748b;font-size:13px">The code expires in 10 minutes. If you did not try to ${purpose}, you can ignore this email.</p>
 </div>`,
   });
+}
+
+/**
+ * Tells the OLD address that the account's email was changed, so a change nobody asked for is noticed.
+ * changedBy: the director who did it, or null when the person changed their own. Never throws.
+ */
+export async function sendEmailChangedAlert(oldEmail: string, name: string, maskedNewEmail: string, changedBy: string | null): Promise<void> {
+  if (!isSmtpConfigured()) {
+    console.warn('⚠️ [Mailer] SMTP not configured. Email-changed alert not sent.');
+    return;
+  }
+  const clean = (v: string) => String(v || '').replace(/[<>&"]/g, '');
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER || '';
+  const what = `The email of your THRM HRMS account was changed to ${clean(maskedNewEmail)}${changedBy ? ` by ${clean(changedBy)}` : ''}.`;
+  const next = 'This address can no longer be used to sign in or reset the password. If you did not expect this change, contact your company director right away.';
+  await deliver('EMAIL_CHANGED', getTransporter(), {
+    from: `"THRM HRMS" <${from}>`,
+    to: oldEmail,
+    subject: 'Your THRM HRMS email was changed',
+    text: `Hi ${clean(name)},\n\n${what}\n\n${next}\n\nTHRM HRMS`,
+    html: `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#0f172a">
+  <p>Hi ${clean(name)},</p>
+  <p>${what}</p>
+  <p>${next}</p>
+</div>`,
+  }).catch(() => {}); // deliver() already logged it
 }

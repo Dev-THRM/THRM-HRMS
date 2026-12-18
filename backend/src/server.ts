@@ -8,6 +8,7 @@ import { reportRouter } from './routes/reportRoutes';
 import { correctionRouter } from './routes/correctionRoutes';
 import { holidayRouter } from './routes/holidayRoutes';
 import { supportRouter } from './routes/supportRoutes';
+import { emailChangeRouter } from './routes/emailChangeRoutes';
 import { onboardingRouter } from './routes/onboardingRoutes';
 import { integrationRouter } from './routes/integrationRoutes';
 import { requireAuth } from './middleware/auth';
@@ -108,6 +109,7 @@ app.use('/api/company/reports', reportRouter);
 app.use('/api/company/holidays', holidayRouter);
 app.use('/api/company/integration-keys', integrationRouter);
 app.use('/api/company', supportRouter);
+app.use('/api/company', emailChangeRouter);
 app.use('/api/company', companyRouter);
 app.use('/api/onboarding', onboardingRouter);
 

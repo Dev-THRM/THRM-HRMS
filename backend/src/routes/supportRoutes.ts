@@ -3,6 +3,7 @@ import { pool, getDbStatus } from '../config/db';
 import { requireAdmin, requireEmployeeAccess } from '../middleware/auth';
 import { sendPasswordResetEmail, describeMailError } from '../utils/mailer';
 import { createResetLink } from '../utils/resetLinks';
+import { loadManageableAccount } from '../utils/accountControl';
 
 /**
  * Director account-support tools. Mounted at /api/company (directors only).
@@ -12,15 +13,21 @@ export const supportRouter = Router();
 /**
  * Send an employee a password-reset link (valid 24 h). The link is also returned so the director can
  * share it another way (e.g. WhatsApp) if the email does not arrive.
+ * Whoever holds the link can take over the account, so loadManageableAccount decides who may create one.
  * POST /api/company/employees/:employeeId/send-reset-link
  */
-supportRouter.post('/employees/:employeeId/send-reset-link', requireAdmin, requireEmployeeAccess, async (req: Request, res: Response): Promise<void> => {
+supportRouter.post('/employees/:employeeId/send-reset-link', requireAdmin, async (req: Request, res: Response): Promise<void> => {
   try {
     if (!getDbStatus()) {
       res.status(503).json({ success: false, message: 'Database is unavailable.' });
       return;
     }
-    const [rows]: any = await pool.query("SELECT id, name, email, status FROM employees WHERE id = ? LIMIT 1", [req.params.employeeId]);
+    const { target, status, message } = await loadManageableAccount(req.authUser!, String(req.params.employeeId));
+    if (!target) {
+      res.status(status!).json({ success: false, message });
+      return;
+    }
+    const [rows]: any = await pool.query("SELECT id, name, email, status FROM employees WHERE id = ? LIMIT 1", [target.id]);
     const emp = rows?.[0];
     if (!emp) {
       res.status(404).json({ success: false, message: 'Employee not found.' });

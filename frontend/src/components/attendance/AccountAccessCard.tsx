@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, Copy, Check, Mail } from 'lucide-react';
 import { API_BASE } from '../../config/api';
+import { ChangeEmailForm } from '../common/ChangeEmailForm';
 
 interface EmailLogRow {
   kind: string;
@@ -12,6 +13,8 @@ interface EmailLogRow {
 
 const KIND_LABELS: Record<string, string> = {
   PASSWORD_RESET: 'Password reset',
+  EMAIL_VERIFICATION: 'Email verification code',
+  EMAIL_CHANGED: 'Email changed alert',
   DIRECTOR_APPROVAL: 'Approval request',
   ONBOARDING: 'Welcome / onboarding',
 };
@@ -20,10 +23,16 @@ const KIND_LABELS: Record<string, string> = {
  * Directors: help an employee get back into their account — send (and show) a password-reset link,
  * and see whether recent emails to them were actually sent.
  */
-export const AccountAccessCard: React.FC<{ employeeId: string; employeeName: string; email?: string | null }> = ({
+export const AccountAccessCard: React.FC<{
+  employeeId: string;
+  employeeName: string;
+  email?: string | null;
+  onEmailChanged: (email: string) => void;
+}> = ({
   employeeId,
   employeeName,
   email,
+  onEmailChanged,
 }) => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; message: string; link?: string } | null>(null);
@@ -109,6 +118,16 @@ export const AccountAccessCard: React.FC<{ employeeId: string; employeeName: str
           )}
         </div>
       )}
+
+      <ChangeEmailForm
+        employeeId={employeeId}
+        employeeName={employeeName}
+        onChanged={(newEmail) => {
+          setResult(null);
+          setEmails(null);
+          onEmailChanged(newEmail);
+        }}
+      />
 
       <div>
         {emails === null ? (

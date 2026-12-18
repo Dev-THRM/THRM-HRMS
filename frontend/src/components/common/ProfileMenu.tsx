@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Settings, LogOut, X, Phone, KeyRound, Mail, CheckCircle2, AlertCircle } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { API_BASE } from '../../config/api';
+import { ChangeEmailForm } from './ChangeEmailForm';
 import { isValidPhone, sanitizePhoneInput } from '../../utils/validation';
 
 interface ProfileMenuProps {
@@ -12,7 +13,10 @@ interface ProfileMenuProps {
 }
 
 /** Avatar button with a menu: Profile settings and Sign out. */
-export const ProfileMenu: React.FC<ProfileMenuProps> = ({ employee, onLogout, avatarClassName }) => {
+export const ProfileMenu: React.FC<ProfileMenuProps> = ({ employee: employeeProp, onLogout, avatarClassName }) => {
+  // The stored profile has the latest email when it was changed since this page loaded
+  const [email, setEmail] = useState(() => authService.getStoredEmployee()?.email || employeeProp.email);
+  const employee = { ...employeeProp, email };
   const [open, setOpen] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -77,12 +81,16 @@ export const ProfileMenu: React.FC<ProfileMenuProps> = ({ employee, onLogout, av
         </div>
       )}
 
-      {showSettings && <ProfileSettingsModal employee={employee} onClose={() => setShowSettings(false)} />}
+      {showSettings && <ProfileSettingsModal employee={employee} onEmailChanged={setEmail} onClose={() => setShowSettings(false)} />}
     </div>
   );
 };
 
-const ProfileSettingsModal: React.FC<{ employee: AuthenticatedEmployee; onClose: () => void }> = ({ employee, onClose }) => {
+const ProfileSettingsModal: React.FC<{
+  employee: AuthenticatedEmployee;
+  onEmailChanged: (email: string) => void;
+  onClose: () => void;
+}> = ({ employee, onEmailChanged, onClose }) => {
   const [phone, setPhone] = useState(sanitizePhoneInput(employee.phone || ''));
   const [pin, setPin] = useState('');
   const [busy, setBusy] = useState<null | 'phone' | 'pin' | 'password'>(null);
@@ -173,6 +181,12 @@ const ProfileSettingsModal: React.FC<{ employee: AuthenticatedEmployee; onClose:
           {row('Employee ID', employee.employeeCode)}
           {row('Department', employee.department)}
         </div>
+
+        {employee.role === 'ADMIN' ? (
+          <ChangeEmailForm employeeId={employee.id} onChanged={onEmailChanged} />
+        ) : (
+          <p className="text-[11px] text-slate-500">To change your email, ask your company director.</p>
+        )}
 
         <div className="space-y-1.5">
           <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
