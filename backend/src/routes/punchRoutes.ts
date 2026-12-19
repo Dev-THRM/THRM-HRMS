@@ -381,7 +381,7 @@ punchRouter.get('/history/:employeeId', requireEmployeeAccess, async (req: Reque
            TIME_FORMAT(first_check_in, '%h:%i %p') as checkIn,
            TIME_FORMAT(last_check_out, '%h:%i %p') as checkOut,
            IF(approval_status = 'REJECTED', 0, total_work_minutes) as totalMinutes,
-           IF(approval_status = 'REJECTED', 'ABSENT', status) as status,
+           IF(approval_status = 'REJECTED' AND status_override IS NULL, 'ABSENT', status) as status,
            approval_status as approvalStatus,
            approval_type as approvalType
          FROM attendance_records
@@ -583,7 +583,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
                 DATE_FORMAT(last_check_out, '%h:%i %p') as lastCheckOutFormatted,
                 first_check_in, last_check_out,
                 total_work_minutes, in_office_minutes, out_of_office_minutes,
-                current_work_mode, status, approval_status, approval_type, approval_notes, approval_token
+                current_work_mode, status, status_override, approval_status, approval_type, approval_notes, approval_token
          FROM attendance_records
          WHERE employee_id IN (?) AND work_date BETWEEN ? AND ?
          ORDER BY work_date ASC`,
@@ -696,7 +696,8 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         }
 
         // Late if first check-in is after shift start + tier grace period - ONLY for regular staff, DIRECTORS & FOUNDERS are 100% EXEMPT
-        if (!isDirectorUser && !flexibleShift && firstCheckIn && !isSunday) {
+        // A status set by hand replaces the late mark too
+        if (!rec?.status_override && !isDirectorUser && !flexibleShift && firstCheckIn && !isSunday) {
           const firstInPunch = dayPunches.find((p: any) => p.type === 'IN' || p.type === 'SHOOT_START');
           let checkInMins: number | null = null;
           if (rec?.first_check_in) {
@@ -714,7 +715,32 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
         }
 
         if (rec) {
-          if (rec.status === 'ON_LEAVE' && !rec.first_check_in) {
+          if (rec.status_override) {
+            // Set by hand by a director: shown as it is, whatever the punches, shoots or approvals say
+            switch (rec.status_override) {
+              case 'ABSENT':
+                status = 'ABSENT';
+                statusBadgeLabel = 'Absent';
+                daysAbsent++;
+                break;
+              case 'HALF_DAY':
+                status = 'HALF_DAY';
+                statusBadgeLabel = 'Half Day';
+                halfDays++;
+                daysPresent += 0.5;
+                daysAbsent += 0.5;
+                break;
+              case 'ON_LEAVE':
+                status = 'ON_LEAVE';
+                statusBadgeLabel = 'On Leave';
+                leaveDays++;
+                break;
+              default:
+                status = 'PRESENT';
+                statusBadgeLabel = rec.status_override === 'WFH' ? 'Work From Home' : 'Present';
+                daysPresent++;
+            }
+          } else if (rec.status === 'ON_LEAVE' && !rec.first_check_in) {
             status = 'ON_LEAVE';
             statusBadgeLabel = 'On Leave';
             leaveDays++;
@@ -733,7 +759,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
               statusBadgeLabel = 'Present (Pending)';
               daysPresent++;
             }
-          } else if (!isDirectorUser && (rec.status === 'HALF_DAY' || (totalWorkMinutes > 0 && totalWorkMinutes < 240 && !isShoot))) {
+          } else if (rec.status === 'HALF_DAY' || (rec.status !== 'ABSENT' && !isDirectorUser && totalWorkMinutes > 0 && totalWorkMinutes < 240 && !isShoot)) {
             status = 'HALF_DAY';
             statusBadgeLabel = 'Half Day';
             halfDays++;
@@ -744,7 +770,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
             statusBadgeLabel = 'On Shoot';
             shootDays++;
             daysPresent++;
-          } else if (rec.status === 'ABSENT' && !isDirectorUser) {
+          } else if (rec.status === 'ABSENT') {
             status = 'ABSENT';
             statusBadgeLabel = 'Absent (below minimum hours)';
             daysAbsent++;
@@ -1057,8 +1083,9 @@ async function applyDecision(target: ApprovalTarget, approve: boolean, approverN
     await pool.query(
       `UPDATE attendance_records
        SET approval_status = 'APPROVED', approved_by = ?, approved_at = NOW(),
-           status = IF(approval_type = 'WFH' AND status IN ('PRESENT', 'ABSENT'), 'WFH',
-                       IF(status = 'ABSENT' AND last_check_out IS NULL, 'PRESENT', status))
+           status = IF(status_override IS NOT NULL, status_override,
+                       IF(approval_type = 'WFH' AND status IN ('PRESENT', 'ABSENT'), 'WFH',
+                         IF(status = 'ABSENT' AND last_check_out IS NULL, 'PRESENT', status)))
        WHERE id = ?`,
       [approverName, target.id]
     );
@@ -1096,7 +1123,7 @@ async function applyDecision(target: ApprovalTarget, approve: boolean, approverN
   } else {
     await pool.query(
       `UPDATE attendance_records
-       SET approval_status = 'REJECTED', status = 'ABSENT', total_work_minutes = 0, in_office_minutes = 0,
+       SET approval_status = 'REJECTED', status = 'ABSENT', status_override = NULL, total_work_minutes = 0, in_office_minutes = 0,
            out_of_office_minutes = 0, approved_by = ?, approved_at = NOW()
        WHERE id = ?`,
       [approverName, target.id]

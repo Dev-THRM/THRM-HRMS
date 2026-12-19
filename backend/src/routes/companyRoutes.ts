@@ -13,7 +13,7 @@ import { isValidEmail, isValidPersonName, isValidPhone, normalizePhone, isValidC
 import { notifyDirectors } from '../utils/directors';
 import { ensureOwnerEmployeeRow } from '../utils/owner';
 import { nextEmployeeCode } from '../utils/employeeCode';
-import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, resolveShift, type BreakWindow } from '../utils/policy';
+import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, resolveShift, getEmployeePolicySettings, type BreakWindow } from '../utils/policy';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
@@ -126,6 +126,27 @@ function differsFromTier(start: string, end: string, tier: any): boolean {
   if (!tier) return true;
   const t = resolveShift(null, tier);
   return start.substring(0, 5) !== t.start || end.substring(0, 5) !== t.end;
+}
+
+/**
+ * After an employee's tier or timings change, clears stored LATE marks that are on time under the
+ * shift that now applies (own start time + the tier's grace period). Only LATE rows are touched.
+ */
+async function clearOutdatedLateMarks(employeeId: string): Promise<void> {
+  const policy = await getEmployeePolicySettings(employeeId);
+  const params: any[] = [employeeId];
+  let onTime = '';
+  if (!policy.isDirector && policy.shiftType === 'FIXED') {
+    const [h, m] = policy.shiftStart.split(':').map(Number);
+    // The last grace minute is still on time, so compare with the start of the next one
+    onTime = ' AND TIME_TO_SEC(first_check_in) < ?';
+    params.push((h * 60 + m + policy.gracePeriodMinutes + 1) * 60);
+  }
+  await pool.query(
+    `UPDATE attendance_records SET status = IF(approval_type = 'WFH', 'WFH', 'PRESENT')
+     WHERE employee_id = ? AND status = 'LATE' AND first_check_in IS NOT NULL${onTime}`,
+    params
+  );
 }
 
 function breakWindowError(windows: BreakWindow[], maxTotal: number, breakType: string): string | null {
@@ -1361,6 +1382,9 @@ companyRouter.put('/employee-policy/:employeeId', requireAdmin, requireEmployeeA
          WHERE id = ?`,
         [policyTierCode || 'FULL_TIME', policyTierCode || 'FULL_TIME', shiftName || null, shiftStartTime, shiftEndTime, shiftCustom, employeeId]
       );
+      await clearOutdatedLateMarks(String(employeeId)).catch((err) =>
+        console.warn('Clearing outdated late marks failed:', err?.message)
+      );
 
       res.json({ success: true, message: 'Employee workplace policy updated successfully!' });
       return;
@@ -2116,7 +2140,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       }
 
       const [todayRecords]: any = await pool.query(
-        `SELECT ar.employee_id, ar.status, 
+        `SELECT ar.employee_id, ar.status, ar.status_override,
                 DATE_FORMAT(ar.first_check_in, '%h:%i %p') as check_in_formatted,
                 ar.first_check_in,
                 DATE_FORMAT(ar.last_check_out, '%h:%i %p') as check_out_formatted,
@@ -2173,8 +2197,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       // 5. Fetch monthly attendance metrics for each employee
       const [monthlyAttendance]: any = await pool.query(
         `SELECT employee_id,
-                COUNT(DISTINCT work_date) as days_present,
-                SUM(CASE WHEN status = 'HALF_DAY' OR (total_work_minutes > 0 AND total_work_minutes < 300) THEN 1 ELSE 0 END) as half_days,
+                COUNT(DISTINCT CASE WHEN status <> 'ABSENT' THEN work_date END) as days_present,
+                SUM(CASE WHEN status = 'HALF_DAY' OR (status_override IS NULL AND status <> 'ABSENT' AND total_work_minutes > 0 AND total_work_minutes < 300) THEN 1 ELSE 0 END) as half_days,
                 ROUND(IFNULL(SUM(total_work_minutes), 0) / 60, 1) as total_hours
          FROM attendance_records
          WHERE MONTH(work_date) = ? AND YEAR(work_date) = ?
@@ -2262,9 +2286,11 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         let todayStatus = 'NOT_IN';
         let isLate = false;
         let isHalfDay = false;
+        // A day status set by hand by a director wins over punches, leave, breaks and shoots
+        const setByHand: string | null = todayRec?.status_override || null;
         // WFH only when the employee actually chose Work From Home. is_remote_exception is also set for
         // GPS failures, outside-geofence punches and unregistered devices, so it must not be read as WFH.
-        const isWfh = Boolean(
+        const isWfh = setByHand ? setByHand === 'WFH' : Boolean(
           todayRec?.status === 'WFH' ||
           todayRec?.approval_type === 'WFH' ||
           (empPunchesMap[emp.id] || []).some(
@@ -2427,7 +2453,14 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         const inOfficeHoursFormatted = formatMinutesToHours(inOfficeMins);
         const outOfOfficeHoursFormatted = formatMinutesToHours(outOfOfficeMins);
 
-        if (isOnLeave) {
+        if (setByHand) {
+          todayStatus = setByHand as typeof todayStatus;
+          isHalfDay = setByHand === 'HALF_DAY';
+          if (setByHand === 'ON_LEAVE') onLeaveTodayCount++;
+          else if (setByHand !== 'ABSENT') presentTodayCount++;
+          if (isHalfDay) halfDaysTodayCount++;
+          if (isWfh) wfhTodayCount++;
+        } else if (isOnLeave) {
           todayStatus = 'ON_LEAVE';
           onLeaveTodayCount++;
         } else if (todayRec?.first_check_in || checkInDisplay || latestPunchMap[emp.id]) {
@@ -2469,12 +2502,13 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           //    it means the employee submitted from outside office at whatever time — not necessarily a late afternoon arrival.
           //    In that case, treat as PRESENT (pending approval) rather than HALF_DAY.
           // C. Regular employees: If completed work and total_work_minutes < min_full_day_hours -> HALF_DAY
-          // D. Directors, Founders & Admins: Completely exempt from late arrival! They only need to complete required working hours.
+          // D. Directors, Founders & Admins: Completely exempt from late arrival! They only need to complete the
+          //    required working hours, which is already applied in the stored status at punch-out.
           const isFinishedShift = Boolean(todayRec?.last_check_out && !isViewingToday);
           const isPendingApproval = todayRec?.approval_status === 'PENDING';
           if (
             hasHalfDayLeave ||
-            (!isDirector && todayRec?.status === 'HALF_DAY' && !isPendingApproval) ||
+            (todayRec?.status === 'HALF_DAY' && !isPendingApproval) ||
             (!isDirector && !isPendingApproval && checkInMin >= afternoonHalfDayCutoff && checkInMin > 0) ||
             (!isDirector && isFinishedShift && effectiveTodayWork > 0 && effectiveTodayWork < minFullMin)
           ) {
@@ -2508,13 +2542,15 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
           const storedStatus = String(todayRec?.status || '').toUpperCase();
           const dayFinished = Boolean(todayRec?.last_check_out) || latestPunch?.punch_type === 'OUT';
           const rejectedDay = todayRec?.approval_status === 'REJECTED' && todayRec?.approval_type !== 'SHOOT';
-          if (!isDirector && dayFinished && (storedStatus === 'ABSENT' || rejectedDay)) {
+          if (dayFinished && (storedStatus === 'ABSENT' || (!isDirector && rejectedDay))) {
+            presentTodayCount = Math.max(0, presentTodayCount - 1);
+            if (isWfh) wfhTodayCount = Math.max(0, wfhTodayCount - 1);
             if (isHalfDay) halfDaysTodayCount = Math.max(0, halfDaysTodayCount - 1);
             if (isLate) lateTodayCount = Math.max(0, lateTodayCount - 1);
             isHalfDay = false;
             isLate = false;
             todayStatus = 'ABSENT';
-          } else if (!isDirector && dayFinished && storedStatus === 'HALF_DAY' && !isHalfDay) {
+          } else if (dayFinished && storedStatus === 'HALF_DAY' && !isHalfDay) {
             if (isLate) lateTodayCount = Math.max(0, lateTodayCount - 1);
             isLate = false;
             isHalfDay = true;
@@ -2610,7 +2646,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
             },
           },
           monthlyMetrics: {
-            daysPresent: Number(monthly.days_present) || (todayRec?.first_check_in ? 1 : 0),
+            daysPresent: Number(monthly.days_present) || (todayRec?.first_check_in && todayStatus !== 'ABSENT' ? 1 : 0),
             halfDaysCount: (Number(monthly.half_days) || 0) + (empLeaves.halfDay || 0),
             totalHours: Number(monthly.total_hours) || 0,
             wfhDaysUsed: isWfh ? 1 : 0,
@@ -2779,7 +2815,7 @@ export async function applyApprovedLeaveToAttendance(
     await pool.query(
       `INSERT INTO attendance_records (id, employee_id, work_date, status, approval_status, approved_by, approved_at)
        VALUES (?, ?, ?, ?, 'APPROVED', ?, NOW())
-       ON DUPLICATE KEY UPDATE status = VALUES(status)`,
+       ON DUPLICATE KEY UPDATE status = VALUES(status), status_override = NULL`,
       [`rec-${employeeId}-${day}`, employeeId, day, attStatus, approvedBy]
     );
   }
@@ -2945,7 +2981,7 @@ companyRouter.delete('/leaves/:leaveId', async (req: Request, res: Response): Pr
       await pool.query(
         `DELETE ar FROM attendance_records ar
          WHERE ar.employee_id = ? AND ar.work_date BETWEEN ? AND ?
-           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.first_check_in IS NULL`,
+           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.status_override IS NULL AND ar.first_check_in IS NULL`,
         [leave.employee_id, leave.start_date, leave.end_date]
       );
     }
@@ -3048,7 +3084,7 @@ companyRouter.put('/leaves/:leaveId', requireAdmin, async (req: Request, res: Re
       await pool.query(
         `DELETE ar FROM attendance_records ar
          WHERE ar.employee_id = ? AND ar.work_date BETWEEN ? AND ?
-           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.first_check_in IS NULL`,
+           AND ar.status IN ('ON_LEAVE', 'HALF_DAY') AND ar.status_override IS NULL AND ar.first_check_in IS NULL`,
         [existing.employee_id, existing.start_date, existing.end_date]
       );
       for (const d of eachDate(existing.start_date, existing.end_date)) {

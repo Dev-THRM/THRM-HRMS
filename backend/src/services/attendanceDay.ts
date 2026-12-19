@@ -192,16 +192,18 @@ export type DayStatusOverride = 'AUTO' | 'PRESENT' | 'HALF_DAY' | 'WFH' | 'ABSEN
 /**
  * Rebuilds the attendance_records row for one employee-day from its punches, applying the same
  * late / half-day / minimum-hours rules as live punching. Approval fields are preserved.
- * When statusOverride is provided (not 'AUTO'), the day's status is forced to that value.
+ * A status set by hand stays until it is changed: pass a status to force it, 'AUTO' to go back to the
+ * calculated one, or nothing to keep whatever is stored.
  */
 export async function recomputeDay(employeeId: string, date: string, statusOverride?: DayStatusOverride): Promise<void> {
-  const override = statusOverride && statusOverride !== 'AUTO' ? statusOverride : null;
   const punches = await loadDayPunches(employeeId, date);
   const [recRows]: any = await pool.query('SELECT * FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1', [
     employeeId,
     date,
   ]);
   const record = recRows?.[0] || null;
+  const requested: string | null = statusOverride || record?.status_override || null;
+  const override = requested && requested !== 'AUTO' ? requested : null;
 
   const [leaveRows]: any = await pool.query(
     `SELECT leave_type, is_half_day FROM employee_leaves
@@ -216,30 +218,30 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
       const approvalType = override === 'WFH' ? 'WFH' : 'NONE';
       await pool.query(
         `INSERT INTO attendance_records (
-           id, employee_id, work_date, status, first_check_in, last_check_out,
+           id, employee_id, work_date, status, status_override, first_check_in, last_check_out,
            in_office_minutes, out_of_office_minutes, total_break_minutes, total_work_minutes,
            approval_status, approval_type, last_mode_switch_time
-         ) VALUES (?, ?, ?, ?, NULL, NULL, 0, 0, 0, 0, 'APPROVED', ?, NULL)
+         ) VALUES (?, ?, ?, ?, ?, NULL, NULL, 0, 0, 0, 0, 'APPROVED', ?, NULL)
          ON DUPLICATE KEY UPDATE
-           status = VALUES(status), first_check_in = NULL, last_check_out = NULL,
+           status = VALUES(status), status_override = VALUES(status_override), first_check_in = NULL, last_check_out = NULL,
            in_office_minutes = 0, out_of_office_minutes = 0, total_break_minutes = 0,
            total_work_minutes = 0, approval_status = 'APPROVED', approval_type = VALUES(approval_type),
            last_mode_switch_time = NULL`,
-        [`rec-${employeeId}-${date}`, employeeId, date, override, approvalType]
+        [`rec-${employeeId}-${date}`, employeeId, date, override, override, approvalType]
       );
       return;
     }
     if (!record) return;
     if (leave && !halfDayLeave) {
       await pool.query(
-        `UPDATE attendance_records SET status = 'ON_LEAVE', first_check_in = NULL, last_check_out = NULL, in_office_minutes = 0,
+        `UPDATE attendance_records SET status = 'ON_LEAVE', status_override = NULL, first_check_in = NULL, last_check_out = NULL, in_office_minutes = 0,
            out_of_office_minutes = 0, total_break_minutes = 0, total_work_minutes = 0, last_mode_switch_time = NULL
          WHERE id = ?`,
         [record.id]
       );
     } else if (leave && halfDayLeave) {
       await pool.query(
-        `UPDATE attendance_records SET status = 'HALF_DAY', first_check_in = NULL, last_check_out = NULL, in_office_minutes = 0,
+        `UPDATE attendance_records SET status = 'HALF_DAY', status_override = NULL, first_check_in = NULL, last_check_out = NULL, in_office_minutes = 0,
            out_of_office_minutes = 0, total_break_minutes = 0, total_work_minutes = 0, last_mode_switch_time = NULL
          WHERE id = ?`,
         [record.id]
@@ -253,7 +255,7 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
   const policy = await getEmployeePolicySettings(employeeId);
   const offDay = await classifyCompanyDay(policy.companyId, date);
   // Weekly offs and holidays carry no late / half-day / minimum-hours rules
-  const isDirector = policy.isDirector || offDay.off;
+  const noArrivalRules = policy.isDirector || offDay.off;
 
   let inOffice = 0;
   let outOffice = 0;
@@ -318,7 +320,7 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
 
   const firstMode: 'OFFICE' | 'WFH' | 'SHOOT' = firstIn.type === 'SHOOT_START' ? 'SHOOT' : firstIn.workMode || 'OFFICE';
   let status: string = arrivalStatus({
-    isDirector,
+    isDirector: noArrivalRules,
     hasHalfDayLeave: halfDayLeave,
     mode: firstMode,
     checkInMins: toMins(firstIn.time)!,
@@ -326,7 +328,8 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
   });
   // Same rule as punch-out: a late (second-half) arrival is still absent when under the half-day minimum.
   // A day covered by an approved half-day leave keeps its half day.
-  if (finished && !isDirector && !halfDayLeave) {
+  // Directors are exempt from arrival times only: the minimum hours apply to them too.
+  if (finished && !offDay.off && !halfDayLeave) {
     if (effectiveWork < policy.minHalfDayHours * 60) status = 'ABSENT';
     else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
   }
@@ -357,11 +360,11 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
 
   await pool.query(
     `INSERT INTO attendance_records (
-       id, employee_id, work_date, status, first_check_in, last_check_out, in_office_minutes, out_of_office_minutes,
+       id, employee_id, work_date, status, status_override, first_check_in, last_check_out, in_office_minutes, out_of_office_minutes,
        total_break_minutes, total_work_minutes, current_work_mode, last_mode_switch_time, approval_status, approval_type
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
-       status = VALUES(status), first_check_in = VALUES(first_check_in), last_check_out = VALUES(last_check_out),
+       status = VALUES(status), status_override = VALUES(status_override), first_check_in = VALUES(first_check_in), last_check_out = VALUES(last_check_out),
        in_office_minutes = VALUES(in_office_minutes), out_of_office_minutes = VALUES(out_of_office_minutes),
        total_break_minutes = VALUES(total_break_minutes), total_work_minutes = VALUES(total_work_minutes),
        current_work_mode = VALUES(current_work_mode), last_mode_switch_time = VALUES(last_mode_switch_time),
@@ -371,6 +374,7 @@ export async function recomputeDay(employeeId: string, date: string, statusOverr
       employeeId,
       date,
       values.status,
+      override,
       values.first_check_in,
       values.last_check_out,
       values.in_office_minutes,

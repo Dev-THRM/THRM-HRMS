@@ -89,7 +89,8 @@ export const TimelineEditorModal: React.FC<{
       );
       setHistory(json.history || []);
       setRecord(json.record);
-      setStatusOverride('AUTO');
+      // Keep a status that was set by hand selected, so editing punches does not silently undo it
+      setStatusOverride(json.record?.status_override || 'AUTO');
     } catch (e: any) {
       setError(e?.message || 'Could not load this day.');
     } finally {

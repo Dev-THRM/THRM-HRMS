@@ -172,6 +172,7 @@ CREATE TABLE IF NOT EXISTS `attendance_records` (
   `employee_id` VARCHAR(36) NOT NULL,
   `work_date` DATE NOT NULL,
   `status` ENUM('PRESENT', 'LATE', 'HALF_DAY', 'ON_LEAVE', 'ABSENT') DEFAULT 'PRESENT',
+  `status_override` VARCHAR(20) NULL, -- status set by hand by a director; wins over every calculated status
   `first_check_in` TIME NULL,
   `last_check_out` TIME NULL,
   `total_work_minutes` INT DEFAULT 0,

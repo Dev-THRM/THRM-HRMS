@@ -157,7 +157,8 @@ export async function decideCorrection(
   for (const p of plan.adds) {
     await insertPunch(c.employee_id, c.d, p, modeAt(existing, p), 'CORRECTION', approver.name, `Correction: ${c.reason}`);
   }
-  await recomputeDay(c.employee_id, c.d);
+  // Approving a correction is a newer decision than a status set by hand earlier
+  await recomputeDay(c.employee_id, c.d, 'AUTO');
   await pool.query(
     "UPDATE attendance_corrections SET status = 'APPROVED', decided_by = ?, decided_at = NOW(), decision_note = ? WHERE id = ?",
     [approver.name, note || null, c.id]
@@ -204,7 +205,7 @@ correctionRouter.get(
 
     const punches = await loadDayPunches(employeeId, date);
     const [recRows]: any = await pool.query(
-      `SELECT status, TIME_FORMAT(first_check_in, '%H:%i:%s') AS first_in, TIME_FORMAT(last_check_out, '%H:%i:%s') AS last_out,
+      `SELECT status, status_override, TIME_FORMAT(first_check_in, '%H:%i:%s') AS first_in, TIME_FORMAT(last_check_out, '%H:%i:%s') AS last_out,
               in_office_minutes, out_of_office_minutes, total_break_minutes, total_work_minutes, approval_status, approval_type
        FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1`,
       [employeeId, date]
@@ -482,7 +483,12 @@ correctionRouter.put(
     }
 
     const hasStatusOverride = statusOverride !== 'AUTO';
-    if (changes === 0 && !hasStatusOverride) {
+    const [recRows]: any = await pool.query('SELECT id FROM attendance_records WHERE employee_id = ? AND work_date = ? LIMIT 1', [
+      employeeId,
+      date,
+    ]);
+    // "Auto" without punch changes still recalculates a recorded day (e.g. to undo a status set by hand)
+    if (changes === 0 && !hasStatusOverride && !recRows?.length) {
       res.json({ success: true, message: 'No changes to save.' });
       return;
     }

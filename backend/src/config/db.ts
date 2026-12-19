@@ -101,6 +101,9 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN work_mode VARCHAR(20) DEFAULT 'OFFICE'").catch(() => {});
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN exception_reason VARCHAR(255) NULL").catch(() => {});
 
+    // Schema: a day status set by hand by a director; it wins over every calculated status (NULL = calculated)
+    await connection.query('ALTER TABLE attendance_records ADD COLUMN status_override VARCHAR(20) NULL').catch(() => {});
+
     // Schema: WFH is a first-class daily status (previously silently rejected by the ENUM)
     await connection.query(
       "ALTER TABLE attendance_records MODIFY COLUMN status ENUM('PRESENT', 'LATE', 'HALF_DAY', 'ON_LEAVE', 'ABSENT', 'WFH') DEFAULT 'PRESENT'"

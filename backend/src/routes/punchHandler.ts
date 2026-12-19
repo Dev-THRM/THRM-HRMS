@@ -429,7 +429,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
             approval_status, approval_type, approval_token, approval_notes, approved_by, approved_at
           ) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?, ?, ?)
           ON DUPLICATE KEY UPDATE
-            status = VALUES(status),
+            status = IFNULL(status_override, VALUES(status)),
             first_check_in = IFNULL(first_check_in, VALUES(first_check_in)),
             last_check_out = NULL,
             current_work_mode = VALUES(current_work_mode),
@@ -461,7 +461,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         const keepRejected = record?.approval_status === 'REJECTED' && approvalStatus !== 'PENDING';
         await conn.query(
           `UPDATE attendance_records SET
-             status = ?, last_check_out = NULL, current_work_mode = ?, last_mode_switch_time = ?
+             status = IFNULL(status_override, ?), last_check_out = NULL, current_work_mode = ?, last_mode_switch_time = ?
              ${approvalStatus === 'PENDING' ? ', approval_status = ?, approval_type = ?, approval_token = ?, approval_notes = ?, approved_by = NULL, approved_at = NULL' : ''}
            WHERE employee_id = ? AND work_date = ?`,
           approvalStatus === 'PENDING'
@@ -536,7 +536,10 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
 
       let status = record?.status || 'PRESENT';
       const rejected = record?.approval_status === 'REJECTED';
-      if (!isDirector && !offDay.off && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
+      // Directors are exempt from arrival times only, not from the minimum hours.
+      // A status a director set by hand is never recalculated.
+      const setByHand = Boolean(record?.status_override);
+      if (!setByHand && !offDay.off && !rejected && !['ON_LEAVE', 'ABSENT'].includes(status)) {
         if (effectiveWork < policy.minHalfDayHours * 60) status = 'ABSENT';
         else if (effectiveWork < policy.minFullDayHours * 60) status = 'HALF_DAY';
       }
@@ -551,7 +554,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
 
       const h = Math.floor(effectiveWork / 60);
       const m = effectiveWork % 60;
-      infoNote = `Worked ${h}h ${m}m today${status === 'HALF_DAY' ? ' — counted as a half day' : status === 'ABSENT' ? ` — below the ${policy.minHalfDayHours}h minimum for a half day` : ''}.`;
+      infoNote = `Worked ${h}h ${m}m today${setByHand ? '' : status === 'HALF_DAY' ? ' — counted as a half day' : status === 'ABSENT' ? ` — below the ${policy.minHalfDayHours}h minimum for a half day` : ''}.`;
     }
 
     await conn.commit();

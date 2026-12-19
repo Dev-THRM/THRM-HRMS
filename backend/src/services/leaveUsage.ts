@@ -111,7 +111,7 @@ export async function computeLeaveUsage(
   const joinOn = new Map<string, string | null>((salRows || []).map((r: any) => [r.employee_id, r.joining_on || null]));
 
   const [recRows]: any = await pool.query(
-    `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, first_check_in,
+    `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, status_override, first_check_in,
             in_office_minutes, approval_status, approval_type
      FROM attendance_records
      WHERE employee_id IN (?) AND work_date BETWEEN ? AND ?`,
@@ -169,13 +169,15 @@ export async function computeLeaveUsage(
     for (const date of days) {
       if (date < trackedFrom || classifyDay(cal, date).off) continue;
       const rec = empRecs.get(date);
-      const worked = Boolean(rec && rec.first_check_in);
+      // A day status set by hand counts even without punches
+      const setByHand = rec?.status_override || null;
+      const worked = Boolean(rec && (rec.first_check_in || setByHand));
       const leave = empLeaves.find((l: any) => date >= l.s && date <= l.e);
       const fullDayLeave = leave && !(leave.is_half_day || leave.leave_type === 'HALF_DAY');
       if (fullDayLeave && !worked) continue;
       // Same absence rules as the payroll report
       const rejected = worked && rec.approval_status === 'REJECTED' && !(rec.approval_type === 'SHOOT' && Number(rec.in_office_minutes) > 0);
-      const absent = !worked || rejected || rec.status === 'ABSENT';
+      const absent = setByHand ? setByHand === 'ABSENT' : !worked || rejected || rec.status === 'ABSENT';
       if (absent) events.push({ date, days: 1, absence: true });
     }
 

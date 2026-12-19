@@ -121,7 +121,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
     const leavesByEmp = new Map<string, any[]>();
     if (empIds.length > 0) {
       const [records]: any = await pool.query(
-        `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, first_check_in, last_check_out,
+        `SELECT employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status, status_override, first_check_in, last_check_out,
                 total_work_minutes, in_office_minutes, out_of_office_minutes, total_break_minutes,
                 current_work_mode, approval_status, approval_type
          FROM attendance_records
@@ -287,7 +287,9 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           day.flags.push('Leave request pending');
         }
 
-        const worked = Boolean(rec && rec.first_check_in);
+        // A day status set by hand counts even without punches, and wins over every rule below
+        const setByHand: string | null = rec?.status_override || null;
+        const worked = Boolean(rec && (rec.first_check_in || setByHand));
 
         if ((beforeJoining || notTrackedYet) && !worked) {
           day.status = 'UPCOMING';
@@ -379,10 +381,14 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           day.flags.push(`${rec.approval_type === 'WFH' ? 'WFH' : rec.approval_type === 'SHOOT' ? 'Field/shoot' : 'Outside-office'} approval pending`);
         }
 
-        const isWfh = rec.status === 'WFH' || rec.approval_type === 'WFH';
-        const isField = Number(rec.out_of_office_minutes) > 0 || rec.current_work_mode === 'SHOOT' || rec.approval_type === 'SHOOT';
+        const isWfh = setByHand ? setByHand === 'WFH' : rec.status === 'WFH' || rec.approval_type === 'WFH';
+        const isField = !setByHand && (Number(rec.out_of_office_minutes) > 0 || rec.current_work_mode === 'SHOOT' || rec.approval_type === 'SHOOT');
 
-        if (rejected && !(rec.approval_type === 'SHOOT' && Number(rec.in_office_minutes) > 0)) {
+        if (setByHand === 'ON_LEAVE') {
+          day.status = 'LEAVE';
+          day.label = 'On leave (set by director)';
+          s.leaves.total++;
+        } else if (!setByHand && rejected && !(rec.approval_type === 'SHOOT' && Number(rec.in_office_minutes) > 0)) {
           day.status = 'ABSENT';
           day.label = 'Absent — request rejected';
           s.absentDays++;
@@ -391,11 +397,14 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           payFromPaidLeave(day);
         } else if (rec.status === 'ABSENT') {
           day.status = 'ABSENT';
-          day.label = `Absent — under ${policy.minHalfDayHours}h worked`;
+          day.label = setByHand ? 'Absent (set by director)' : `Absent — under ${policy.minHalfDayHours}h worked`;
           s.absentDays++;
-          day.lop = 1;
-          payFromPaidLeave(day);
-        } else if (rec.status === 'HALF_DAY' || leaveIsHalf) {
+          // A weekly off or holiday is a paid day off, so being absent on it costs nothing
+          if (!isOffDay) {
+            day.lop = 1;
+            payFromPaidLeave(day);
+          }
+        } else if (rec.status === 'HALF_DAY' || (leaveIsHalf && !setByHand)) {
           day.status = 'HALF_DAY';
           s.halfDays++;
           if (leaveIsHalf) {
@@ -404,29 +413,30 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
             s.leaves.total += 0.5;
             s.presentDays += 0.5;
           } else {
-            day.label = 'Half day';
+            day.label = setByHand ? 'Half day (set by director)' : 'Half day';
             s.presentDays += 0.5;
             day.lop = 0.5;
           }
         } else {
           day.status = isWfh ? 'WFH' : isField ? 'FIELD' : 'PRESENT';
-          day.label = isWfh ? 'Work from home' : isField ? 'Field / shoot' : 'Present';
+          day.label = (isWfh ? 'Work from home' : isField ? 'Field / shoot' : 'Present') + (setByHand ? ' (set by director)' : '');
           s.presentDays++;
           if (isWfh) s.wfhDays++;
           else if (isField) s.fieldDays++;
           else s.officeDays++;
         }
-        if (isOffDay) {
+        if (isOffDay && day.status !== 'ABSENT' && day.status !== 'LEAVE') {
           s.weekOffWorkedDays++;
           day.flags.push(offDay.kind === 'HOLIDAY' ? `Worked on holiday (${offDay.name})` : 'Worked on week off');
         }
 
-        const countsAsWorkDay = day.status !== 'ABSENT';
-        if (countsAsWorkDay && !finished && isPast) {
+        const countsAsWorkDay = day.status !== 'ABSENT' && day.status !== 'LEAVE';
+        if (countsAsWorkDay && checkInMins !== null && !finished && isPast) {
           s.missedPunchOuts++;
           day.flags.push('No punch-out — hours not counted');
         }
-        if (countsAsWorkDay && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && policy.shiftType === 'FIXED') {
+        // A day set to Present / WFH by hand is not late
+        if (countsAsWorkDay && !setByHand && !isDirector && !isOffDay && day.status !== 'HALF_DAY' && checkInMins !== null && checkInMins > lateAfter && policy.shiftType === 'FIXED') {
           day.lateMinutes = checkInMins - shiftStart;
           s.lateArrivals++;
           s.lateMinutes += day.lateMinutes;
