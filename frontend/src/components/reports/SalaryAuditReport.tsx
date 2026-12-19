@@ -4,7 +4,19 @@ import { API_BASE } from '../../config/api';
 import { SalarySettingsPanel } from './SalarySettingsPanel';
 import { TimelineEditorModal } from '../attendance/TimelineEditorModal';
 
+interface DeductionItem {
+  key: 'ABSENT' | 'UNPAID_LEAVE' | 'HALF_DAY' | 'LATE' | 'BEFORE_JOINING' | 'FIXED' | 'CAP';
+  label: string;
+  days: number | null;
+  amount: number;
+  explain: string;
+  entries: { date: string; note: string; days: number | null }[];
+}
+
 interface SalaryResult {
+  deductionItems: DeductionItem[];
+  totalDeductions: number;
+  lateMarksPerHalfDay: number;
   monthlyGross: number;
   perDayRate: number;
   perHourRate: number;
@@ -23,6 +35,8 @@ interface SalaryResult {
 }
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+/** Exact amount, so the lines of a breakdown visibly add up */
+const inr2 = (n: number) => `${n < 0 ? '−' : ''}₹${Math.abs(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 interface DayRow {
   date: string;
@@ -41,6 +55,8 @@ interface DayRow {
   approval: string | null;
   flags: string[];
   lop: number;
+  /** Salary cut for this day (late-arrival cuts are per month, not per day) */
+  deduction?: number;
 }
 
 interface EmployeeReport {
@@ -67,6 +83,7 @@ interface EmployeeReport {
     fieldDays: number;
     halfDays: number;
     absentDays: number;
+    absentPaidLeaveDays?: number;
     weekOffWorkedDays: number;
     leaves: { casual: number; sick: number; paid: number; unpaid: number; halfDay: number; total: number };
     pendingLeaveDays: number;
@@ -109,6 +126,7 @@ interface ReportResponse {
     netPay: number;
     salariedEmployees: number;
   };
+  deductionTotals?: { key: DeductionItem['key']; label: string; days: number | null; amount: number; employees: number }[];
   notes: string[];
   employees: EmployeeReport[];
 }
@@ -134,6 +152,99 @@ const STATUS_STYLE: Record<DayRow['status'], string> = {
   UNPAID_LEAVE: 'bg-rose-50 text-rose-800 border-rose-200',
   WEEK_OFF: 'bg-slate-50 text-slate-500 border-slate-200',
   UPCOMING: 'bg-white text-slate-400 border-slate-200',
+};
+
+const shortDate = (d: string) => `${Number(d.slice(8))} ${MONTHS[Number(d.slice(5, 7)) - 1].slice(0, 3)}`;
+
+const CSV_DEDUCTIONS: { key: DeductionItem['key']; header: string }[] = [
+  { key: 'ABSENT', header: 'Deduction: absent' },
+  { key: 'UNPAID_LEAVE', header: 'Deduction: unpaid leave' },
+  { key: 'HALF_DAY', header: 'Deduction: half days' },
+  { key: 'LATE', header: 'Deduction: late arrivals' },
+  { key: 'BEFORE_JOINING', header: 'Deduction: before joining' },
+  { key: 'CAP', header: 'Limited to gross' },
+];
+
+/** How one employee's net pay is reached, with the reason and dates behind every deduction. */
+const PayBreakdown: React.FC<{ r: EmployeeReport; salary: SalaryResult }> = ({ r, salary }) => {
+  const s = r.summary;
+  const notDeducted = [
+    s.absentPaidLeaveDays ? `${num(s.absentPaidLeaveDays)} absent day(s) paid from paid leave (PL)` : null,
+    s.leaves.casual ? `${num(s.leaves.casual)} casual leave` : null,
+    s.leaves.sick ? `${num(s.leaves.sick)} sick leave` : null,
+    s.leaves.paid - (s.absentPaidLeaveDays || 0) > 0 ? `${num(s.leaves.paid - (s.absentPaidLeaveDays || 0))} paid leave` : null,
+    s.leaves.halfDay ? `${num(s.leaves.halfDay)} day(s) of half-day leave` : null,
+    s.lateArrivals && !salary.latePenaltyDays
+      ? `${s.lateArrivals} late arrival(s) — ${salary.lateMarksPerHalfDay ? `half a day is cut at ${salary.lateMarksPerHalfDay}` : 'the late cut is off in Salary setup'}`
+      : null,
+  ].filter(Boolean);
+  const line = (label: string, detail: string, amount: string, tone = '') => (
+    <div className="flex items-baseline justify-between gap-3 py-1.5">
+      <span>
+        {label} {detail && <span className="text-slate-500">{detail}</span>}
+      </span>
+      <span className={`tabular-nums font-semibold whitespace-nowrap ${tone}`}>{amount}</span>
+    </div>
+  );
+  return (
+    <div className="mb-2 p-3 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-700 max-w-3xl">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+        <p className="text-xs font-bold text-slate-900">Pay breakdown</p>
+        <p className="text-slate-500">
+          Daily rate {inr2(salary.perDayRate)} (gross ÷ {salary.basisDays} days)
+          {salary.inProgress ? <span className="text-amber-700"> · month in progress, estimate</span> : null}
+        </p>
+      </div>
+      {line('Monthly gross', '', inr2(salary.monthlyGross))}
+      {salary.overtimePay > 0 && line('Overtime', `${salary.overtimeHours}h`, `+${inr2(salary.overtimePay)}`, 'text-teal-700')}
+      {salary.fixedAllowance > 0 && line('Fixed allowance', '', `+${inr2(salary.fixedAllowance)}`, 'text-teal-700')}
+
+      <div className="mt-1 border-t border-slate-200 pt-2">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Deductions</p>
+        {salary.deductionItems.length === 0 && <p className="py-1.5 text-slate-500">No deductions.</p>}
+        <div className="divide-y divide-slate-100">
+          {salary.deductionItems.map((i) => (
+            <div key={i.key} className="py-1.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span>
+                  <strong className="text-slate-900">{i.label}</strong>
+                  {i.days !== null && (
+                    <span className="text-slate-500 tabular-nums">
+                      {' '}
+                      · {num(i.days)} day{i.days === 1 ? '' : 's'} × {inr2(salary.perDayRate)}
+                    </span>
+                  )}
+                </span>
+                <span className="tabular-nums font-semibold whitespace-nowrap text-rose-700">{i.amount < 0 ? `+${inr2(-i.amount)}` : `−${inr2(i.amount)}`}</span>
+              </div>
+              <p className="text-slate-500">{i.explain}</p>
+              {i.entries.length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {i.entries.map((e) => (
+                    <span key={e.date} className="px-1.5 py-0.5 rounded-md bg-slate-50 border border-slate-200 text-slate-600">
+                      <strong className="text-slate-800">{shortDate(e.date)}</strong> {e.note}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {salary.totalDeductions > 0 && (
+          <div className="flex justify-between gap-3 border-t border-slate-200 py-1.5 font-bold text-rose-700">
+            <span>Total deductions</span>
+            <span className="tabular-nums">−{inr2(salary.totalDeductions)}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="flex justify-between gap-3 border-t border-slate-300 pt-2 text-sm font-black text-slate-900">
+        <span>Net pay</span>
+        <span className="tabular-nums">{inr2(salary.netPay)}</span>
+      </div>
+      {notDeducted.length > 0 && <p className="mt-2 text-slate-500">Not deducted: {notDeducted.join(' · ')}.</p>}
+    </div>
+  );
 };
 
 function csvEscape(v: unknown): string {
@@ -225,8 +336,8 @@ export const SalaryAuditReport: React.FC = () => {
       'Late arrivals', 'Late minutes', 'Early leaves', 'Early leave minutes', 'On-time %',
       'Hours worked', 'Expected hours', 'Extra hours', 'Short hours', 'Break hours', 'Break overuse days',
       'Missed punch-outs', 'Pending approvals', 'Rejected days', 'LOP days', 'Payable days',
-      'Monthly gross', 'Daily rate', 'Late-penalty days', 'Unpaid days', 'LOP deduction', 'Overtime hours', 'Overtime pay',
-      'Fixed allowance', 'Fixed deduction', 'Net pay',
+      'Monthly gross', 'Daily rate', 'Late-penalty days', 'Unpaid days', ...CSV_DEDUCTIONS.map((c) => c.header), 'LOP deduction', 'Overtime hours', 'Overtime pay',
+      'Fixed allowance', 'Fixed deduction', 'Total deductions', 'Net pay',
     ];
     const body = rows.map((r) => {
       const s = r.summary;
@@ -240,20 +351,21 @@ export const SalaryAuditReport: React.FC = () => {
         s.missedPunchOuts, s.pendingApprovals, s.rejectedDays, s.lopDays, s.payableDays,
         ...(r.salary
           ? [
-              r.salary.monthlyGross, r.salary.perDayRate, r.salary.latePenaltyDays, r.salary.unpaidDays, r.salary.lopDeduction,
-              r.salary.overtimeHours, r.salary.overtimePay, r.salary.fixedAllowance, r.salary.fixedDeduction, r.salary.netPay,
+              r.salary.monthlyGross, r.salary.perDayRate, r.salary.latePenaltyDays, r.salary.unpaidDays,
+              ...CSV_DEDUCTIONS.map((c) => r.salary!.deductionItems.find((i) => i.key === c.key)?.amount ?? 0), r.salary.lopDeduction,
+              r.salary.overtimeHours, r.salary.overtimePay, r.salary.fixedAllowance, r.salary.fixedDeduction, r.salary.totalDeductions, r.salary.netPay,
             ]
-          : ['', '', '', '', '', '', '', '', '', '']),
+          : Array(11 + CSV_DEDUCTIONS.length).fill('')),
       ];
     });
     downloadCsv(`salary-audit-${year}-${String(month).padStart(2, '0')}.csv`, [header, ...body]);
   };
 
   const exportEmployee = (r: EmployeeReport) => {
-    const header = ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Hours worked', 'Break (min)', 'Late (min)', 'Left early (min)', 'Extra (min)', 'Short (min)', 'LOP', 'Notes'];
+    const header = ['Date', 'Day', 'Status', 'Check in', 'Check out', 'Hours worked', 'Break (min)', 'Late (min)', 'Left early (min)', 'Extra (min)', 'Short (min)', 'LOP', 'Deduction', 'Notes'];
     const body = r.days.map((d) => [
       d.date, d.weekday, d.label, d.checkIn || '', d.checkOut || '', (d.workMinutes / 60).toFixed(2), d.breakMinutes,
-      d.lateMinutes, d.earlyLeaveMinutes, d.extraMinutes, d.shortMinutes, d.lop, d.flags.join('; '),
+      d.lateMinutes, d.earlyLeaveMinutes, d.extraMinutes, d.shortMinutes, d.lop, d.deduction ?? '', d.flags.join('; '),
     ]);
     const safeName = r.employee.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     downloadCsv(`attendance-${safeName}-${year}-${String(month).padStart(2, '0')}.csv`, [header, ...body]);
@@ -335,6 +447,30 @@ export const SalaryAuditReport: React.FC = () => {
               <p className={`text-lg font-black text-slate-900 ${k.tone || ''}`}>{k.value}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {data?.deductionTotals && data.deductionTotals.length > 0 && (
+        <div className="border border-slate-200 rounded-2xl bg-white px-3 py-2.5 max-w-3xl">
+          <p className="text-xs font-bold text-slate-900">Deductions by reason, all employees</p>
+          <div className="divide-y divide-slate-100 text-[11px] text-slate-700">
+            {data.deductionTotals.map((t) => (
+              <div key={t.key} className="flex items-baseline justify-between gap-3 py-1.5">
+                <span>
+                  <strong className="text-slate-900">{t.label}</strong>{' '}
+                  <span className="text-slate-500">
+                    · {t.employees} employee{t.employees === 1 ? '' : 's'}
+                    {t.days !== null ? ` · ${num(t.days)} day${t.days === 1 ? '' : 's'}` : ''}
+                  </span>
+                </span>
+                <span className="tabular-nums font-semibold text-rose-700">{t.amount < 0 ? `+${inr2(-t.amount)}` : `−${inr2(t.amount)}`}</span>
+              </div>
+            ))}
+            <div className="flex justify-between gap-3 py-1.5 font-bold text-rose-700">
+              <span>Total</span>
+              <span className="tabular-nums">−{inr2(data.totals.deductions)}</span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -483,18 +619,7 @@ export const SalaryAuditReport: React.FC = () => {
                             Day-by-day CSV
                           </button>
                         </div>
-                        {r.salary && (
-                          <div className="mb-2 p-2.5 rounded-xl bg-white border border-slate-200 text-[11px] text-slate-700 leading-relaxed">
-                            <strong>Pay:</strong> gross {inr(r.salary.monthlyGross)} · daily rate {inr(r.salary.perDayRate)} (÷{r.salary.basisDays}) ·
-                            unpaid {num(r.salary.unpaidDays)} day(s)
-                            {r.salary.latePenaltyDays ? ` incl. ${num(r.salary.latePenaltyDays)} for late arrivals` : ''}
-                            {r.salary.beforeJoiningDays ? ` incl. ${r.salary.beforeJoiningDays} before joining` : ''} → −{inr(r.salary.lopDeduction)}
-                            {r.salary.overtimePay ? ` · overtime ${r.salary.overtimeHours}h → +${inr(r.salary.overtimePay)}` : ''}
-                            {r.salary.fixedAllowance ? ` · allowance +${inr(r.salary.fixedAllowance)}` : ''}
-                            {r.salary.fixedDeduction ? ` · fixed deduction −${inr(r.salary.fixedDeduction)}` : ''} → <strong>net {inr(r.salary.netPay)}</strong>
-                            {r.salary.inProgress ? <span className="text-amber-700"> (month in progress — estimate)</span> : null}
-                          </div>
-                        )}
+                        {r.salary && <PayBreakdown r={r} salary={r.salary} />}
                         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
                           <table className="min-w-[860px] w-full text-[11px]">
                             <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
@@ -507,6 +632,7 @@ export const SalaryAuditReport: React.FC = () => {
                                 <th className="text-right px-2 py-2 font-bold">Break</th>
                                 <th className="text-right px-2 py-2 font-bold">Extra</th>
                                 <th className="text-right px-2 py-2 font-bold">Short</th>
+                                {r.salary && <th className="text-right px-2 py-2 font-bold">Deduction</th>}
                                 <th className="text-left px-3 py-2 font-bold">Notes</th>
                                 <th className="px-2 py-2"></th>
                               </tr>
@@ -528,6 +654,9 @@ export const SalaryAuditReport: React.FC = () => {
                                   <td className="px-2 py-1.5 text-right tabular-nums">{d.breakMinutes ? `${d.breakMinutes}m` : '—'}</td>
                                   <td className="px-2 py-1.5 text-right tabular-nums text-teal-700">{d.extraMinutes ? hm(d.extraMinutes) : '—'}</td>
                                   <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{d.shortMinutes ? hm(d.shortMinutes) : '—'}</td>
+                                  {r.salary && (
+                                    <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap text-rose-700">{d.deduction ? `−${inr2(d.deduction)}` : '—'}</td>
+                                  )}
                                   <td className="px-3 py-1.5 text-amber-800">{d.flags.join(' · ')}</td>
                                   <td className="px-2 py-1.5 text-right">
                                     {data && d.date <= data.period.today && (

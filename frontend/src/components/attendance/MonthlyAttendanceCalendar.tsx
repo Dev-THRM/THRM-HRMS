@@ -28,6 +28,23 @@ interface MonthlyAttendanceCalendarProps {
   onRefreshParent?: () => void;
 }
 
+type DayKind = 'PRESENT' | 'LATE' | 'WFH' | 'SHOOT' | 'HALF_DAY' | 'ABSENT' | 'ON_LEAVE' | 'HOLIDAY' | 'WEEK_OFF' | 'UPCOMING';
+
+/** One colour per kind of day, shared by the day cells, the legend and the day details */
+const DAY_KINDS: Record<DayKind, { label: string; short: string; cell: string; dot: string }> = {
+  PRESENT: { label: 'Present', short: 'Present', cell: 'bg-emerald-600/45 text-emerald-50 border-emerald-400/70', dot: 'bg-emerald-400' },
+  LATE: { label: 'Late', short: 'Late', cell: 'bg-yellow-500/45 text-yellow-50 border-yellow-300/80', dot: 'bg-yellow-300' },
+  HALF_DAY: { label: 'Half Day', short: 'Half', cell: 'bg-orange-600/55 text-orange-50 border-orange-400/80', dot: 'bg-orange-500' },
+  ABSENT: { label: 'Absent', short: 'Absent', cell: 'bg-red-700/60 text-red-50 border-red-400/80', dot: 'bg-red-500' },
+  ON_LEAVE: { label: 'On Leave', short: 'Leave', cell: 'bg-violet-600/55 text-violet-50 border-violet-400/80', dot: 'bg-violet-400' },
+  WFH: { label: 'Work From Home', short: 'WFH', cell: 'bg-cyan-600/50 text-cyan-50 border-cyan-300/70', dot: 'bg-cyan-300' },
+  SHOOT: { label: 'On Shoot', short: 'Shoot', cell: 'bg-blue-600/60 text-blue-50 border-blue-400/80', dot: 'bg-blue-500' },
+  HOLIDAY: { label: 'Holiday', short: 'Holiday', cell: 'bg-pink-600/45 text-pink-50 border-pink-400/70', dot: 'bg-pink-400' },
+  WEEK_OFF: { label: 'Week Off', short: 'Off', cell: 'bg-slate-700/60 text-slate-300 border-slate-600', dot: 'bg-slate-500' },
+  UPCOMING: { label: 'Upcoming', short: '', cell: 'bg-slate-900/40 text-slate-500 border-slate-800', dot: 'bg-slate-800' },
+};
+const LEGEND_KINDS = (Object.keys(DAY_KINDS) as DayKind[]).filter((k) => k !== 'UPCOMING');
+
 export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps> = ({
   employeeId,
   employeeName,
@@ -157,48 +174,30 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   const isCurrentMonthThisMonth =
     currentYear === now.getFullYear() && currentMonth === (now.getMonth() + 1);
 
-  // Director / Leadership check - Directors are exempt from arrival times and late markings
+  // Is the person whose calendar this is a director? They are exempt from late markings.
+  // (isDirectorView only says who is looking, so it must not hide an employee's late marks.)
   const isDirectorUser = Boolean(
-    isDirectorView ||
     (monthData?.employee as any)?.isDirector ||
     (monthData?.employee as any)?.policyTierCode === 'DIRECTOR'
   );
 
+  // Same rule as payroll: half days and absences are not counted as late arrivals
+  const isLateDay = (day: MonthDayAttendance) => day.isLate && !isDirectorUser && (day.status === 'PRESENT' || day.status === 'SHOOT');
+  const lateDays = daysInMonth.filter(isLateDay).length;
+
+  const dayKind = (day: MonthDayAttendance): DayKind => {
+    if (day.status === 'WEEK_OFF') return day.isHoliday ? 'HOLIDAY' : 'WEEK_OFF';
+    if (day.status === 'PRESENT') return day.isWfh ? 'WFH' : isLateDay(day) ? 'LATE' : 'PRESENT';
+    return day.status;
+  };
+
   // Helper for styling each calendar day cell
   const getDayCellClasses = (day: MonthDayAttendance) => {
-    const isSelected = selectedDay?.date === day.date;
-    let base = 'relative rounded-xl flex flex-col items-center justify-between p-1.5 sm:p-2 transition-all cursor-pointer aspect-square select-none ';
-
-    if (isSelected) {
-      base += ' ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-900 shadow-lg scale-105 z-10 ';
-    }
-
-    if (day.isToday) {
-      base += ' border-2 border-cyan-400 font-extrabold shadow-sm ';
-    }
-
-    const effectiveStatus = (isDirectorUser && (day.status as string) === 'LATE') ? 'PRESENT' : day.status;
-
-    switch (effectiveStatus) {
-      case 'PRESENT':
-        return base + ' bg-emerald-950/80 hover:bg-emerald-900/90 text-emerald-200 border border-emerald-600/50';
-      case 'SHOOT':
-        return base + ' bg-indigo-950/80 hover:bg-indigo-900/90 text-indigo-200 border border-indigo-500/60';
-      case 'ABSENT':
-        return base + ' bg-rose-950/80 hover:bg-rose-900/90 text-rose-300 border border-rose-800/60';
-      case 'ON_LEAVE':
-        return base + ' bg-purple-950/80 hover:bg-purple-900/90 text-purple-200 border border-purple-600/60';
-      case 'HALF_DAY':
-        return base + ' bg-amber-950/80 hover:bg-amber-900/90 text-amber-200 border border-amber-600/60';
-      case 'WEEK_OFF':
-        return base + ' bg-slate-900/60 hover:bg-slate-800/80 text-slate-500 border border-slate-800/80';
-      case 'UPCOMING':
-      default:
-        if (day.isToday) {
-          return base + ' bg-cyan-950/40 text-cyan-200 border border-cyan-500/50';
-        }
-        return base + ' bg-slate-800/30 hover:bg-slate-800/60 text-slate-500 border border-slate-800/40';
-    }
+    let base =
+      'relative rounded-xl border flex flex-col items-center justify-between p-1.5 sm:p-2 transition-all cursor-pointer aspect-square select-none hover:brightness-125 ';
+    if (selectedDay?.date === day.date) base += 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-900 shadow-lg scale-105 z-10 ';
+    if (day.isToday) base += 'outline outline-2 outline-white font-extrabold ';
+    return base + DAY_KINDS[dayKind(day)].cell;
   };
 
   const summary = monthData?.summary;
@@ -326,7 +325,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {isDirectorUser ? '100%' : (summary?.onTimeRate ?? '100%')}
           </p>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            {isDirectorUser ? 'Flexible (No Late Policy)' : `Arrival by ${summary?.lateCutoff ?? '10:45 AM'}`}
+            {isDirectorUser ? 'Flexible (No Late Policy)' : `${lateDays} late · arrive by ${summary?.lateCutoff ?? '10:45 AM'}`}
           </p>
         </div>
       </div>
@@ -362,29 +361,30 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
               >
                 {/* Day Number */}
                 <div className="w-full flex items-center justify-between">
-                  <span className={`text-xs sm:text-sm leading-none ${day.isToday ? 'text-cyan-300 font-black' : ''}`}>
+                  <span className={`text-xs sm:text-sm leading-none ${day.isToday ? 'font-black' : 'font-semibold'}`}>
                     {day.dayNumber}
                   </span>
                   {day.isToday && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-ping" />
                   )}
                 </div>
 
-                {/* Sub-status icons at bottom of cell */}
+                {/* Status name and sub-status icons at bottom of cell */}
                 <div className="w-full flex items-center justify-end gap-1 mt-auto">
+                  <span className="hidden sm:block mr-auto text-[10px] font-semibold leading-none truncate">{DAY_KINDS[dayKind(day)].short}</span>
                   {day.isShoot && (
                     <span title="On Shoot / Field Work">
-                      <Clapperboard className="w-3 h-3 text-indigo-300 shrink-0" />
+                      <Clapperboard className="w-3.5 h-3.5 text-white shrink-0" />
                     </span>
                   )}
-                  {day.isLate && !isDirectorUser && (
-                    <span title="Late Arrival">
-                      <Clock className="w-3 h-3 text-amber-400 shrink-0" />
+                  {isLateDay(day) && (
+                    <span title={`Late arrival${day.firstCheckIn ? ` at ${day.firstCheckIn}` : ''}`} className="rounded-full bg-slate-950/80 p-0.5 shrink-0">
+                      <Clock className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-yellow-300" strokeWidth={2.75} />
                     </span>
                   )}
                   {(day.hasPunchError || day.approvalStatus === 'PENDING') && (
                     <span title={day.approvalStatus === 'PENDING' ? 'Pending Approval' : 'Outside Geofence'}>
-                      <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
+                      <AlertTriangle className="w-3.5 h-3.5 text-white shrink-0" />
                     </span>
                   )}
                 </div>
@@ -396,34 +396,16 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
           <div className="pt-3 border-t border-slate-800">
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Legend & Status Colors</p>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-300">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-950/70 border border-cyan-500/50 text-cyan-300">
-                <span className="w-2 h-2 rounded-full bg-cyan-400" /> Today
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/70 border border-emerald-600/50 text-emerald-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" /> Present
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-indigo-950/70 border border-indigo-500/50 text-indigo-300">
-                <span className="w-2 h-2 rounded-full bg-indigo-400" /> On Shoot
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-950/70 border border-rose-800/60 text-rose-300">
-                <span className="w-2 h-2 rounded-full bg-rose-400" /> Absent
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-purple-950/70 border border-purple-600/60 text-purple-300">
-                <span className="w-2 h-2 rounded-full bg-purple-400" /> On Leave
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-950/70 border border-amber-600/60 text-amber-300">
-                <span className="w-2 h-2 rounded-full bg-amber-400" /> Half Day
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-slate-400">
-                <span className="w-2 h-2 rounded-full bg-slate-500" /> Week Off
-              </span>
-              {isDirectorUser ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-950/70 border border-amber-500/50 text-amber-300">
-                  <Crown className="w-3 h-3 text-amber-400" /> Flexible Hours (No Late Policy)
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border-2 border-white text-white">Today</span>
+              {LEGEND_KINDS.filter((k) => k !== 'LATE' || !isDirectorUser).map((k) => (
+                <span key={k} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${DAY_KINDS[k].cell}`}>
+                  {k === 'LATE' ? <Clock className="w-3 h-3 text-yellow-300" strokeWidth={2.75} /> : <span className={`w-2 h-2 rounded-full ${DAY_KINDS[k].dot}`} />}
+                  {DAY_KINDS[k].label}
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-400">
-                  <Clock className="w-3 h-3 text-amber-400" /> Late
+              ))}
+              {isDirectorUser && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-300">
+                  <Crown className="w-3 h-3 text-amber-400" /> Flexible Hours (No Late Policy)
                 </span>
               )}
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800/80 border border-slate-700 text-amber-400">
@@ -456,22 +438,8 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
 
                 {/* Status Badge & Director Edit Button */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                    (selectedDay.status === 'PRESENT' || (isDirectorUser && (selectedDay.status as string) === 'LATE'))
-                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-600/50'
-                      : selectedDay.status === 'SHOOT'
-                      ? 'bg-indigo-950 text-indigo-300 border border-indigo-500/60'
-                      : selectedDay.status === 'ABSENT'
-                      ? 'bg-rose-950 text-rose-300 border border-rose-800/60'
-                      : selectedDay.status === 'ON_LEAVE'
-                      ? 'bg-purple-950 text-purple-300 border border-purple-600/60'
-                      : selectedDay.status === 'HALF_DAY'
-                      ? 'bg-amber-950 text-amber-300 border border-amber-600/60'
-                      : selectedDay.status === 'WEEK_OFF'
-                      ? 'bg-slate-800 text-slate-400 border border-slate-700'
-                      : 'bg-slate-800 text-slate-500'
-                  }`}>
-                    {isDirectorUser && (selectedDay.status as string) === 'LATE' ? 'Present' : selectedDay.statusBadgeLabel}
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${DAY_KINDS[dayKind(selectedDay)].cell}`}>
+                    {selectedDay.statusBadgeLabel}
                   </span>
                   {isDirectorView && (selectedDay.isToday || selectedDay.isPast) && (
                     <button
@@ -494,7 +462,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                   <span className="text-sm font-mono font-bold text-white mt-0.5 block">
                     {selectedDay.firstCheckIn || '—'}
                   </span>
-                  {selectedDay.isLate && !isDirectorUser && (
+                  {isLateDay(selectedDay) && (
                     <span className="text-[10px] text-amber-400 font-semibold block mt-0.5"><StatusIcon name="warning" /> Late Arrival</span>
                   )}
                   {isDirectorUser && (

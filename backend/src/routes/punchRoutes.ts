@@ -777,11 +777,7 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
           } else {
             status = 'PRESENT';
             statusBadgeLabel =
-              rec.status === 'WFH'
-                ? 'Work From Home'
-                : rec.status === 'LATE'
-                ? rec.approval_type === 'WFH' ? 'Work From Home (Late)' : 'Present (Late)'
-                : 'Present';
+              (rec.status === 'WFH' || rec.approval_type === 'WFH' ? 'Work From Home' : 'Present') + (isLate ? ' (Late)' : '');
             daysPresent++;
           }
 
@@ -836,6 +832,8 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
           isSunday,
           isLate,
           isShoot,
+          isWfh: rec?.status_override ? rec.status_override === 'WFH' : rec?.status === 'WFH' || rec?.approval_type === 'WFH',
+          isHoliday: offDay.kind === 'HOLIDAY',
           hasPunchError,
           firstCheckIn,
           lastCheckOut,

@@ -212,6 +212,8 @@ export interface MonthDayAttendance {
   isSunday: boolean;
   isLate: boolean;
   isShoot: boolean;
+  isWfh?: boolean;
+  isHoliday?: boolean;
   hasPunchError: boolean;
   firstCheckIn: string | null;
   lastCheckOut: string | null;

@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { pool, getDbStatus } from '../config/db';
 import { requireAdmin, authCompanyId, requireEmployeeAccess } from '../middleware/auth';
 import { getEmployeePolicySettings } from '../utils/policy';
+import { buildDeductions } from '../services/payBreakdown';
 import { getISTDate } from '../utils/timeUtils';
 import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
 import { computeLeaveUsage } from '../services/leaveUsage';
@@ -70,6 +71,8 @@ interface DayRow {
   flags: string[];
   /** Fraction of the day that is loss of pay (0, 0.5 or 1) */
   lop: number;
+  /** Salary cut for this day; set only when a salary is configured */
+  deduction?: number;
 }
 
 /**
@@ -183,6 +186,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       netPay: 0,
       salariedEmployees: 0,
     };
+    /** Company-wide deductions by reason */
+    const deductionTotals = new Map<string, { key: string; label: string; days: number | null; amount: number; employees: number }>();
 
     for (const emp of employees || []) {
       const policy = await getEmployeePolicySettings(emp.id);
@@ -497,7 +502,29 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         const allowance = round2(Number(sal?.fixed_allowance) || 0);
         const fixedDeduction = round2(Number(sal?.fixed_deduction) || 0);
         const netPay = round2(Math.max(0, gross - lopDeduction + overtimePay + allowance - fixedDeduction));
+        const deductionItems = buildDeductions({
+          days,
+          perDay,
+          lopDeduction,
+          lateArrivals: s.lateArrivals,
+          lateMarksPerHalfDay: payroll.lateMarksPerHalfDay,
+          latePenaltyDays,
+          beforeJoiningDays: beforeJoining,
+          joinedOn: explicitJoin,
+          fixedDeduction,
+        });
+        for (const d of days) d.deduction = round2(d.lop * perDay);
+        for (const i of deductionItems) {
+          const t = deductionTotals.get(i.key) || { key: i.key, label: i.label, days: i.days === null ? null : 0, amount: 0, employees: 0 };
+          if (t.days !== null) t.days += i.days || 0;
+          t.amount = round2(t.amount + i.amount);
+          t.employees++;
+          deductionTotals.set(i.key, t);
+        }
         salary = {
+          deductionItems,
+          totalDeductions: round2(lopDeduction + fixedDeduction),
+          lateMarksPerHalfDay: payroll.lateMarksPerHalfDay,
           monthlyGross: gross,
           perDayRate: round2(perDay),
           perHourRate: round2(perHour),
@@ -554,6 +581,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       success: true,
       period: { from, to, today, days: dates.length },
       totals,
+      deductionTotals: Array.from(deductionTotals.values()).sort((a, b) => b.amount - a.amount),
       payroll,
       notes: [
         `Pay: daily rate = monthly gross ÷ ${payroll.dayBasis === 'CALENDAR' ? 'days in the month' : `${payroll.dayBasis} days`}; deductions = daily rate × loss-of-pay days${
