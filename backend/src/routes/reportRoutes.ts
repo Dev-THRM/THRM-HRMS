@@ -5,7 +5,7 @@ import { getEmployeePolicySettings } from '../utils/policy';
 import { buildDeductions } from '../services/payBreakdown';
 import { getISTDate } from '../utils/timeUtils';
 import { loadWorkCalendar, classifyDay } from '../services/workCalendar';
-import { computeLeaveUsage } from '../services/leaveUsage';
+import { computeLeaveUsage, monthlyPaidAllowance } from '../services/leaveUsage';
 
 /**
  * Salary-audit attendance reports for directors / company admins.
@@ -160,13 +160,19 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
       for (const r of salRows || []) salaryByEmp.set(r.employee_id, r);
     }
 
-    // Unmarked absences count as leave: they use up the year's paid leave (PL) first, in date order
+    // Unmarked absences count as leave: they use up each month's paid leave (PL) first, in date order
     const coveredAbsences = new Map<string, Set<string>>();
+    /** PL allowed over the months in this report */
+    const paidAllowance = new Map<string, number>();
+    const monthsInRange = Array.from(new Set(dates.map((d) => d.slice(0, 7))));
     for (const y of Array.from(new Set(dates.map((d) => Number(d.slice(0, 4)))))) {
       const usage = await computeLeaveUsage(empIds, { year: y });
       for (const [id, u] of usage) {
         if (!coveredAbsences.has(id)) coveredAbsences.set(id, new Set());
         for (const d of u.coveredAbsenceDates) coveredAbsences.get(id)!.add(d);
+        for (const m of monthsInRange) {
+          if (Number(m.slice(0, 4)) === y) paidAllowance.set(id, (paidAllowance.get(id) || 0) + monthlyPaidAllowance(u.paidQuota, Number(m.slice(5))));
+        }
       }
     }
 
@@ -264,7 +270,9 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         const beforeJoining = Boolean(explicitJoin && date < explicitJoin);
         const notTrackedYet = !beforeJoining && Boolean(addedOn && date < addedOn);
         const rec = recs.get(date);
-        const leave = leaves.find((l: any) => date >= l.s && date <= l.e);
+        const leavesOnDay = leaves.filter((l: any) => date >= l.s && date <= l.e);
+        // An approved leave wins over another request still pending for the same day
+        const leave = leavesOnDay.find((l: any) => l.status === 'APPROVED') || leavesOnDay[0];
         const approvedLeave = leave && leave.status === 'APPROVED' ? leave : null;
         const leaveIsHalf = Boolean(approvedLeave && (approvedLeave.is_half_day || approvedLeave.leave_type === 'HALF_DAY'));
 
@@ -512,6 +520,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           beforeJoiningDays: beforeJoining,
           joinedOn: explicitJoin,
           fixedDeduction,
+          paidLeaveAllowance: paidAllowance.get(emp.id) || 0,
         });
         for (const d of days) d.deduction = round2(d.lop * perDay);
         for (const i of deductionItems) {

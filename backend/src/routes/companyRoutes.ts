@@ -1641,7 +1641,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         policyData.minHalfDayHours = dayRules.minHalfDayHours;
         policyData.halfDayCutoffMins = dayRules.halfDayCutoffMins;
 
-        // Leave used this year: approved leave, plus unmarked absences (which use up PL first)
+        // Leave used this year: approved leave, plus unmarked absences (which use up each month's PL first)
         const usage = (
           await computeLeaveUsage([employeeId], { paidQuotas: new Map([[employeeId, Number(policyData.paidLeaveQuota) || 0]]) })
         ).get(employeeId);
@@ -1649,12 +1649,14 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         const sickTaken = usage?.taken.sick ?? 0;
         const casualLeft = Math.max(0, policyData.casualLeaveQuota - casualTaken);
         const sickLeft = Math.max(0, policyData.sickLeaveQuota - sickTaken);
-        const paidLeft = usage ? usage.paidBalance : Math.max(0, policyData.paidLeaveQuota);
+        // PL is a monthly limit: what is left this month
+        const paidLeft = usage?.paidBalance ?? 0;
 
         const leaveBalances = {
           casual: casualLeft,
           sick: sickLeft,
           paid: paidLeft,
+          paidMonthAllowance: usage?.paidMonthAllowance ?? 0,
           total: casualLeft + sickLeft + paidLeft,
           absentDays: usage?.absentDays ?? 0,
           absentCoveredByPaid: usage?.absentCoveredByPaid ?? 0,
@@ -2250,7 +2252,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
       let onBreakTodayCount = 0;
 
       // PL quota as the roster shows it (tier, else company settings, else 12), and the year's PL use
-      // including unmarked absences, which count as leave and use up PL first
+      // including unmarked absences, which count as leave and use up each month's PL first
       const plQuotaOf = (emp: any): number => {
         const t = tierMap[emp.policy_tier_code || 'FULL_TIME'];
         if (t?.paid_leave_quota != null && !isNaN(Number(t.paid_leave_quota))) return Number(t.paid_leave_quota);
@@ -2583,7 +2585,8 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
         const usage = leaveUsageMap.get(emp.id);
         // PL used = approved paid leave + absent days paid from PL
         const paidUsed = usage ? usage.taken.paid + usage.absentCoveredByPaid : empLeaves.paid;
-        const paidLeft = usage ? usage.paidBalance : Math.max(0, plQuota - empLeaves.paid);
+        // PL is a monthly limit: what is left this month
+        const paidLeft = usage?.paidBalance ?? 0;
         const totalQuota = clQuota + slQuota + plQuota;
         const totalLeavesTaken = empLeaves.casual + empLeaves.sick + paidUsed;
         const remainingLeaves = Math.max(0, clQuota - empLeaves.casual) + Math.max(0, slQuota - empLeaves.sick) + paidLeft;
@@ -2666,6 +2669,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               casual: clQuota,
               sick: slQuota,
               paid: plQuota,
+              paidMonthly: usage?.paidMonthAllowance ?? 0,
               total: totalQuota,
             },
             leaveBalance: {

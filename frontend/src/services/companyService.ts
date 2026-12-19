@@ -45,13 +45,16 @@ export interface CompanyConfig {
   leaveBalances?: {
     casual: number;
     sick: number;
+    /** PL left this month (monthly limit, no carry forward) */
     paid: number;
+    /** PL allowed this month */
+    paidMonthAllowance?: number;
     total: number;
     /** Working days absent without approved leave this year (counted as leave) */
     absentDays?: number;
-    /** Of those, days paid from the PL balance */
+    /** Of those, days paid from the month's PL */
     absentCoveredByPaid?: number;
-    /** Of those, days beyond the PL balance (loss of pay) */
+    /** Of those, days beyond the month's PL (loss of pay) */
     absentUnpaid?: number;
   };
 }
@@ -130,15 +133,18 @@ export interface EmployeeRosterItem {
       total: number;
       /** Working days absent without approved leave this year (counted as leave) */
       absentDays?: number;
-      /** Of those, days paid from the PL balance */
+      /** Of those, days paid from the month's PL */
       absentCoveredByPaid?: number;
-      /** Of those, days beyond the PL balance (loss of pay) */
+      /** Of those, days beyond the month's PL (loss of pay) */
       absentUnpaid?: number;
     };
     leaveQuotas: {
       casual: number;
       sick: number;
+      /** PL for the year */
       paid: number;
+      /** PL allowed this month */
+      paidMonthly?: number;
       total: number;
     };
     leaveBalance: {
@@ -307,7 +313,10 @@ export interface PolicyTier {
   leaveBalances?: {
     casual: number;
     sick: number;
+    /** PL left this month (monthly limit, no carry forward) */
     paid: number;
+    /** PL allowed this month */
+    paidMonthAllowance?: number;
     total: number;
   };
 }

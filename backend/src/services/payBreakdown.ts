@@ -41,6 +41,8 @@ export function buildDeductions(input: {
   beforeJoiningDays: number;
   joinedOn: string | null;
   fixedDeduction: number;
+  /** Paid leave days allowed in the period (monthly limit) */
+  paidLeaveAllowance: number;
 }): DeductionItem[] {
   const { days, perDay } = input;
   const items: DeductionItem[] = [];
@@ -52,7 +54,12 @@ export function buildDeductions(input: {
     addDays(key, label, list.reduce((sum, d) => sum + d.lop, 0), explain, list.map((d) => ({ date: d.date, note: d.label, days: d.lop })));
   };
 
-  fromDays('ABSENT', 'Absent', 'Full day cut for each absence not covered by paid leave', (d) => d.status !== 'UNPAID_LEAVE' && d.status !== 'HALF_DAY');
+  const allowed = input.paidLeaveAllowance;
+  const absentExplain =
+    allowed > 0
+      ? `Full day cut for each absence beyond the monthly paid leave (${allowed} day${allowed === 1 ? '' : 's'} allowed in this period)`
+      : 'Full day cut for each absence; their policy tier has no paid leave in this period';
+  fromDays('ABSENT', 'Absent', absentExplain, (d) => d.status !== 'UNPAID_LEAVE' && d.status !== 'HALF_DAY');
   fromDays('UNPAID_LEAVE', 'Unpaid leave', 'Full day cut for each day of approved unpaid leave', (d) => d.status === 'UNPAID_LEAVE');
   fromDays('HALF_DAY', 'Half days', 'Half a day cut for each half day without approved half-day leave', (d) => d.status === 'HALF_DAY');
   addDays(

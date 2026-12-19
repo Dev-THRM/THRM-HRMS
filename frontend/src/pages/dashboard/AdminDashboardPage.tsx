@@ -2636,9 +2636,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     <div className="bg-white p-3 rounded-lg border border-slate-200">
                       <span className="text-[10px] font-bold text-blue-700 uppercase block">Paid (PL)</span>
                       <div className="text-lg font-black text-slate-800 mt-1">
-                        {selectedEmployee.monthlyMetrics.leaveBalance.paid} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.paid} Left</span>
+                        {selectedEmployee.monthlyMetrics.leaveBalance.paid} <span className="text-xs font-normal text-slate-400">/ {selectedEmployee.monthlyMetrics.leaveQuotas.paidMonthly ?? 0} Left this month</span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">Used: {selectedEmployee.monthlyMetrics.leavesTaken.paid}d</span>
+                      <span className="text-[10px] text-slate-500 block mt-0.5">Used this year: {selectedEmployee.monthlyMetrics.leavesTaken.paid}d</span>
                     </div>
                   </div>
 

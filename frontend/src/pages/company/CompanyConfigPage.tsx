@@ -1283,7 +1283,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 <div className="space-y-2 pt-1 border-t border-slate-100">
                   <div>
                     <span className="text-xs font-semibold text-slate-800">Paid Leave Quotas</span>
-                    <p className="text-[10px] text-slate-400">Allotted days per year (credited annually or accrued monthly)</p>
+                    <p className="text-[10px] text-slate-400">Allotted days per year. Paid leave (PL) is limited per month.</p>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
@@ -1333,7 +1333,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         className="w-full text-xs bg-white border border-slate-200 rounded-lg px-2 py-1 font-mono text-slate-900 text-center font-bold focus:border-teal-500 focus:outline-none"
                       />
                       <span className="text-[9px] text-slate-400 block text-center mt-1">
-                        {activeTierData.paidLeaveQuota === 12 ? '1 day / month' : 'Planned vacations'}
+                        {activeTierData.paidLeaveQuota % 12 === 0 ? `${activeTierData.paidLeaveQuota / 12} per month` : 'Spread over 12 months'}, no carry forward
                       </span>
                     </div>
                   </div>

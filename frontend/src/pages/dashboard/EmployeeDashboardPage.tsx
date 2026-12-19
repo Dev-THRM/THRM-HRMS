@@ -594,9 +594,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 text-center">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Paid (PL)</span>
                 <span className="text-xl font-black text-slate-900 mt-1 block">
-                  {effectivePolicy?.leaveBalances?.paid ?? effectivePolicy?.paidLeaveQuota ?? 12}
+                  {effectivePolicy?.leaveBalances?.paid ?? '—'}
                 </span>
-                <span className="text-[10px] text-slate-400 font-medium">Days Left</span>
+                <span className="text-[10px] text-slate-400 font-medium">Left This Month</span>
               </div>
             </div>
 
