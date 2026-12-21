@@ -7,6 +7,8 @@ export interface EffectivePolicySettings {
   isDirector: boolean;
   /** REMOTE tier: the employee always works from home (no geofence, no monthly WFH cap). */
   wfhOnly: boolean;
+  /** Company setting: employees can punch in / head out On Shoot / Field. */
+  allowShootMode: boolean;
   officeName: string;
   officeLat: number;
   officeLng: number;
@@ -111,6 +113,7 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   tierCode: 'FULL_TIME',
   isDirector: false,
   wfhOnly: false,
+  allowShootMode: true,
   officeName: 'Main Office',
   officeLat: 0,
   officeLng: 0,
@@ -307,6 +310,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     tierCode,
     isDirector,
     wfhOnly,
+    allowShootMode: bool(s.allow_shoot_mode) ?? true,
     officeName: s.office_name || DEFAULT_POLICY.officeName,
     officeLat: num(s.latitude) || 0,
     officeLng: num(s.longitude) || 0,

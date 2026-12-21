@@ -572,6 +572,7 @@ const DEFAULT_CONFIG = {
   sickLeaveQuota: 6,
   paidLeaveQuota: 12,
   requireDocApprovalBeforePunch: false,
+  allowShootMode: true,
 };
 
 /**
@@ -627,6 +628,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
             sickLeaveQuota: Number(r.sick_leave_quota),
             paidLeaveQuota: Number(r.paid_leave_quota),
             requireDocApprovalBeforePunch: Boolean(r.require_doc_approval_before_punch),
+            allowShootMode: r.allow_shoot_mode == null ? true : Boolean(Number(r.allow_shoot_mode)),
           },
         });
         return;
@@ -689,6 +691,8 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const sickLeaveQuota = data.sickLeaveQuota ? Number(data.sickLeaveQuota) : 6;
     const paidLeaveQuota = data.paidLeaveQuota ? Number(data.paidLeaveQuota) : 12;
     const requireDocApprovalBeforePunch = data.requireDocApprovalBeforePunch ? 1 : 0;
+    // Left out of the request = keep the saved setting
+    const allowShootMode: number | null = data.allowShootMode === undefined || data.allowShootMode === null ? null : data.allowShootMode ? 1 : 0;
 
     if (getDbStatus()) {
       await pool.query(
@@ -759,6 +763,10 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
         ]
       );
 
+      if (allowShootMode !== null) {
+        await pool.query('UPDATE company_settings SET allow_shoot_mode = ? WHERE company_id = ?', [allowShootMode, companyId]);
+      }
+
       // Sync companies table
       await pool.query(
         `UPDATE companies 
@@ -826,6 +834,7 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
         casualLeaveQuota,
         sickLeaveQuota,
         paidLeaveQuota,
+        ...(allowShootMode !== null ? { allowShootMode: Boolean(allowShootMode) } : {}),
       },
     });
   } catch (err: any) {
@@ -1631,6 +1640,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
 
         // Remote (WFH-only) employees: every punch-in is WFH, with no monthly cap (same rule the punch server uses)
         policyData.wfhOnly = wfhOnly;
+        policyData.allowShootMode = companySetting?.allow_shoot_mode == null ? true : Boolean(Number(companySetting.allow_shoot_mode));
         if (wfhOnly) {
           policyData.allowWfh = true;
           policyData.maxWfhDaysMonthly = 31;

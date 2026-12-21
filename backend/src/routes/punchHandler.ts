@@ -244,6 +244,11 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         mode = requested === 'SHOOT' ? 'SHOOT' : requested === 'WFH' || body.isWfh === true ? 'WFH' : 'OFFICE';
         // Remote (WFH-only) employees never punch in at the office: a normal punch-in is a WFH day
         if (policy.wfhOnly && mode === 'OFFICE') mode = 'WFH';
+        if (mode === 'SHOOT' && !policy.allowShootMode) {
+          throw new PunchError(403, 'Shoot / Field attendance is turned off for your company.');
+        }
+        const outsideChoices = [policy.allowWfh && (isDirector || policy.maxWfhDaysMonthly > 0) ? 'Work From Home' : null, policy.allowShootMode ? 'Field/Shoot' : null].filter(Boolean).join(' or ');
+        const outsideHint = outsideChoices ? `Choose ${outsideChoices}, or give a reason for your director.` : 'Give a reason for your director.';
 
         if (mode === 'OFFICE') {
           if (geofenceApplies && (gpsMissing || !withinRadius)) {
@@ -251,14 +256,15 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
               throw new PunchError(
                 409,
                 gpsMissing
-                  ? 'Your location could not be verified. Choose Work From Home or Field/Shoot, or give a reason for your director.'
-                  : `You are about ${Math.round(distanceMeters || 0)}m from ${policy.officeName} (allowed: ${policy.allowedRadiusMeters}m). Choose Work From Home or Field/Shoot, or give a reason for your director.`,
+                  ? `Your location could not be verified. ${outsideHint}`
+                  : `You are about ${Math.round(distanceMeters || 0)}m from ${policy.officeName} (allowed: ${policy.allowedRadiusMeters}m). ${outsideHint}`,
                 {
                   code: gpsMissing ? 'GPS_UNAVAILABLE' : 'OUTSIDE_GEOFENCE',
                   needsChoice: true,
                   distanceMeters: distanceMeters !== null ? Math.round(distanceMeters) : null,
                   allowedRadiusMeters: policy.allowedRadiusMeters,
                   allowWfh: policy.allowWfh,
+                  allowShootMode: policy.allowShootMode,
                 }
               );
             }
@@ -310,6 +316,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       case 'SHOOT_START': {
         requireClockedIn();
         if (state.mode === 'SHOOT') throw new PunchError(409, 'You are already marked as On Shoot / Field Work.');
+        if (!policy.allowShootMode) throw new PunchError(403, 'Shoot / Field attendance is turned off for your company.');
         if (!isDirector && !reason) throw new PunchError(400, 'Please give the reason for leaving the office (which shoot, meeting or field work).');
         mode = 'SHOOT';
         approvalType = 'SHOOT';

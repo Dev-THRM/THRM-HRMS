@@ -144,6 +144,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     breakType?: 'FIXED' | 'FLEXIBLE';
     /** Remote tier: every punch-in is Work From Home (no office geofence) */
     wfhOnly?: boolean;
+    /** Company setting: On Shoot / Field is offered (default on) */
+    allowShootMode?: boolean;
     office?: any;
     officeName?: string;
     officeAddress?: string;
@@ -299,6 +301,16 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   // Remote (WFH-only) staff have no geofence either, but they are NOT directors: shoots still need a reason
   const isWfhOnly = Boolean(effectivePolicy?.wfhOnly) && !isDirectorAdmin;
   const isDirectorUser = Boolean(isDirectorAdmin || (effectivePolicy && !effectivePolicy.geofenceEnforced && !isWfhOnly));
+  // Companies that never work on shoots / in the field turn this off in Config
+  const shootAllowed = effectivePolicy?.allowShootMode !== false;
+  // Keep showing shoot hours already logged today, even after the setting is turned off
+  const showShootHours = shootAllowed || outOfOfficeMinutes > 0;
+  // Left the office with no shoot mode: there is nothing to request, only stay or punch out
+  const leftOfficeOnly = pendingAction === 'LEFT_GEOFENCE' && !shootAllowed;
+
+  useEffect(() => {
+    if (!shootAllowed) setSelectedWorkMode('OFFICE');
+  }, [shootAllowed]);
 
   const openReasonModal = (action: 'PUNCH_IN' | 'SWITCH_SHOOT' | 'LEFT_GEOFENCE', category: typeof reasonCategory, notice?: string | null) => {
     setPendingAction(action);
@@ -350,7 +362,11 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       }
       setIsInsideGeofence(false);
       const wfhAllowed = res.allowWfh !== false && effectivePolicy?.allowWfh !== false;
-      openReasonModal('PUNCH_IN', res.code === 'GPS_UNAVAILABLE' ? 'GPS_ISSUE' : wfhAllowed ? 'WFH' : 'FIELD_WORK', res.message);
+      openReasonModal(
+        'PUNCH_IN',
+        res.code === 'GPS_UNAVAILABLE' ? 'GPS_ISSUE' : wfhAllowed ? 'WFH' : shootAllowed ? 'FIELD_WORK' : 'MEETING',
+        res.message
+      );
       return;
     }
     showToast(res.message);
@@ -397,7 +413,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       res = await startShootWork(fullReason);
     } else if (reasonCategory === 'WFH') {
       res = await punchIn('WFH', reasonText.trim());
-    } else if (reasonCategory === 'GPS_ISSUE') {
+    } else if (reasonCategory === 'GPS_ISSUE' || !shootAllowed) {
       // Office punch with an explanation: recorded and sent to directors for approval
       res = await punchIn('OFFICE', fullReason);
     } else {
@@ -455,7 +471,9 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           openReasonModal(
             'LEFT_GEOFENCE',
             'SHOOT',
-            `You seem to have left the office (~${Math.round(dist)}m away, allowed ${radius}m). Tell your directors why, or punch out.`
+            shootAllowed
+              ? `You seem to have left the office (~${Math.round(dist)}m away, allowed ${radius}m). Tell your directors why, or punch out.`
+              : `You seem to have left the office (~${Math.round(dist)}m away, allowed ${radius}m). Punch out if you are done for the day.`
           );
         }
       },
@@ -466,7 +484,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
     );
     return () => navigator.geolocation.clearWatch(watchId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [punchState, currentWorkMode, isDirectorUser, isWfhOnly, approvalType, officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.allowedRadiusMeters]);
+  }, [punchState, currentWorkMode, isDirectorUser, isWfhOnly, shootAllowed, approvalType, officeConfig.latitude, officeConfig.longitude, officeConfig.radiusMeters, effectivePolicy?.allowedRadiusMeters]);
 
   const formatTimer = (sec: number) => {
     const h = Math.floor(sec / 3600);
@@ -653,7 +671,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     </div>
                   )}
 
-                  {/* Mode Selector Pill */}
+                  {/* Mode Selector Pill (only when the company uses Shoot / Field) */}
+                  {shootAllowed && (
                   <div className="inline-flex p-1 rounded-2xl bg-slate-100 border border-slate-200/90 shadow-2xs">
                     <button
                       type="button"
@@ -689,6 +708,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <span>On Shoot / Field</span>
                     </button>
                   </div>
+                  )}
 
                   {/* Punch Button (Adapts by mode) */}
                   {selectedWorkMode === 'SHOOT' ? (
@@ -834,7 +854,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   {/* Split Hours Bento Tile */}
-                  <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid grid-cols-2 gap-2 text-left">
+                  <div className={`w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-2.5 grid ${showShootHours ? 'grid-cols-2' : 'grid-cols-1'} gap-2 text-left`}>
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
                       <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
                         {approvalType === 'WFH' ? <><StatusIcon name="wfh" /> Work From Home</> : <><StatusIcon name="office" /> In-Office</>}
@@ -843,16 +863,19 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
+                    {showShootHours && (
                     <div className="bg-white p-2 rounded-xl border border-slate-200/70 shadow-2xs">
                       <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block"><StatusIcon name="shoot" /> Shoot / Field</span>
                       <span className="text-sm font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
+                    )}
                   </div>
 
                   {/* Mode Transition Button */}
                   {currentWorkMode === 'OFFICE' ? (
+                    shootAllowed && (
                     <button
                       type="button"
                       onClick={handleSwitchToShoot}
@@ -861,6 +884,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       <Clapperboard className="w-4 h-4 text-indigo-600" />
                       <span>Head Out to Shoot / Field</span>
                     </button>
+                    )
                   ) : (
                     <button
                       type="button"
@@ -964,7 +988,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   </div>
 
                   {/* Split Summary */}
-                  <div className="w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid grid-cols-2 gap-2 text-left">
+                  <div className={`w-full bg-slate-50 border border-slate-200/90 rounded-2xl p-3 grid ${showShootHours ? 'grid-cols-2' : 'grid-cols-1'} gap-2 text-left`}>
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
                       <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">
                         {approvalType === 'WFH' ? <><StatusIcon name="wfh" /> Work From Home</> : <><StatusIcon name="office" /> In-Office</>}
@@ -973,12 +997,14 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                         {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
+                    {showShootHours && (
                     <div className="bg-white p-2.5 rounded-xl border border-slate-200/70 shadow-2xs">
                       <span className="text-[10px] text-indigo-600 font-bold uppercase tracking-wider block"><StatusIcon name="shoot" /> Out of Office (Shoot)</span>
                       <span className="text-xs font-black text-indigo-700 font-mono">
                         {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
                       </span>
                     </div>
+                    )}
                   </div>
 
                   <button
@@ -1233,7 +1259,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                       : 'You are outside the office'}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Your directors will be notified to approve or reject
+                    {leftOfficeOnly ? 'Punch out, or stay punched in if you are still at the office' : 'Your directors will be notified to approve or reject'}
                   </p>
                 </div>
               </div>
@@ -1252,6 +1278,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
               </div>
             )}
 
+            {!leftOfficeOnly && (
+            <>
             {/* Quick Category Selector */}
             <div>
               <label className="text-xs font-bold text-slate-700 block mb-2">
@@ -1265,6 +1293,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   { id: 'WFH', label: 'Work From Home', desc: 'WFH request' },
                   { id: 'GPS_ISSUE', label: 'GPS Issue', desc: 'I am in office' },
                 ]
+                  .filter((cat) => shootAllowed || (cat.id !== 'SHOOT' && cat.id !== 'FIELD_WORK'))
                   .filter((cat) =>
                     pendingAction === 'PUNCH_IN'
                       ? cat.id !== 'WFH' || effectivePolicy?.allowWfh !== false
@@ -1334,6 +1363,8 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 An <strong>in-app authorization notification</strong> will be sent directly to all <strong>Directors & Admins</strong> with your reason. Once approved, all work hours are counted normally.
               </p>
             </div>
+            </>
+            )}
 
             {/* Action Buttons */}
             <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
@@ -1367,6 +1398,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                   Cancel
                 </button>
               )}
+              {!leftOfficeOnly && (
               <button
                 type="button"
                 onClick={handleReasonSubmit}
@@ -1384,6 +1416,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                     : 'Submit to Directors'}
                 </span>
               </button>
+              )}
             </div>
           </div>
         </div>

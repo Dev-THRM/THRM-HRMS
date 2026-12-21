@@ -240,6 +240,8 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_verified_by VARCHAR(150) NULL').catch(() => {});
     await connection.query('ALTER TABLE employees ADD COLUMN onboarding_notes TEXT NULL').catch(() => {});
     await connection.query('ALTER TABLE company_settings ADD COLUMN require_doc_approval_before_punch TINYINT(1) DEFAULT 0').catch(() => {});
+    // Off for companies that never work on shoots / in the field: hides the Shoot / Field punch options
+    await connection.query('ALTER TABLE company_settings ADD COLUMN allow_shoot_mode TINYINT(1) NOT NULL DEFAULT 1').catch(() => {});
 
     await connection.query(`
       CREATE TABLE IF NOT EXISTS employee_onboarding_profiles (

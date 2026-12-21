@@ -35,6 +35,8 @@ export interface CompanyConfig {
   sickLeaveQuota: number;
   paidLeaveQuota: number;
   requireDocApprovalBeforePunch?: boolean;
+  /** Company setting: offer On Shoot / Field on the punch screen (default on) */
+  allowShootMode?: boolean;
   office?: {
     name?: string;
     address?: string;
@@ -303,6 +305,8 @@ export interface PolicyTier {
   sickLeaveQuota: number;
   paidLeaveQuota: number;
   requireDocApprovalBeforePunch?: boolean;
+  /** Company setting: offer On Shoot / Field on the punch screen (default on) */
+  allowShootMode?: boolean;
   office?: {
     name?: string;
     address?: string;

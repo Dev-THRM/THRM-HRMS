@@ -81,6 +81,7 @@ const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   sickLeaveQuota: 6,
   paidLeaveQuota: 12,
   requireDocApprovalBeforePunch: false,
+  allowShootMode: true,
 };
 
 export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
@@ -787,6 +788,26 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               }`}
             >
               {config.requireDocApprovalBeforePunch ? 'Strict: Director Approval Required' : 'Auto-Unlock Upon Submission'}
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-800">On Shoot / Field Attendance</p>
+              <p className="text-[11px] text-slate-500">
+                When ON, employees can punch in On Shoot / Field or head out to a shoot during the day (sent to directors for approval). Turn it OFF if your team never works on shoots or in the field: the punch screen then shows office punch only.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfig({ ...config, allowShootMode: config.allowShootMode === false })}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer shrink-0 ${
+                config.allowShootMode !== false
+                  ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {config.allowShootMode !== false ? 'Shoot / Field: Enabled' : 'Shoot / Field: Off'}
             </button>
           </div>
         </section>
