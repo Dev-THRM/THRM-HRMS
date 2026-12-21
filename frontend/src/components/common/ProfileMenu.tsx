@@ -4,6 +4,7 @@ import { authService, type AuthenticatedEmployee } from '../../services/authServ
 import { API_BASE } from '../../config/api';
 import { ChangeEmailForm } from './ChangeEmailForm';
 import { ChangeNameForm } from './ChangeNameForm';
+import { CompanyLogoForm } from './CompanyLogoForm';
 import { isValidPhone, sanitizePhoneInput } from '../../utils/validation';
 
 interface ProfileMenuProps {
@@ -187,6 +188,7 @@ const ProfileSettingsModal: React.FC<{
           <>
             <ChangeNameForm employeeId={employee.id} currentName={employee.name} />
             <ChangeEmailForm employeeId={employee.id} onChanged={onEmailChanged} />
+            <CompanyLogoForm companyId={employee.companyId} />
           </>
         ) : (
           <p className="text-[11px] text-slate-500">To change your name or email, ask your company director.</p>

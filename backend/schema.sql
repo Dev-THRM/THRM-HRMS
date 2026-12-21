@@ -260,3 +260,11 @@ CREATE TABLE IF NOT EXISTS `password_reset_tokens` (
 
 
 
+
+-- Company logo shown in portal headers (uploaded by a director from Profile settings)
+CREATE TABLE IF NOT EXISTS `company_logos` (
+  `company_id` VARCHAR(36) PRIMARY KEY,
+  `mime_type` VARCHAR(50) NOT NULL,
+  `file_data` MEDIUMBLOB NOT NULL,
+  `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;

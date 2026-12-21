@@ -4,6 +4,7 @@ import { testDbConnection } from './config/db';
 import { authRouter } from './routes/authRoutes';
 import { punchRouter } from './routes/punchRoutes';
 import { companyRouter } from './routes/companyRoutes';
+import { companyLogoRouter } from './routes/companyLogoRoutes';
 import { reportRouter } from './routes/reportRoutes';
 import { correctionRouter } from './routes/correctionRoutes';
 import { holidayRouter } from './routes/holidayRoutes';
@@ -86,6 +87,8 @@ const PUBLIC_ROUTES: Array<[string, RegExp]> = [
   ['POST', /^\/api\/company\/register\/(send-code|verify-code)\/?$/],
   ['POST', /^\/api\/company\/login\/?$/],
   ['GET', /^\/api\/company\/lookup\/[^/]+\/?$/],
+  // Company logos are public images so portal headers can show them with a plain <img>
+  ['GET', /^\/api\/company\/logo\/[^/]+\/?$/],
   // Director approve/reject links from emails are protected by their random approval token.
   ['GET', /^\/api\/attendance\/approval\/[^/]+\/?$/],
   ['POST', /^\/api\/attendance\/approval\/[^/]+\/?$/],
@@ -108,6 +111,7 @@ app.use('/api/attendance', punchRouter);
 app.use('/api/company/reports', reportRouter);
 app.use('/api/company/holidays', holidayRouter);
 app.use('/api/company/integration-keys', integrationRouter);
+app.use('/api/company', companyLogoRouter);
 app.use('/api/company', supportRouter);
 app.use('/api/company', emailChangeRouter);
 app.use('/api/company', companyRouter);

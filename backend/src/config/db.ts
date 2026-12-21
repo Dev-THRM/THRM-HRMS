@@ -294,6 +294,15 @@ export async function testDbConnection(): Promise<boolean> {
       ) ENGINE=InnoDB
     `).catch((e: any) => console.warn('employee_documents migration:', e?.message));
 
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS company_logos (
+        company_id VARCHAR(36) PRIMARY KEY,
+        mime_type VARCHAR(50) NOT NULL,
+        file_data MEDIUMBLOB NOT NULL,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB
+    `).catch((e: any) => console.warn('company_logos migration:', e?.message));
+
     // Data: every employee must belong to a company for access control. When the installation has
     // exactly one company, attach employees with no company (legacy self-registrations) to it.
     await connection.query(`

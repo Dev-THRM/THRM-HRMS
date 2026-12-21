@@ -41,6 +41,7 @@ import { format12Hour, normalizeShiftEnd } from '../../utils/timeUtils';
 import { DesktopNavTabs, MobileBottomNav } from '../../components/navigation/NavigationTabs';
 import { StatusIcon } from '../../components/common/StatusIcon';
 import { useCompanyBrand } from '../../hooks/useCompanyBrand';
+import { BrandMark } from '../../components/common/BrandMark';
 import { usePendingApprovalsCount } from '../../hooks/usePendingApprovalsCount';
 import { ProfileMenu } from '../../components/common/ProfileMenu';
 import { isValidEmail, isValidPersonName, isValidPhone, sanitizePhoneInput, suggestEmailCorrection } from '../../utils/validation';
@@ -576,9 +577,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
           
           {/* Logo & Portal Identity */}
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#0D9488] via-teal-600 to-teal-400 flex items-center justify-center text-white font-black text-sm shadow-sm">
-              {brand.initials}
-            </div>
+            <BrandMark brand={brand} />
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-extrabold text-slate-900 text-sm tracking-tight truncate max-w-[160px] sm:max-w-[240px]" title={brand.name}>{brand.name}</span>

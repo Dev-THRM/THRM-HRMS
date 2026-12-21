@@ -17,6 +17,7 @@ import { shiftAwareDayRules, parseExtraBreakWindows, activeBreakWindows, resolve
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { getISTDate, formatTo12Hour } from '../utils/timeUtils';
 import { recordSession } from './authRoutes';
+import { getCompanyLogoVersion } from './companyLogoRoutes';
 
 export const companyRouter = Router();
 
@@ -599,6 +600,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
             companyId: r.company_id,
             companyName: nameRows?.[0]?.company_name || null,
             companyCode: nameRows?.[0]?.company_code || null,
+            logoVersion: await getCompanyLogoVersion(companyId),
             officeName: r.office_name,
             officeAddress: r.office_address,
             latitude: Number(r.latitude),
@@ -631,7 +633,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
       }
     }
 
-    res.json({ success: true, config: { ...DEFAULT_CONFIG, companyId } });
+    res.json({ success: true, config: { ...DEFAULT_CONFIG, companyId, logoVersion: getDbStatus() ? await getCompanyLogoVersion(companyId) : null } });
   } catch (err: any) {
     console.error('Get company config error:', err);
     res.status(500).json({ success: false, message: 'Server error loading company configuration.' });

@@ -7,6 +7,8 @@ export interface CompanyConfig {
   companyId: string;
   companyName?: string | null;
   companyCode?: string | null;
+  /** Version of the uploaded company logo (changes on every upload), or null when there is none. */
+  logoVersion?: number | null;
   officeName: string;
   officeAddress: string;
   latitude: number;
@@ -546,6 +548,30 @@ export const companyService = {
       return res;
     } catch {
       return { success: false, message: 'Failed to look up company.' };
+    }
+  },
+
+  /** Director: upload or replace the company logo (PNG, JPG or WEBP, max 1 MB). */
+  async uploadCompanyLogo(file: File): Promise<{ success: boolean; message: string; logoVersion?: number | null }> {
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const response = await fetch(`${API_BASE}/company/logo`, { method: 'POST', body });
+      const res = await response.json().catch(() => null);
+      return res || { success: false, message: 'Could not upload the logo.' };
+    } catch {
+      return { success: false, message: 'Could not connect to backend server.' };
+    }
+  },
+
+  /** Director: remove the company logo (headers go back to the initials). */
+  async removeCompanyLogo(): Promise<{ success: boolean; message: string }> {
+    try {
+      const response = await fetch(`${API_BASE}/company/logo`, { method: 'DELETE' });
+      const res = await response.json().catch(() => null);
+      return res || { success: false, message: 'Could not remove the logo.' };
+    } catch {
+      return { success: false, message: 'Could not connect to backend server.' };
     }
   },
 
