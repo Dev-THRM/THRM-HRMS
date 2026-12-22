@@ -9,6 +9,8 @@ export interface EffectivePolicySettings {
   wfhOnly: boolean;
   /** Company setting: employees can punch in / head out On Shoot / Field. */
   allowShootMode: boolean;
+  /** Company setting: office staff can pick WFH, and remote staff can pick the office, when punching in. */
+  allowWorkModeChoice: boolean;
   officeName: string;
   officeLat: number;
   officeLng: number;
@@ -114,6 +116,7 @@ const DEFAULT_POLICY: EffectivePolicySettings = {
   isDirector: false,
   wfhOnly: false,
   allowShootMode: true,
+  allowWorkModeChoice: false,
   officeName: 'Main Office',
   officeLat: 0,
   officeLng: 0,
@@ -278,7 +281,8 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
   const t = tierRows?.[0] || {};
   const wfhOnly = !isDirector && tierCode === REMOTE_TIER_CODE;
 
-  const tierRadius = num(t.allowed_radius_meters);
+  // The REMOTE tier has no geofence of its own: on an office day its staff use the office's radius
+  const tierRadius = wfhOnly ? null : num(t.allowed_radius_meters);
   const settingsRadius = num(s.geofence_radius_meters);
   const allowedRadiusMeters = tierRadius && tierRadius > 0 ? tierRadius : settingsRadius && settingsRadius > 0 ? settingsRadius : DEFAULT_POLICY.allowedRadiusMeters;
 
@@ -311,6 +315,7 @@ export async function getEmployeePolicySettings(employeeId: string): Promise<Eff
     isDirector,
     wfhOnly,
     allowShootMode: bool(s.allow_shoot_mode) ?? true,
+    allowWorkModeChoice: bool(s.allow_work_mode_choice) ?? false,
     officeName: s.office_name || DEFAULT_POLICY.officeName,
     officeLat: num(s.latitude) || 0,
     officeLng: num(s.longitude) || 0,

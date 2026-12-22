@@ -55,7 +55,7 @@ export const TopNavbar: React.FC = () => {
             if (isClocked) {
               void punchOut();
             } else {
-              void punchIn('OFFICE');
+              void punchIn();
             }
           }}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer ${

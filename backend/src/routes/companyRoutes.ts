@@ -573,6 +573,7 @@ const DEFAULT_CONFIG = {
   paidLeaveQuota: 12,
   requireDocApprovalBeforePunch: false,
   allowShootMode: true,
+  allowWorkModeChoice: false,
 };
 
 /**
@@ -629,6 +630,7 @@ companyRouter.get('/config/:companyId', async (req: Request, res: Response) => {
             paidLeaveQuota: Number(r.paid_leave_quota),
             requireDocApprovalBeforePunch: Boolean(r.require_doc_approval_before_punch),
             allowShootMode: r.allow_shoot_mode == null ? true : Boolean(Number(r.allow_shoot_mode)),
+            allowWorkModeChoice: Boolean(Number(r.allow_work_mode_choice)),
           },
         });
         return;
@@ -693,6 +695,8 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
     const requireDocApprovalBeforePunch = data.requireDocApprovalBeforePunch ? 1 : 0;
     // Left out of the request = keep the saved setting
     const allowShootMode: number | null = data.allowShootMode === undefined || data.allowShootMode === null ? null : data.allowShootMode ? 1 : 0;
+    const allowWorkModeChoice: number | null =
+      data.allowWorkModeChoice === undefined || data.allowWorkModeChoice === null ? null : data.allowWorkModeChoice ? 1 : 0;
 
     if (getDbStatus()) {
       await pool.query(
@@ -766,6 +770,9 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
       if (allowShootMode !== null) {
         await pool.query('UPDATE company_settings SET allow_shoot_mode = ? WHERE company_id = ?', [allowShootMode, companyId]);
       }
+      if (allowWorkModeChoice !== null) {
+        await pool.query('UPDATE company_settings SET allow_work_mode_choice = ? WHERE company_id = ?', [allowWorkModeChoice, companyId]);
+      }
 
       // Sync companies table
       await pool.query(
@@ -835,6 +842,7 @@ companyRouter.put('/config/:companyId', requireAdmin, async (req: Request, res: 
         sickLeaveQuota,
         paidLeaveQuota,
         ...(allowShootMode !== null ? { allowShootMode: Boolean(allowShootMode) } : {}),
+        ...(allowWorkModeChoice !== null ? { allowWorkModeChoice: Boolean(allowWorkModeChoice) } : {}),
       },
     });
   } catch (err: any) {
@@ -1569,8 +1577,9 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         const geofenceEnforced = isDirector || wfhOnly ? false : (tier ? Boolean(tier.geofence_enforced) : baseDefault.geofenceEnforced);
         
         // Tier's allowed_radius_meters MUST take strict precedence over default company_settings!
+        // (Not for REMOTE: it has no geofence of its own, so an office day uses the office's radius)
         const allowedRadiusMeters =
-          (tier?.allowed_radius_meters != null && !isNaN(Number(tier.allowed_radius_meters)) && Number(tier.allowed_radius_meters) > 0)
+          (!wfhOnly && tier?.allowed_radius_meters != null && !isNaN(Number(tier.allowed_radius_meters)) && Number(tier.allowed_radius_meters) > 0)
             ? Number(tier.allowed_radius_meters)
             : (companySetting?.geofence_radius_meters != null && !isNaN(Number(companySetting.geofence_radius_meters)) && Number(companySetting.geofence_radius_meters) > 0)
             ? Number(companySetting.geofence_radius_meters)
@@ -1641,6 +1650,7 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
         // Remote (WFH-only) employees: every punch-in is WFH, with no monthly cap (same rule the punch server uses)
         policyData.wfhOnly = wfhOnly;
         policyData.allowShootMode = companySetting?.allow_shoot_mode == null ? true : Boolean(Number(companySetting.allow_shoot_mode));
+        policyData.allowWorkModeChoice = Boolean(Number(companySetting?.allow_work_mode_choice));
         if (wfhOnly) {
           policyData.allowWfh = true;
           policyData.maxWfhDaysMonthly = 31;

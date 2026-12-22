@@ -82,6 +82,7 @@ const DEFAULT_COMPANY_CONFIG: CompanyConfig = {
   paidLeaveQuota: 12,
   requireDocApprovalBeforePunch: false,
   allowShootMode: true,
+  allowWorkModeChoice: false,
 };
 
 export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
@@ -808,6 +809,26 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
               }`}
             >
               {config.allowShootMode !== false ? 'Shoot / Field: Enabled' : 'Shoot / Field: Off'}
+            </button>
+          </div>
+
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold text-slate-800">Let Employees Choose Office or Work From Home</p>
+              <p className="text-[11px] text-slate-500">
+                When ON, office staff can choose Work From Home when they punch in (within the monthly WFH days and approval rule of their tier below), and remote staff can choose to work from the office (their location is checked). When OFF, the punch screen offers only each employee's usual place of work.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConfig({ ...config, allowWorkModeChoice: !config.allowWorkModeChoice })}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer shrink-0 ${
+                config.allowWorkModeChoice
+                  ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                  : 'bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200'
+              }`}
+            >
+              {config.allowWorkModeChoice ? 'Office / WFH Choice: Enabled' : 'Office / WFH Choice: Off'}
             </button>
           </div>
         </section>

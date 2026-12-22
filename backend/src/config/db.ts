@@ -242,6 +242,8 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE company_settings ADD COLUMN require_doc_approval_before_punch TINYINT(1) DEFAULT 0').catch(() => {});
     // Off for companies that never work on shoots / in the field: hides the Shoot / Field punch options
     await connection.query('ALTER TABLE company_settings ADD COLUMN allow_shoot_mode TINYINT(1) NOT NULL DEFAULT 1').catch(() => {});
+    // On: office staff can pick Work From Home, and remote staff can pick the office, when punching in
+    await connection.query('ALTER TABLE company_settings ADD COLUMN allow_work_mode_choice TINYINT(1) NOT NULL DEFAULT 0').catch(() => {});
 
     await connection.query(`
       CREATE TABLE IF NOT EXISTS employee_onboarding_profiles (

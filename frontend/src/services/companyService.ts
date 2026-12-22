@@ -37,6 +37,8 @@ export interface CompanyConfig {
   requireDocApprovalBeforePunch?: boolean;
   /** Company setting: offer On Shoot / Field on the punch screen (default on) */
   allowShootMode?: boolean;
+  /** Company setting: office staff can pick WFH, and remote staff the office, when punching in (default off) */
+  allowWorkModeChoice?: boolean;
   office?: {
     name?: string;
     address?: string;
@@ -307,6 +309,10 @@ export interface PolicyTier {
   requireDocApprovalBeforePunch?: boolean;
   /** Company setting: offer On Shoot / Field on the punch screen (default on) */
   allowShootMode?: boolean;
+  /** Company setting: office staff can pick WFH, and remote staff the office, when punching in (default off) */
+  allowWorkModeChoice?: boolean;
+  /** Effective policy only: remote staff, whose usual punch-in is Work From Home */
+  wfhOnly?: boolean;
   office?: {
     name?: string;
     address?: string;

@@ -37,7 +37,7 @@ function punchLabel(p: any): string {
     case 'SHOOT_START':
       return 'Switched to Shoot / Field';
     case 'SHOOT_END':
-      return 'Returned to Office';
+      return p.workMode === 'WFH' ? 'Back to Work From Home' : 'Returned to Office';
     case 'OUT':
       return 'Punch Out';
     case 'BREAK_START':
@@ -73,6 +73,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [punchState, setPunchState] = useState<PunchState>('NOT_CLOCKED_IN');
   const [currentWorkMode, setCurrentWorkMode] = useState<WorkMode>('OFFICE');
+  const [dayWorkMode, setDayWorkMode] = useState<PunchMode | null>(null);
   const [clockInTime, setClockInTime] = useState<string | null>(null);
   const [clockOutTime, setClockOutTime] = useState<string | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -164,6 +165,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       const firstIn = chronological.find((x) => x.type === 'IN' || x.type === 'SHOOT_START');
       setClockInTime(data.firstCheckIn || firstIn?.time || null);
+      setDayWorkMode(
+        !firstIn ? null : firstIn.type === 'SHOOT_START' || firstIn.workMode === 'SHOOT' ? 'SHOOT' : firstIn.workMode === 'WFH' ? 'WFH' : 'OFFICE'
+      );
 
       const latest = rows[0];
       if (!latest) {
@@ -353,7 +357,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [refreshToday]
   );
 
-  const punchIn = useCallback((mode: PunchMode = 'OFFICE', reason?: string) => sendPunch('IN', { workMode: mode, reason }), [sendPunch]);
+  const punchIn = useCallback((mode?: PunchMode, reason?: string) => sendPunch('IN', { workMode: mode, reason }), [sendPunch]);
   const punchOut = useCallback(() => sendPunch('OUT'), [sendPunch]);
   const startShootWork = useCallback((reason?: string) => sendPunch('SHOOT_START', { reason }), [sendPunch]);
   const returnToOffice = useCallback(() => sendPunch('SHOOT_END'), [sendPunch]);
@@ -371,6 +375,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setCurrentEmployee,
         punchState,
         currentWorkMode,
+        dayWorkMode,
         approvalStatus,
         approvalType,
         inOfficeMinutes: Math.floor(inOfficeMinutes),

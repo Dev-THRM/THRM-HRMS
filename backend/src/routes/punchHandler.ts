@@ -14,7 +14,7 @@ import { classifyCompanyDay } from '../services/workCalendar';
  *
  * Body: {
  *   punchType: 'IN' | 'OUT' | 'BREAK_START' | 'BREAK_END' | 'SHOOT_START' | 'SHOOT_END',
- *   workMode?: 'OFFICE' | 'WFH' | 'SHOOT'      (IN only; default OFFICE)
+ *   workMode?: 'OFFICE' | 'WFH' | 'SHOOT'      (IN only; default OFFICE, or WFH for remote staff)
  *   latitude?, longitude?: number              (omit when GPS is unavailable — never send office coordinates)
  *   reason?: string                            (required for SHOOT, and for OFFICE punches outside the geofence)
  *   deviceId?, deviceName?: string
@@ -180,7 +180,8 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
     const officeConfigured = Boolean(policy.officeLat && policy.officeLng);
     const distanceMeters = !gpsMissing && officeConfigured ? calculateDistanceMeters(lat, lng, policy.officeLat, policy.officeLng) : null;
     const withinRadius = !officeConfigured || (distanceMeters !== null && distanceMeters <= policy.allowedRadiusMeters);
-    const geofenceApplies = policy.geofenceEnforced && !isDirector && officeConfigured;
+    // Only office punch-ins are checked. Remote staff have no geofence, except when they choose the office for the day.
+    const geofenceApplies = (policy.geofenceEnforced || policy.wfhOnly) && !isDirector && officeConfigured;
 
     // ── Today's state (locked inside transaction) ──
     const [punchRows]: any = await conn.query(
@@ -242,8 +243,9 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
         }
         const requested = String(body.workMode || '').toUpperCase();
         mode = requested === 'SHOOT' ? 'SHOOT' : requested === 'WFH' || body.isWfh === true ? 'WFH' : 'OFFICE';
-        // Remote (WFH-only) employees never punch in at the office: a normal punch-in is a WFH day
-        if (policy.wfhOnly && mode === 'OFFICE') mode = 'WFH';
+        // Remote (WFH-only) employees: a normal punch-in is a WFH day. They work from the office only by
+        // asking for it explicitly, and only while the company lets staff choose where they work.
+        if (policy.wfhOnly && mode === 'OFFICE' && !(policy.allowWorkModeChoice && requested === 'OFFICE')) mode = 'WFH';
         if (mode === 'SHOOT' && !policy.allowShootMode) {
           throw new PunchError(403, 'Shoot / Field attendance is turned off for your company.');
         }
@@ -328,7 +330,11 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       case 'SHOOT_END': {
         requireClockedIn();
         if (state.mode !== 'SHOOT') throw new PunchError(409, 'You are not on a shoot / field work right now.');
-        mode = policy.wfhOnly ? 'WFH' : 'OFFICE';
+        // Back to wherever the day started; a day that started on a shoot goes back to the usual place
+        const startedAt = state.firstIn?.workMode;
+        if (startedAt === 'WFH') mode = 'WFH';
+        else if (startedAt === 'OFFICE' && policy.allowWorkModeChoice) mode = 'OFFICE';
+        else mode = policy.wfhOnly ? 'WFH' : 'OFFICE';
         break;
       }
       case 'BREAK_START': {
@@ -592,7 +598,7 @@ export async function handlePunch(req: Request, res: Response): Promise<void> {
       BREAK_START: 'Break started',
       BREAK_END: 'Back from break',
       SHOOT_START: 'Switched to On Shoot / Field Work',
-      SHOOT_END: 'Returned to office',
+      SHOOT_END: mode === 'WFH' ? 'Back to Work From Home' : 'Returned to office',
     };
     const message = `${labels[punchType]} at ${timeStr12}.${pending ? ' Sent to your directors for approval.' : ''}${infoNote ? ` ${infoNote}` : ''}`;
 

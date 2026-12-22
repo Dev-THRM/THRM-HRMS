@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS `company_settings` (
   `sick_leave_quota` INT NOT NULL DEFAULT 6,
   `paid_leave_quota` INT NOT NULL DEFAULT 12,
   `allow_shoot_mode` TINYINT(1) NOT NULL DEFAULT 1,
+  `allow_work_mode_choice` TINYINT(1) NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX `idx_company` (`company_id`)

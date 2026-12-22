@@ -74,6 +74,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     startBreak,
     resumeFromBreak,
     approvalType,
+    dayWorkMode,
   } = useAttendance();
 
   // History State
@@ -179,7 +180,8 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     void isInOfficeGeofence;
     // The server verifies the geofence. If the employee is outside the office, send them to the
     // Punch Clock where they can choose Work From Home or Field/Shoot (with a reason).
-    const res = await punchIn('OFFICE');
+    // No mode: the server uses the employee's usual one. To pick another, they use the Punch Clock.
+    const res = await punchIn();
     if (!res.success && res.needsChoice && onNavigate) {
       showToast(res.message);
       onNavigate('punch');
@@ -298,7 +300,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
           <div className="flex items-center gap-2 sm:gap-3">
 
             {/* Geofence Status Pill (remote staff and WFH days have no office geofence) */}
-            {effectivePolicy?.wfhOnly || approvalType === 'WFH' ? (
+            {approvalType === 'WFH' || (effectivePolicy?.wfhOnly && !(effectivePolicy?.allowWorkModeChoice && dayWorkMode === 'OFFICE')) ? (
               <span className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border bg-sky-50 text-sky-700 border-sky-200">
                 <House className="w-3.5 h-3.5" />
                 <span>Work From Home</span>

@@ -67,6 +67,8 @@ export interface AttendanceContextType {
   // Punch Status
   punchState: PunchState;
   currentWorkMode: WorkMode;
+  /** Where today's first punch-in was made from (null = not punched in yet) */
+  dayWorkMode: PunchMode | null;
   approvalStatus: ApprovalStatus;
   approvalType: string;
   inOfficeMinutes: number;
@@ -88,6 +90,7 @@ export interface AttendanceContextType {
 
   // Actions — every action waits for the server; UI state only changes once the punch is recorded.
   isPunching: boolean;
+  /** Without a mode the server uses the employee's usual one (WFH for remote staff, office otherwise) */
   punchIn: (mode?: PunchMode, reason?: string) => Promise<PunchResult>;
   punchOut: () => Promise<PunchResult>;
   startShootWork: (reason?: string) => Promise<PunchResult>;
