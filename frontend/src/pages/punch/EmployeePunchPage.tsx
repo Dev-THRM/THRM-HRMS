@@ -541,7 +541,13 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
           {/* Center/Right Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
 
-            {/* Geofence Status Pill */}
+            {/* Geofence Status Pill (remote staff and WFH days have no office geofence) */}
+            {isWfhOnly || approvalType === 'WFH' ? (
+              <span className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border bg-sky-50 text-sky-700 border-sky-200">
+                <House className="w-3.5 h-3.5" />
+                <span>Work From Home</span>
+              </span>
+            ) : (
             <div className="flex items-center gap-1">
               <button
                 onClick={() => fetchLiveGps(false)}
@@ -575,6 +581,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
                 <LocateFixed className={`w-3.5 h-3.5 ${isLocating ? 'animate-spin text-teal-600' : ''}`} />
               </button>
             </div>
+            )}
 
             {/* User Profile Mini Bar */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">

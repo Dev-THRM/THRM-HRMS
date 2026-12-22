@@ -587,7 +587,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                             <p className="text-[11px] text-teal-300 pl-3.5">Reason: {p.reason}</p>
                           )}
                           <p className="text-[10px] text-slate-500 pl-3.5">
-                            {p.device || 'Mobile Device'} • {p.verified ? 'Verified Office' : `${p.distanceMeters ? `~${p.distanceMeters}m` : 'Field'}`}
+                            {p.device || 'Mobile Device'} • {p.workMode === 'WFH' ? 'Work From Home' : p.verified ? 'Verified Office' : `${p.distanceMeters ? `~${p.distanceMeters}m` : 'Field'}`}
                           </p>
                         </div>
 

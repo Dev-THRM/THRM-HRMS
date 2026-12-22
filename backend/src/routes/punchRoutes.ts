@@ -690,8 +690,10 @@ punchRouter.get('/month/:employeeId', requireEmployeeAccess, async (req: Request
           isShoot = true;
         }
 
-        // Check if unverified / outside geofence punch
-        if (dayPunches.some((p: any) => !p.verified && p.workMode !== 'SHOOT' && (p.distanceMeters > 150 || p.distanceMeters === null))) {
+        // Check if unverified / outside geofence punch. Office punches only: a WFH day (remote staff, or a
+        // WFH punch-in) has no office geofence, so its location is never "outside".
+        const isWfhDay = rec?.approval_type === 'WFH' || rec?.status === 'WFH' || dayPunches.some((p: any) => p.workMode === 'WFH');
+        if (!isWfhDay && dayPunches.some((p: any) => !p.verified && p.workMode !== 'SHOOT' && (p.distanceMeters > 150 || p.distanceMeters === null))) {
           hasPunchError = true;
         }
 

@@ -16,7 +16,8 @@ import {
   Edit3,
   User,
   Clapperboard,
-  FileText
+  FileText,
+  House
 } from 'lucide-react';
 import { authService, type AuthenticatedEmployee } from '../../services/authService';
 import { useAttendance } from '../../context/useAttendance';
@@ -72,6 +73,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     returnToOffice,
     startBreak,
     resumeFromBreak,
+    approvalType,
   } = useAttendance();
 
   // History State
@@ -295,7 +297,13 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
           {/* Right Controls */}
           <div className="flex items-center gap-2 sm:gap-3">
 
-            {/* Geofence Status Pill */}
+            {/* Geofence Status Pill (remote staff and WFH days have no office geofence) */}
+            {effectivePolicy?.wfhOnly || approvalType === 'WFH' ? (
+              <span className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-semibold border bg-sky-50 text-sky-700 border-sky-200">
+                <House className="w-3.5 h-3.5" />
+                <span>Work From Home</span>
+              </span>
+            ) : (
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -320,6 +328,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                 </span>
               </button>
             </div>
+            )}
 
             {/* Profile Avatar & Sign Out */}
             <div className="flex items-center gap-2 pl-2 border-l border-slate-200">
