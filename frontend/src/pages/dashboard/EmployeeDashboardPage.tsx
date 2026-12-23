@@ -120,6 +120,11 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   const [liveDate, setLiveDate] = useState('');
   const [effectivePolicy, setEffectivePolicy] = useState<any>(null);
 
+  // Companies that never work on shoots / in the field turn this off in Config
+  const shootAllowed = effectivePolicy?.allowShootMode !== false;
+  // Keep showing shoot hours already logged today, even after the setting is turned off
+  const showShootHours = shootAllowed || outOfOfficeMinutes > 0;
+
   const deviceName = getDeviceName();
 
   // Load employee effective workplace policy & leave balances
@@ -441,8 +446,12 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
                     <span className="text-teal-700 font-bold"><StatusIcon name="office" /> Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-indigo-600 font-bold"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    {showShootHours && (
+                      <>
+                        <span className="text-slate-300">•</span>
+                        <span className="text-indigo-600 font-bold"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                      </>
+                    )}
                   </div>
                 </div>
               ) : punchState === 'CLOCKED_OUT' ? (
@@ -452,8 +461,12 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 mt-0.5 font-mono">
                     <span className="text-teal-700 font-medium"><StatusIcon name="office" /> Office: {Math.floor(inOfficeMinutes / 60)}h {(inOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-indigo-600 font-medium"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                    {showShootHours && (
+                      <>
+                        <span className="text-slate-300">•</span>
+                        <span className="text-indigo-600 font-medium"><StatusIcon name="shoot" /> Shoot: {Math.floor(outOfOfficeMinutes / 60)}h {(outOfOfficeMinutes % 60).toString().padStart(2, '0')}m</span>
+                      </>
+                    )}
                   </div>
                 </div>
               ) : (
@@ -480,6 +493,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
             {punchState === 'CLOCKED_IN' && (
               <>
                 {currentWorkMode === 'OFFICE' ? (
+                  shootAllowed && (
                   <button
                     type="button"
                     onClick={() => {
@@ -491,6 +505,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
                     <Clapperboard className="w-3.5 h-3.5 text-indigo-600" />
                     <span>Go to Shoot</span>
                   </button>
+                  )
                 ) : (
                   <button
                     type="button"
@@ -564,6 +579,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
           <MonthlyAttendanceCalendar
             employeeId={authenticatedEmployee.id}
             employeeName={authenticatedEmployee.name}
+            shootAllowed={shootAllowed}
           />
         </div>
 

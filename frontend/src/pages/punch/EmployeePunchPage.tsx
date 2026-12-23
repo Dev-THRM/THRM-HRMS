@@ -1474,7 +1474,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
       )}
 
       {showCorrection && (
-        <CorrectionRequestModal employeeId={authenticatedEmployee.id} onClose={() => setShowCorrection(false)} />
+        <CorrectionRequestModal employeeId={authenticatedEmployee.id} shootAllowed={shootAllowed} onClose={() => setShowCorrection(false)} />
       )}
 
       {/* MOBILE BOTTOM NAVIGATION BAR */}

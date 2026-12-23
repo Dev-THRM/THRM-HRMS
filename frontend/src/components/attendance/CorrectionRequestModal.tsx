@@ -28,6 +28,8 @@ const STATUS_STYLE: Record<string, string> = {
   CANCELLED: 'bg-slate-50 text-slate-500 border-slate-200',
 };
 
+const isShootType = (type?: string) => type === 'SHOOT_START' || type === 'SHOOT_END';
+
 let seq = 0;
 const key = () => `c-${++seq}`;
 
@@ -41,14 +43,21 @@ function daysAgo(n: number): string {
 /**
  * Employee: ask the directors to correct a day — e.g. a missed punch-out or a forgotten "resume after break".
  */
-export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?: string; onClose: () => void }> = ({
+export const CorrectionRequestModal: React.FC<{
+  employeeId: string;
+  initialDate?: string;
+  /** Company setting: when off, Shoot / Field is only offered for days that already have a shoot recorded */
+  shootAllowed?: boolean;
+  onClose: () => void;
+}> = ({
   employeeId,
   initialDate,
+  shootAllowed = true,
   onClose,
 }) => {
   const today = getTodayISTString();
   const [date, setDate] = useState(initialDate || today);
-  const [current, setCurrent] = useState<{ label: string; time12: string }[]>([]);
+  const [current, setCurrent] = useState<{ type?: string; workMode?: string; label: string; time12: string }[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +65,9 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
   const [submitting, setSubmitting] = useState(false);
   const [mine, setMine] = useState<any[]>([]);
   const [preview, setPreview] = useState<{ error: string | null; changes: string[] } | null>(null);
+
+  // A day with a shoot on record can still be corrected (e.g. a forgotten "Back to office")
+  const offerShoot = shootAllowed || current.some((p) => isShootType(p.type) || p.workMode === 'SHOOT');
 
   const loadDay = useCallback(async () => {
     try {
@@ -213,7 +225,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
               Punched in late but arrived earlier? Choose “Forgot to punch in” with your real arrival time — your punch-in will be moved.
             </p>
             <div className="flex flex-wrap gap-1.5">
-              {PRESETS.map((p) => (
+              {PRESETS.filter((p) => offerShoot || !isShootType(p.type)).map((p) => (
                 <button
                   key={p.type}
                   type="button"
@@ -236,7 +248,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
                     className="flex-1 min-w-[150px] px-2 py-2 rounded-lg border border-slate-200 bg-white text-slate-900 text-xs font-medium"
                     aria-label="Punch type"
                   >
-                    {PUNCH_TYPE_OPTIONS.map((o) => (
+                    {PUNCH_TYPE_OPTIONS.filter((o) => offerShoot || !isShootType(o.value)).map((o) => (
                       <option key={o.value} value={o.value} className="bg-white text-slate-900">
                         {o.label}
                       </option>
@@ -258,7 +270,7 @@ export const CorrectionRequestModal: React.FC<{ employeeId: string; initialDate?
                     >
                       <option value="OFFICE" className="bg-white text-slate-900">In office</option>
                       <option value="WFH" className="bg-white text-slate-900">Work from home</option>
-                      <option value="SHOOT" className="bg-white text-slate-900">Shoot / field</option>
+                      {offerShoot && <option value="SHOOT" className="bg-white text-slate-900">Shoot / field</option>}
                     </select>
                   )}
                   <button

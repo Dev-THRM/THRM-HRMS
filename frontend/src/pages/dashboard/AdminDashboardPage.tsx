@@ -88,6 +88,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     leaves: [],
     totalPending: 0,
   });
+  // Companies that never work on shoots / in the field turn this off in Config
+  const [shootAllowed, setShootAllowed] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -177,6 +179,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
     return `${formatted} (${weekday})`;
   };
+
+  // Still shown when someone is on shoot for the selected date (e.g. a day before the setting was turned off)
+  const showShoot = shootAllowed || (kpi.onShootToday || 0) > 0 || selectedStatus === 'ON_SHOOT';
+
+  const showEmployeeShootHours = shootAllowed || (selectedEmployee?.todayAttendance.outOfOfficeMinutes || 0) > 0;
+
+  useEffect(() => {
+    companyService.getCompanyConfig(authenticatedEmployee.companyId || 'default').then((res) => {
+      if (res.success && res.config) setShootAllowed(res.config.allowShootMode !== false);
+    });
+  }, [authenticatedEmployee.companyId]);
 
   // Load Overview Data
   const loadDashboardData = async (showLoadingSpinner = true, targetDate?: string) => {
@@ -948,8 +961,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             </button>
           </div>
 
-          {/* 5 Interactive Status Pills */}
-          <div className="mt-3.5 pt-3 border-t border-slate-700/60 grid grid-cols-5 gap-1.5 relative z-10 text-center">
+          {/* Interactive Status Pills */}
+          <div className={`mt-3.5 pt-3 border-t border-slate-700/60 grid ${showShoot ? 'grid-cols-5' : 'grid-cols-4'} gap-1.5 relative z-10 text-center`}>
             <button
               type="button"
               onClick={() => setSelectedStatus(selectedStatus === 'PRESENT' ? 'ALL' : 'PRESENT')}
@@ -963,6 +976,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="text-xs sm:text-sm font-black text-emerald-400">{kpi.presentToday}</span>
             </button>
 
+            {showShoot && (
             <button
               type="button"
               onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
@@ -975,6 +989,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <span className="text-[9px] text-indigo-300 block font-medium"><StatusIcon name="shoot" /> Shoot</span>
               <span className="text-xs sm:text-sm font-black text-indigo-300">{kpi.onShootToday || 0}</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -1109,8 +1124,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
         </div>
 
-        {/* 2. DESKTOP 9-BOX KPI SUMMARY METRICS STRIP (hidden md:grid) */}
-        <div className="hidden md:grid md:grid-cols-3 lg:grid-cols-9 gap-2.5">
+        {/* 2. DESKTOP KPI SUMMARY METRICS STRIP (hidden md:grid) */}
+        <div className={`hidden md:grid ${showShoot ? 'md:grid-cols-3 lg:grid-cols-9' : 'md:grid-cols-4 lg:grid-cols-8'} gap-2.5`}>
           {/* 1. Total Employees */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-slate-400 mb-1">
@@ -1132,6 +1147,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
           </div>
 
           {/* 3. On Shoot Today */}
+          {showShoot && (
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
             <div className="flex items-center justify-between text-indigo-600 mb-1">
               <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-600">On Shoot</span>
@@ -1140,6 +1156,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
             <div className="text-xl font-black text-indigo-600">{kpi.onShootToday || 0}</div>
             <p className="text-[10px] text-slate-500 mt-0.5 font-medium">Field / On-Location</p>
           </div>
+          )}
 
           {/* 4. On-Time Rate */}
           <div className="bg-white p-3 rounded-xl border border-slate-200/80 shadow-2xs">
@@ -1386,6 +1403,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   Present ({kpi.presentToday})
                 </button>
+                {showShoot && (
                 <button
                   type="button"
                   onClick={() => setSelectedStatus(selectedStatus === 'ON_SHOOT' ? 'ALL' : 'ON_SHOOT')}
@@ -1397,6 +1415,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <StatusIcon name="shoot" /> Shoot ({kpi.onShootToday ?? roster.filter(r => r.todayAttendance.status === 'ON_SHOOT').length})
                 </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedStatus(selectedStatus === 'ON_BREAK' ? 'ALL' : 'ON_BREAK')}
@@ -1525,7 +1544,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 >
                   <option value="ALL">All Statuses</option>
                   <option value="PRESENT">Present</option>
-                  <option value="ON_SHOOT">On Shoot / Field</option>
+                  {showShoot && <option value="ON_SHOOT">On Shoot / Field</option>}
                   <option value="ON_BREAK">On Break</option>
                   <option value="LATE">Late</option>
                   <option value="HALF_DAY">Half Day</option>
@@ -2221,6 +2240,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                 employeeId={authenticatedEmployee.id}
                 employeeName={authenticatedEmployee.name}
                 isDirectorView={true}
+                shootAllowed={shootAllowed}
                 onRefreshParent={() => loadDashboardData(false)}
               />
             </div>
@@ -2464,6 +2484,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   employeeId={selectedEmployee.id}
                   employeeName={selectedEmployee.name}
                   isDirectorView={true}
+                  shootAllowed={shootAllowed}
                   onRefreshParent={() => loadDashboardData(false)}
                 />
               </div>
@@ -2592,19 +2613,21 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-200/60">
+                  <div className={`grid ${showEmployeeShootHours ? 'grid-cols-2' : 'grid-cols-1'} gap-2 pt-2 border-t border-slate-200/60`}>
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
                       <span className="text-slate-400 text-[10px] block font-medium"><StatusIcon name="office" /> In-Office Working Time</span>
                       <span className="font-mono font-bold text-teal-800 text-xs">
                         {selectedEmployee.todayAttendance.inOfficeHours || '0h 00m'}
                       </span>
                     </div>
+                    {showEmployeeShootHours && (
                     <div className="bg-white p-2 rounded-lg border border-slate-200/70">
                       <span className="text-indigo-600 text-[10px] block font-semibold"><StatusIcon name="shoot" /> Out-of-Office (Shoot / Field)</span>
                       <span className="font-mono font-bold text-indigo-700 text-xs">
                         {selectedEmployee.todayAttendance.outOfOfficeHours || '0h 00m'}
                       </span>
                     </div>
+                    )}
                   </div>
                 </div>
 

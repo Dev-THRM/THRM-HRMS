@@ -25,6 +25,8 @@ interface MonthlyAttendanceCalendarProps {
   employeeId: string;
   employeeName?: string;
   isDirectorView?: boolean;
+  /** Company setting: when off, Shoot / Field only shows where it was actually recorded */
+  shootAllowed?: boolean;
   onRefreshParent?: () => void;
 }
 
@@ -49,6 +51,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
   employeeId,
   employeeName,
   isDirectorView = false,
+  shootAllowed = true,
   onRefreshParent,
 }) => {
   // Current calendar view (year and month 1-12)
@@ -287,7 +290,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {summary?.daysPresent ?? 0} <span className="text-xs font-normal text-slate-400">days</span>
           </p>
           <p className="text-[10px] text-slate-500 mt-0.5">
-            {summary?.shootDays ? `${summary.shootDays} on shoot` : 'Office & Shoot'}
+            {summary?.shootDays ? `${summary.shootDays} on shoot` : shootAllowed ? 'Office & Shoot' : 'Office'}
           </p>
         </div>
 
@@ -297,7 +300,10 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             {summary?.totalWorkHours ?? 0} <span className="text-xs font-normal text-slate-400">hrs</span>
           </p>
           <p className="text-[10px] text-teal-400 mt-0.5">
-            <StatusIcon name="office" /> {summary?.inOfficeHours ?? 0}h • <StatusIcon name="shoot" /> {summary?.shootHours ?? 0}h
+            <StatusIcon name="office" /> {summary?.inOfficeHours ?? 0}h
+            {(shootAllowed || (summary?.shootHours ?? 0) > 0) && (
+              <> • <StatusIcon name="shoot" /> {summary?.shootHours ?? 0}h</>
+            )}
           </p>
         </div>
 
@@ -397,7 +403,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
             <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">Legend & Status Colors</p>
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-300">
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border-2 border-white text-white">Today</span>
-              {LEGEND_KINDS.filter((k) => k !== 'LATE' || !isDirectorUser).map((k) => (
+              {LEGEND_KINDS.filter((k) => (k !== 'LATE' || !isDirectorUser) && (k !== 'SHOOT' || shootAllowed || (summary?.shootDays ?? 0) > 0)).map((k) => (
                 <span key={k} className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border ${DAY_KINDS[k].cell}`}>
                   {k === 'LATE' ? <Clock className="w-3 h-3 text-yellow-300" strokeWidth={2.75} /> : <span className={`w-2 h-2 rounded-full ${DAY_KINDS[k].dot}`} />}
                   {DAY_KINDS[k].label}
@@ -497,6 +503,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                     </span>
                   </div>
 
+                  {(shootAllowed || selectedDay.isShoot || selectedDay.outOfOfficeMinutes > 0) && (
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-indigo-400 font-semibold flex items-center gap-1.5">
                       <Clapperboard className="w-3.5 h-3.5" /> Shoot / Field
@@ -505,6 +512,7 @@ export const MonthlyAttendanceCalendar: React.FC<MonthlyAttendanceCalendarProps>
                       {Math.floor(selectedDay.outOfOfficeMinutes / 60)}h {(selectedDay.outOfOfficeMinutes % 60).toString().padStart(2, '0')}m
                     </span>
                   </div>
+                  )}
                 </div>
               )}
 
