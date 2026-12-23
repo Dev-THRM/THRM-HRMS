@@ -121,7 +121,7 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   const [effectivePolicy, setEffectivePolicy] = useState<any>(null);
 
   // Companies that never work on shoots / in the field turn this off in Config
-  const shootAllowed = effectivePolicy?.allowShootMode !== false;
+  const shootAllowed = effectivePolicy !== null && effectivePolicy.allowShootMode !== false; // hidden until the setting loads, so it never flashes
   // Keep showing shoot hours already logged today, even after the setting is turned off
   const showShootHours = shootAllowed || outOfOfficeMinutes > 0;
 

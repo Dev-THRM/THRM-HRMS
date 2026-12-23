@@ -89,7 +89,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
     totalPending: 0,
   });
   // Companies that never work on shoots / in the field turn this off in Config
-  const [shootAllowed, setShootAllowed] = useState(true);
+  const [shootAllowed, setShootAllowed] = useState(false); // hidden until the setting loads, so it never flashes
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -187,7 +187,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
 
   useEffect(() => {
     companyService.getCompanyConfig(authenticatedEmployee.companyId || 'default').then((res) => {
-      if (res.success && res.config) setShootAllowed(res.config.allowShootMode !== false);
+      setShootAllowed(res.config?.allowShootMode !== false);
     });
   }, [authenticatedEmployee.companyId]);
 

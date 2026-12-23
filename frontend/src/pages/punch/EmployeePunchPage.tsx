@@ -309,7 +309,7 @@ export const EmployeePunchPage: React.FC<EmployeePunchPageProps> = ({
   const isWfhOnly = Boolean(effectivePolicy?.wfhOnly) && !isDirectorAdmin;
   const isDirectorUser = Boolean(isDirectorAdmin || (effectivePolicy && !effectivePolicy.geofenceEnforced && !isWfhOnly));
   // Companies that never work on shoots / in the field turn this off in Config
-  const shootAllowed = effectivePolicy?.allowShootMode !== false;
+  const shootAllowed = effectivePolicy !== null && effectivePolicy.allowShootMode !== false; // hidden until the setting loads, so it never flashes
   // Keep showing shoot hours already logged today, even after the setting is turned off
   const showShootHours = shootAllowed || outOfOfficeMinutes > 0;
   // Left the office with no shoot mode: there is nothing to request, only stay or punch out
