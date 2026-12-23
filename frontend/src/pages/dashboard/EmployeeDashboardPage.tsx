@@ -84,9 +84,14 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
   const [showDocsPortal, setShowDocsPortal] = useState(false);
 
   // Leave Modal State
+  const getTodayYmd = () => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
   const [showLeaveModal, setShowLeaveModal] = useState(false);
-  const [leaveType, setLeaveType] = useState('Casual Leave');
-  const [leaveDate, setLeaveDate] = useState('');
+  const [leaveType, setLeaveType] = useState<'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY_1' | 'HALF_DAY_2' | 'UNPAID'>('CASUAL');
+  const [leaveStartDate, setLeaveStartDate] = useState(getTodayYmd);
+  const [leaveEndDate, setLeaveEndDate] = useState(getTodayYmd);
   const [leaveReason, setLeaveReason] = useState('');
   const [leaveSubmitted, setLeaveSubmitted] = useState(false);
 
@@ -200,26 +205,48 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
     showToast(res.message);
   };
 
+  const isHalfDayLeave = leaveType === 'HALF_DAY_1' || leaveType === 'HALF_DAY_2';
+  const effectiveLeaveEndDate = isHalfDayLeave ? leaveStartDate : (leaveEndDate || leaveStartDate);
+  const selectedLeaveSpanDays = (() => {
+    if (isHalfDayLeave) return 0.5;
+    if (!leaveStartDate || !effectiveLeaveEndDate || effectiveLeaveEndDate < leaveStartDate) return 0;
+    const s = Date.parse(`${leaveStartDate}T00:00:00Z`);
+    const e = Date.parse(`${effectiveLeaveEndDate}T00:00:00Z`);
+    return Math.round((e - s) / 86400000) + 1;
+  })();
+
   const handleLeaveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!leaveDate || !leaveReason.trim()) {
-      showToast('Please select a date and enter a reason');
+    if (!leaveStartDate || !leaveReason.trim()) {
+      showToast('Please select dates and enter a reason');
+      return;
+    }
+    if (!isHalfDayLeave && effectiveLeaveEndDate < leaveStartDate) {
+      showToast('End date cannot be before start date');
       return;
     }
     setLeaveSubmitted(true);
     try {
-      let mappedType: 'CASUAL' | 'SICK' | 'PAID' | 'HALF_DAY' = 'CASUAL';
-      if (leaveType.toLowerCase().includes('sick')) mappedType = 'SICK';
-      else if (leaveType.toLowerCase().includes('privilege') || leaveType.toLowerCase().includes('paid')) mappedType = 'PAID';
-      else if (leaveType.toLowerCase().includes('half')) mappedType = 'HALF_DAY';
+      const halfDaySession =
+        leaveType === 'HALF_DAY_1'
+          ? ('FIRST_HALF' as const)
+          : leaveType === 'HALF_DAY_2'
+          ? ('SECOND_HALF' as const)
+          : undefined;
+
+      const mappedType: 'CASUAL' | 'SICK' | 'PAID' | 'UNPAID' | 'HALF_DAY' = isHalfDayLeave
+        ? 'HALF_DAY'
+        : leaveType;
 
       const res = await companyService.recordCompanyLeave({
         companyId: authenticatedEmployee.companyId || 'default',
         employeeId: authenticatedEmployee.id,
         leaveType: mappedType,
-        startDate: leaveDate,
-        endDate: leaveDate,
-        daysCount: 1.0,
+        startDate: leaveStartDate,
+        endDate: effectiveLeaveEndDate,
+        daysCount: isHalfDayLeave ? 0.5 : Math.max(1, selectedLeaveSpanDays),
+        isHalfDay: isHalfDayLeave,
+        halfDaySession,
         reason: leaveReason.trim(),
         status: 'PENDING',
       });
@@ -227,7 +254,9 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       if (res.success) {
         showToast(res.message || 'Leave request submitted to your directors for approval!');
         setShowLeaveModal(false);
-        setLeaveDate('');
+        const todayStr = getTodayYmd();
+        setLeaveStartDate(todayStr);
+        setLeaveEndDate(todayStr);
         setLeaveReason('');
       } else {
         showToast(res.message || 'Failed to submit leave request');
@@ -595,7 +624,12 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setShowLeaveModal(true)}
+                onClick={() => {
+                  const todayStr = getTodayYmd();
+                  setLeaveStartDate(todayStr);
+                  setLeaveEndDate(todayStr);
+                  setShowLeaveModal(true);
+                }}
                 className="px-3.5 py-1.5 rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-700 text-xs font-bold border border-teal-200 transition-colors cursor-pointer"
               >
                 + Apply Leave
@@ -764,11 +798,11 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
       {/* LEAVE REQUEST MODAL */}
       {showLeaveModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-          <div className="w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 space-y-4">
+          <div className="w-full max-w-md bg-white rounded-3xl border border-slate-200 shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Request Leave</h3>
-                <p className="text-xs text-slate-400">Submit a request to your manager</p>
+                <h3 className="text-base font-bold text-slate-900">Request Leave or Half-Day</h3>
+                <p className="text-xs text-slate-400">Submit a single day or date-range request to your directors</p>
               </div>
               <button
                 type="button"
@@ -779,31 +813,80 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleLeaveSubmit} className="space-y-3">
+            <form onSubmit={handleLeaveSubmit} className="space-y-3.5">
               <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">Leave Type</label>
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Category / Schedule <span className="text-rose-500">*</span>
+                </label>
                 <select
                   value={leaveType}
-                  onChange={(e) => setLeaveType(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof leaveType;
+                    setLeaveType(next);
+                    if (next === 'HALF_DAY_1' || next === 'HALF_DAY_2') {
+                      setLeaveEndDate(leaveStartDate);
+                    }
+                  }}
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500"
                 >
-                  <option value="Casual Leave">Casual Leave (CL)</option>
-                  <option value="Sick Leave">Sick Leave (SL)</option>
-                  <option value="Privilege Leave">Privilege Leave (PL)</option>
-                  <option value="Half Day">Half Day</option>
+                  <option value="CASUAL">Casual Leave (CL) — 100% Paid</option>
+                  <option value="SICK">Sick Leave (SL) — 100% Paid</option>
+                  <option value="PAID">Privilege / Paid Leave (PL) — 100% Paid</option>
+                  <option value="HALF_DAY_1">Half-Day (1st Half Session)</option>
+                  <option value="HALF_DAY_2">Half-Day (2nd Half Session)</option>
+                  <option value="UNPAID">Unpaid Leave (Loss of Pay / LOP)</option>
                 </select>
               </div>
 
-              <div>
-                <label className="text-xs font-semibold text-slate-700 block mb-1">Date</label>
-                <input
-                  type="date"
-                  required
-                  value={leaveDate}
-                  onChange={(e) => setLeaveDate(e.target.value)}
-                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">
+                    Start Date <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={leaveStartDate}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setLeaveStartDate(nextStart);
+                      if (!leaveEndDate || leaveEndDate < nextStart || isHalfDayLeave) {
+                        setLeaveEndDate(nextStart);
+                      }
+                    }}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700 block mb-1">End Date</label>
+                  <input
+                    type="date"
+                    required={!isHalfDayLeave}
+                    disabled={isHalfDayLeave}
+                    min={leaveStartDate || undefined}
+                    value={effectiveLeaveEndDate}
+                    onChange={(e) => setLeaveEndDate(e.target.value)}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-teal-500 disabled:bg-slate-100 disabled:text-slate-400"
+                  />
+                </div>
               </div>
+
+              {selectedLeaveSpanDays > 0 && (
+                <div className="px-3 py-2 rounded-xl bg-teal-50/70 border border-teal-200/70 text-[11px] font-medium text-teal-800 flex items-center justify-between">
+                  <span>
+                    {isHalfDayLeave
+                      ? `Half-Day on ${leaveStartDate}`
+                      : effectiveLeaveEndDate === leaveStartDate
+                      ? `Single day: ${leaveStartDate}`
+                      : `Range: ${leaveStartDate} to ${effectiveLeaveEndDate}`}
+                  </span>
+                  <span className="font-bold">
+                    {selectedLeaveSpanDays === 0.5
+                      ? '0.5 day'
+                      : `${selectedLeaveSpanDays} ${selectedLeaveSpanDays === 1 ? 'day' : 'days'}`}
+                  </span>
+                </div>
+              )}
 
               <div>
                 <label className="text-xs font-semibold text-slate-700 block mb-1">Reason</label>
