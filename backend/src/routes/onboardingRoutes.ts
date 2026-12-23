@@ -7,6 +7,7 @@ import { requireAdmin, authCompanyId, requireEmployeeAccess, canAccessEmployee, 
 import { notifyDirectorsOnboarding } from '../utils/directors';
 import { frontendBaseUrl } from '../utils/resetLinks';
 import { isValidPersonName, isValidPhone } from '../utils/validation';
+import { embedUploadedImage } from '../utils/pdfImages';
 
 export const onboardingRouter = Router();
 
@@ -854,20 +855,19 @@ onboardingRouter.get('/dossier/:employeeId/pdf', requireEmployeeAccess, async (r
     if (photoDoc?.file_data) {
       try {
         const photoBuf = Buffer.isBuffer(photoDoc.file_data) ? photoDoc.file_data : Buffer.from(photoDoc.file_data);
-        const embeddedImg = photoDoc.mime_type === 'image/png' ? await pdfDoc.embedPng(photoBuf) : photoDoc.mime_type === 'image/jpeg' ? await pdfDoc.embedJpg(photoBuf) : null;
-        if (embeddedImg) {
-          const box = 72;
-          const dims = embeddedImg.scaleToFit(box, box);
-          page1.drawRectangle({ x: PAGE_W - MARGIN - box - 4, y: PAGE_H - 84, width: box + 4, height: box + 4, color: rgb(1, 1, 1) });
-          page1.drawImage(embeddedImg, {
-            x: PAGE_W - MARGIN - box - 2 + (box - dims.width) / 2,
-            y: PAGE_H - 82 + (box - dims.height) / 2,
-            width: dims.width,
-            height: dims.height,
-          });
-        }
-      } catch {
-        // Skip thumbnail if unsupported format (e.g., WEBP)
+        const embeddedImg = await embedUploadedImage(pdfDoc, photoBuf);
+        const box = 72;
+        const dims = embeddedImg.scaleToFit(box, box);
+        page1.drawRectangle({ x: PAGE_W - MARGIN - box - 4, y: PAGE_H - 84, width: box + 4, height: box + 4, color: rgb(1, 1, 1) });
+        page1.drawImage(embeddedImg, {
+          x: PAGE_W - MARGIN - box - 2 + (box - dims.width) / 2,
+          y: PAGE_H - 82 + (box - dims.height) / 2,
+          width: dims.width,
+          height: dims.height,
+        });
+      } catch (err: any) {
+        // Unreadable image: leave the thumbnail out
+        console.warn(`Onboarding PDF: photo ${photoDoc.id} could not be embedded:`, err?.message);
       }
     }
 
@@ -968,9 +968,9 @@ onboardingRouter.get('/dossier/:employeeId/pdf', requireEmployeeAccess, async (r
             color: muted,
           });
         }
-      } else if (d.mime_type === 'image/png' || d.mime_type === 'image/jpeg') {
+      } else if (String(d.mime_type).startsWith('image/')) {
         try {
-          const img = d.mime_type === 'image/png' ? await pdfDoc.embedPng(buf) : await pdfDoc.embedJpg(buf);
+          const img = await embedUploadedImage(pdfDoc, buf);
           const imgPage = pdfDoc.addPage([PAGE_W, PAGE_H]);
           imgPage.drawRectangle({ x: 0, y: PAGE_H - 48, width: PAGE_W, height: 48, color: rgb(0.95, 0.97, 0.98) });
           imgPage.drawText(docTitle, { x: MARGIN, y: PAGE_H - 29, size: 10.5, font: fontBold, color: dark });
@@ -983,7 +983,8 @@ onboardingRouter.get('/dossier/:employeeId/pdf', requireEmployeeAccess, async (r
             width: dims.width,
             height: dims.height,
           });
-        } catch {
+        } catch (err: any) {
+          console.warn(`Onboarding PDF: document ${d.id} (${d.mime_type}) could not be embedded:`, err?.message);
           const fallback = pdfDoc.addPage([PAGE_W, PAGE_H]);
           fallback.drawText(docTitle, { x: MARGIN, y: PAGE_H - 70, size: 12, font: fontBold, color: dark });
           fallback.drawText('Image format could not be embedded. Download this document individually from the HRMS portal.', {
