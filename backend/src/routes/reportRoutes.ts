@@ -164,14 +164,21 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
     const coveredAbsences = new Map<string, Set<string>>();
     /** PL allowed over the months in this report */
     const paidAllowance = new Map<string, number>();
+    /** Unapproved half days paid by the monthly half-day allowance, and that allowance over the report's months */
+    const coveredHalfDays = new Map<string, Set<string>>();
+    const halfDayAllowance = new Map<string, number>();
     const monthsInRange = Array.from(new Set(dates.map((d) => d.slice(0, 7))));
     for (const y of Array.from(new Set(dates.map((d) => Number(d.slice(0, 4)))))) {
       const usage = await computeLeaveUsage(empIds, { year: y });
       for (const [id, u] of usage) {
         if (!coveredAbsences.has(id)) coveredAbsences.set(id, new Set());
         for (const d of u.coveredAbsenceDates) coveredAbsences.get(id)!.add(d);
+        if (!coveredHalfDays.has(id)) coveredHalfDays.set(id, new Set());
+        for (const d of u.coveredHalfDayDates) coveredHalfDays.get(id)!.add(d);
         for (const m of monthsInRange) {
-          if (Number(m.slice(0, 4)) === y) paidAllowance.set(id, (paidAllowance.get(id) || 0) + monthlyPaidAllowance(u.paidQuota, Number(m.slice(5))));
+          if (Number(m.slice(0, 4)) !== y) continue;
+          paidAllowance.set(id, (paidAllowance.get(id) || 0) + monthlyPaidAllowance(u.paidQuota, Number(m.slice(5))));
+          halfDayAllowance.set(id, (halfDayAllowance.get(id) || 0) + u.halfDayAllowance);
         }
       }
     }
@@ -225,6 +232,8 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         wfhDays: 0,
         fieldDays: 0,
         halfDays: 0,
+        /** Half days without approved leave paid by the monthly half-day allowance (no loss of pay) */
+        allowedHalfDays: 0,
         absentDays: 0,
         /** Absent days paid out of the PL balance (no loss of pay) */
         absentPaidLeaveDays: 0,
@@ -428,7 +437,12 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           } else {
             day.label = setByHand ? 'Half day (set by director)' : 'Half day';
             s.presentDays += 0.5;
-            day.lop = 0.5;
+            if (coveredHalfDays.get(emp.id)?.has(date)) {
+              day.label += ' — within the monthly half-day allowance';
+              s.allowedHalfDays++;
+            } else {
+              day.lop = 0.5;
+            }
           }
         } else {
           day.status = isWfh ? 'WFH' : isField ? 'FIELD' : 'PRESENT';
@@ -521,6 +535,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
           joinedOn: explicitJoin,
           fixedDeduction,
           paidLeaveAllowance: paidAllowance.get(emp.id) || 0,
+          halfDayAllowance: halfDayAllowance.get(emp.id) || 0,
         });
         for (const d of days) d.deduction = round2(d.lop * perDay);
         for (const i of deductionItems) {
@@ -600,6 +615,7 @@ reportRouter.get('/attendance', async (req: Request, res: Response): Promise<voi
         'Weekly offs and company holidays (set by directors in Holidays) are paid days off; work on them counts entirely as extra hours.',
         'Extra hours = time worked beyond the full-day requirement on completed days (all hours on a worked week off).',
         "An absent day without approved leave counts as leave taken: it uses up paid leave (PL) while the year's balance lasts, then becomes loss of pay.",
+        'A half day without approved leave is paid while the monthly half-day allowance of the policy tier lasts (approved half-day leave uses it first); beyond that it costs half a day.',
         'Payable days = days in the period up to today, minus loss-of-pay (absent beyond the PL balance, unpaid leave, half of each unpaid half day).',
         'Days with no punch-out are not counted towards hours until corrected.',
       ],

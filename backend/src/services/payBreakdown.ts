@@ -43,6 +43,8 @@ export function buildDeductions(input: {
   fixedDeduction: number;
   /** Paid leave days allowed in the period (monthly limit) */
   paidLeaveAllowance: number;
+  /** Paid half days allowed in the period (monthly limit) */
+  halfDayAllowance: number;
 }): DeductionItem[] {
   const { days, perDay } = input;
   const items: DeductionItem[] = [];
@@ -61,7 +63,12 @@ export function buildDeductions(input: {
       : 'Full day cut for each absence; their policy tier has no paid leave in this period';
   fromDays('ABSENT', 'Absent', absentExplain, (d) => d.status !== 'UNPAID_LEAVE' && d.status !== 'HALF_DAY');
   fromDays('UNPAID_LEAVE', 'Unpaid leave', 'Full day cut for each day of approved unpaid leave', (d) => d.status === 'UNPAID_LEAVE');
-  fromDays('HALF_DAY', 'Half days', 'Half a day cut for each half day without approved half-day leave', (d) => d.status === 'HALF_DAY');
+  const halfAllowed = input.halfDayAllowance;
+  const halfDayExplain =
+    halfAllowed > 0
+      ? `Half a day cut for each half day without approved leave beyond the monthly allowance (${halfAllowed} half day${halfAllowed === 1 ? '' : 's'} allowed in this period)`
+      : 'Half a day cut for each half day without approved half-day leave; their policy tier allows no paid half days';
+  fromDays('HALF_DAY', 'Half days', halfDayExplain, (d) => d.status === 'HALF_DAY');
   addDays(
     'LATE',
     'Late arrivals',

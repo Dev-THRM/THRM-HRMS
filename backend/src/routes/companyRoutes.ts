@@ -1071,6 +1071,7 @@ companyRouter.get('/policies/:companyId', async (req: Request, res: Response) =>
           casualLeaveQuota: Number(r.casual_leave_quota),
           sickLeaveQuota: Number(r.sick_leave_quota),
           paidLeaveQuota: Number(r.paid_leave_quota),
+          halfDaysAllowedMonthly: Number(r.half_days_allowed_monthly) || 0,
         }));
 
         res.json({ success: true, tiers: formatted });
@@ -1125,6 +1126,12 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
     );
     if (tierWindowError) {
       res.status(400).json({ success: false, message: tierWindowError });
+      return;
+    }
+    // Left out of the request = keep the saved setting
+    const halfDaysAllowed: number | null = data.halfDaysAllowedMonthly == null ? null : Number(data.halfDaysAllowedMonthly);
+    if (halfDaysAllowed !== null && (!Number.isInteger(halfDaysAllowed) || halfDaysAllowed < 0 || halfDaysAllowed > 31)) {
+      res.status(400).json({ success: false, message: 'Half days allowed per month must be a whole number between 0 and 31.' });
       return;
     }
 
@@ -1198,6 +1205,14 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
           data.paidLeaveQuota ?? 12,
         ]
       );
+
+      if (halfDaysAllowed !== null) {
+        await pool.query('UPDATE company_policy_tiers SET half_days_allowed_monthly = ? WHERE company_id = ? AND tier_code = ?', [
+          halfDaysAllowed,
+          companyId,
+          tierCode.toUpperCase(),
+        ]);
+      }
 
       // Sync company_settings and companies geofence radius to match tier configuration
       // (Not for the REMOTE tier: it has no office geofence, so its radius must not change the office's)
@@ -1283,6 +1298,7 @@ companyRouter.put('/policies/:companyId/:tierCode', requireAdmin, async (req: Re
         casualLeaveQuota: data.casualLeaveQuota ?? 8,
         sickLeaveQuota: data.sickLeaveQuota ?? 6,
         paidLeaveQuota: data.paidLeaveQuota ?? 12,
+        ...(halfDaysAllowed !== null ? { halfDaysAllowedMonthly: halfDaysAllowed } : {}),
       },
     });
   } catch (err: any) {
@@ -1683,6 +1699,9 @@ companyRouter.get('/employee-effective-policy/:employeeId', requireEmployeeAcces
           absentDays: usage?.absentDays ?? 0,
           absentCoveredByPaid: usage?.absentCoveredByPaid ?? 0,
           absentUnpaid: usage?.absentUnpaid ?? 0,
+          halfDayMonthAllowance: usage?.halfDayAllowance ?? 0,
+          halfDaysLeft: usage?.halfDayBalance ?? 0,
+          halfDaysUnpaid: usage?.halfDaysUnpaid ?? 0,
         };
 
         res.json({
@@ -2680,7 +2699,7 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               casual: empLeaves.casual,
               sick: empLeaves.sick,
               paid: paidUsed,
-              unpaid: empLeaves.unpaid + (usage?.absentUnpaid ?? 0),
+              unpaid: empLeaves.unpaid + (usage?.absentUnpaid ?? 0) + (usage?.halfDaysUnpaid ?? 0) * 0.5,
               halfDay: empLeaves.halfDay,
               total: totalLeavesTaken,
               absentDays: usage?.absentDays ?? 0,
@@ -2692,12 +2711,14 @@ companyRouter.get('/dashboard/overview/:companyId', requireAdmin, async (req: Re
               sick: slQuota,
               paid: plQuota,
               paidMonthly: usage?.paidMonthAllowance ?? 0,
+              halfDaysMonthly: usage?.halfDayAllowance ?? 0,
               total: totalQuota,
             },
             leaveBalance: {
               casual: Math.max(0, clQuota - empLeaves.casual),
               sick: Math.max(0, slQuota - empLeaves.sick),
               paid: paidLeft,
+              halfDays: usage?.halfDayBalance ?? 0,
               total: remainingLeaves,
             },
           },

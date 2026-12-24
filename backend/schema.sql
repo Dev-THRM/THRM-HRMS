@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS `company_policy_tiers` (
   `casual_leave_quota` INT DEFAULT 8,
   `sick_leave_quota` INT DEFAULT 6,
   `paid_leave_quota` INT DEFAULT 12,
+  `half_days_allowed_monthly` INT NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY `uk_company_tier` (`company_id`, `tier_code`)

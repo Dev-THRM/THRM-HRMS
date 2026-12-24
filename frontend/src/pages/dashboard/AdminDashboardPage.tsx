@@ -2675,6 +2675,12 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
                   <div className="flex items-center justify-between text-xs pt-1">
                     <span className="text-slate-600">
                       Half-days this month: <strong>{selectedEmployee.monthlyMetrics.halfDaysCount}</strong>
+                      {(selectedEmployee.monthlyMetrics.leaveQuotas.halfDaysMonthly ?? 0) > 0 && (
+                        <span className="text-slate-400">
+                          {' '}
+                          ({selectedEmployee.monthlyMetrics.leaveBalance.halfDays ?? 0} of {selectedEmployee.monthlyMetrics.leaveQuotas.halfDaysMonthly} paid left)
+                        </span>
+                      )}
                     </span>
                     {selectedEmployee.monthlyMetrics.leavesTaken.unpaid > 0 && (
                       <span className="text-rose-600 font-bold">

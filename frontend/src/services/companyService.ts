@@ -62,6 +62,12 @@ export interface CompanyConfig {
     absentCoveredByPaid?: number;
     /** Of those, days beyond the month's PL (loss of pay) */
     absentUnpaid?: number;
+    /** Paid half days allowed each month */
+    halfDayMonthAllowance?: number;
+    /** Paid half days left this month */
+    halfDaysLeft?: number;
+    /** Half days beyond the allowance this year (half a day's pay each) */
+    halfDaysUnpaid?: number;
   };
 }
 
@@ -151,12 +157,16 @@ export interface EmployeeRosterItem {
       paid: number;
       /** PL allowed this month */
       paidMonthly?: number;
+      /** Paid half days allowed each month */
+      halfDaysMonthly?: number;
       total: number;
     };
     leaveBalance: {
       casual: number;
       sick: number;
       paid: number;
+      /** Paid half days left this month */
+      halfDays?: number;
       total: number;
     };
   };
@@ -306,6 +316,8 @@ export interface PolicyTier {
   casualLeaveQuota: number;
   sickLeaveQuota: number;
   paidLeaveQuota: number;
+  /** Paid half days allowed each month without approved leave (0 = every one is deducted) */
+  halfDaysAllowedMonthly?: number;
   requireDocApprovalBeforePunch?: boolean;
   /** Company setting: offer On Shoot / Field on the punch screen (default on) */
   allowShootMode?: boolean;

@@ -13,6 +13,10 @@ import { loadWorkCalendar, classifyDay, type WorkCalendar } from './workCalendar
  * leave the employee took without applying. Approved paid leave uses the month's PL first, then
  * absences in date order; an absence beyond the month's PL is unpaid (loss of pay).
  *
+ * Half days are separate from PL: each policy tier allows a number of paid half days a month. Approved
+ * half-day leave uses that allowance first, then half days taken without approval in date order; an
+ * unapproved half day beyond the allowance loses half a day's pay. Approved half-day leave is always paid.
+ *
  * The payroll report and both dashboards read this, so the balance and the pay always agree.
  */
 
@@ -33,6 +37,14 @@ export interface LeaveUsage {
   paidBalance: number;
   /** The absent dates that used up a PL */
   coveredAbsenceDates: Set<string>;
+  /** Paid half days allowed each month */
+  halfDayAllowance: number;
+  /** Paid half days left in the current month (the last month of a past year) */
+  halfDayBalance: number;
+  /** Unapproved half days beyond the allowance so far this year (half a day's pay each) */
+  halfDaysUnpaid: number;
+  /** Unapproved half days the allowance pays for */
+  coveredHalfDayDates: Set<string>;
 }
 
 const PAID_LEAVE_TIER_DEFAULTS: Record<string, number> = { INTERN: 0, DIRECTOR: 20 };
@@ -83,6 +95,24 @@ async function resolvePaidQuotas(emps: any[]): Promise<Map<string, number>> {
     out.set(e.id, q);
   }
   return out;
+}
+
+/** Paid half days a month, from the employee's policy tier (0 when the tier does not set it). */
+async function resolveHalfDayAllowances(emps: any[]): Promise<Map<string, number>> {
+  const companyIds = Array.from(new Set(['default', ...emps.map((e) => e.company_id || 'default')]));
+  const [rows]: any = await pool.query(
+    'SELECT company_id, tier_code, half_days_allowed_monthly FROM company_policy_tiers WHERE company_id IN (?)',
+    [companyIds]
+  );
+  const byTier = new Map<string, number>(
+    (rows || []).map((r: any) => [`${r.company_id}|${r.tier_code}`, Math.max(0, Number(r.half_days_allowed_monthly) || 0)])
+  );
+  return new Map(
+    emps.map((e) => {
+      const tier = e.policy_tier_code || 'FULL_TIME';
+      return [e.id, byTier.get(`${e.company_id || 'default'}|${tier}`) ?? byTier.get(`default|${tier}`) ?? 0];
+    })
+  );
 }
 
 /**
@@ -148,6 +178,8 @@ export async function computeLeaveUsage(
   const missingQuota = emps.filter((e) => !opts.paidQuotas?.has(e.id));
   const resolved = missingQuota.length > 0 ? await resolvePaidQuotas(missingQuota) : new Map<string, number>();
 
+  const halfDayAllowances = await resolveHalfDayAllowances(emps);
+
   const calendars = new Map<string, WorkCalendar>();
   const days = datesOfYear(year);
 
@@ -173,6 +205,9 @@ export async function computeLeaveUsage(
     // Per month (index 1-12): approved paid leave days, and the absent dates in order
     const paidDays: number[] = Array(13).fill(0);
     const absences: string[][] = Array.from({ length: 13 }, () => []);
+    // Per month: half days on approved half-day leave, and the dates of those taken without it
+    const approvedHalfDays: number[] = Array(13).fill(0);
+    const unapprovedHalfDays: string[][] = Array.from({ length: 13 }, () => []);
     for (const date of days) {
       if (classifyDay(cal, date).off) continue;
       const month = Number(date.slice(5, 7));
@@ -189,12 +224,24 @@ export async function computeLeaveUsage(
       // Same absence rules as the payroll report
       const rejected = worked && rec.approval_status === 'REJECTED' && !(rec.approval_type === 'SHOOT' && Number(rec.in_office_minutes) > 0);
       const absent = setByHand ? setByHand === 'ABSENT' : !worked || rejected || rec.status === 'ABSENT';
-      if (absent) absences[month].push(date);
+      if (absent) {
+        absences[month].push(date);
+        continue;
+      }
+      const onHalfDayLeave = empLeaves.some((l: any) => date >= l.s && date <= l.e && (l.is_half_day || l.leave_type === 'HALF_DAY'));
+      if (rec.status === 'HALF_DAY' || (onHalfDayLeave && !setByHand)) {
+        if (onHalfDayLeave) approvedHalfDays[month]++;
+        else unapprovedHalfDays[month].push(date);
+      }
     }
 
     let absentDays = 0;
     const coveredAbsenceDates = new Set<string>();
     let paidBalance = 0;
+    const halfDayAllowance = halfDayAllowances.get(emp.id) ?? 0;
+    const coveredHalfDayDates = new Set<string>();
+    let halfDayBalance = 0;
+    let halfDaysUnpaid = 0;
     for (let month = 1; month <= 12; month++) {
       const left = Math.max(0, monthlyPaidAllowance(paidQuota, month) - paidDays[month]);
       const coveredDates = absences[month].slice(0, left);
@@ -202,6 +249,12 @@ export async function computeLeaveUsage(
       taken.paid += paidDays[month];
       absentDays += absences[month].length;
       if (month === currentMonth) paidBalance = left - coveredDates.length;
+
+      const halfLeft = Math.max(0, halfDayAllowance - approvedHalfDays[month]);
+      const coveredHalves = unapprovedHalfDays[month].slice(0, halfLeft);
+      for (const d of coveredHalves) coveredHalfDayDates.add(d);
+      halfDaysUnpaid += unapprovedHalfDays[month].length - coveredHalves.length;
+      if (month === currentMonth) halfDayBalance = halfLeft - coveredHalves.length;
     }
     const covered = coveredAbsenceDates.size;
 
@@ -215,6 +268,10 @@ export async function computeLeaveUsage(
       paidMonthAllowance: monthlyPaidAllowance(paidQuota, currentMonth),
       paidBalance,
       coveredAbsenceDates,
+      halfDayAllowance,
+      halfDayBalance,
+      halfDaysUnpaid,
+      coveredHalfDayDates,
     });
   }
 

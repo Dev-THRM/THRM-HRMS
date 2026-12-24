@@ -209,6 +209,9 @@ export async function testDbConnection(): Promise<boolean> {
     await connection.query('ALTER TABLE company_settings ADD COLUMN overtime_multiplier DECIMAL(4, 2) DEFAULT 1.00').catch(() => {});
     await connection.query('ALTER TABLE company_settings ADD COLUMN late_marks_per_half_day INT DEFAULT 0').catch(() => {});
 
+    // Schema: paid half days allowed each month, per policy tier (0 = every unapproved half day is deducted)
+    await connection.query('ALTER TABLE company_policy_tiers ADD COLUMN half_days_allowed_monthly INT NOT NULL DEFAULT 0').catch(() => {});
+
     // Schema: approver names are longer than 36 characters
     await connection.query('ALTER TABLE employee_leaves MODIFY COLUMN approved_by VARCHAR(150) NULL').catch(() => {});
 

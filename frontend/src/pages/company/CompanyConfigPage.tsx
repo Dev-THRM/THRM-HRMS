@@ -1324,7 +1324,7 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                 <div className="space-y-2 pt-1 border-t border-slate-100">
                   <div>
                     <span className="text-xs font-semibold text-slate-800">Paid Leave Quotas</span>
-                    <p className="text-[10px] text-slate-400">Allotted days per year. Paid leave (PL) is limited per month.</p>
+                    <p className="text-[10px] text-slate-400">Allotted days per year. Paid leave (PL) and half days are limited per month.</p>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2">
@@ -1377,6 +1377,31 @@ export const CompanyConfigPage: React.FC<CompanyConfigPageProps> = ({
                         {activeTierData.paidLeaveQuota % 12 === 0 ? `${activeTierData.paidLeaveQuota / 12} per month` : 'Spread over 12 months'}, no carry forward
                       </span>
                     </div>
+                  </div>
+
+                  <div className="bg-slate-50/80 p-2.5 rounded-xl border border-slate-200/70 flex items-center justify-between gap-3">
+                    <div>
+                      <label htmlFor="half-days-allowed" className="text-[10px] font-bold text-slate-700 block">
+                        Half Days Allowed <span className="text-[9px] text-slate-400 font-mono font-normal">Per Month</span>
+                      </label>
+                      <span className="text-[9px] text-slate-400 block mt-0.5">
+                        {(activeTierData.halfDaysAllowedMonthly ?? 0) > 0
+                          ? `First ${activeTierData.halfDaysAllowedMonthly} half day(s) each month are paid; after that, half a day is deducted for each one without approved leave. No carry forward.`
+                          : 'Every half day without approved leave is deducted from salary.'}
+                      </span>
+                    </div>
+                    <input
+                      id="half-days-allowed"
+                      type="number"
+                      min="0"
+                      max="31"
+                      step="1"
+                      value={activeTierData.halfDaysAllowedMonthly ?? 0}
+                      onChange={(e) =>
+                        setActiveTierData({ ...activeTierData, halfDaysAllowedMonthly: Math.min(31, Math.max(0, parseInt(e.target.value) || 0)) })
+                      }
+                      className="w-16 shrink-0 text-xs bg-white border border-slate-200 rounded-lg px-2 py-1 font-mono text-slate-900 text-center font-bold focus:border-teal-500 focus:outline-none"
+                    />
                   </div>
                 </div>
               </div>

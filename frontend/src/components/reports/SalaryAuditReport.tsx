@@ -82,6 +82,7 @@ interface EmployeeReport {
     wfhDays: number;
     fieldDays: number;
     halfDays: number;
+    allowedHalfDays?: number;
     absentDays: number;
     absentPaidLeaveDays?: number;
     weekOffWorkedDays: number;
@@ -170,6 +171,7 @@ const PayBreakdown: React.FC<{ r: EmployeeReport; salary: SalaryResult }> = ({ r
   const s = r.summary;
   const notDeducted = [
     s.absentPaidLeaveDays ? `${num(s.absentPaidLeaveDays)} absent day(s) paid from paid leave (PL)` : null,
+    s.allowedHalfDays ? `${num(s.allowedHalfDays)} half day(s) within the monthly half-day allowance` : null,
     s.leaves.casual ? `${num(s.leaves.casual)} casual leave` : null,
     s.leaves.sick ? `${num(s.leaves.sick)} sick leave` : null,
     s.leaves.paid - (s.absentPaidLeaveDays || 0) > 0 ? `${num(s.leaves.paid - (s.absentPaidLeaveDays || 0))} paid leave` : null,

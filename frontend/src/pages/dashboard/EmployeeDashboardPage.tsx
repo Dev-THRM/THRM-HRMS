@@ -660,6 +660,15 @@ export const EmployeeDashboardPage: React.FC<EmployeeDashboardPageProps> = ({
               </div>
             </div>
 
+            {((effectivePolicy?.leaveBalances?.halfDayMonthAllowance ?? 0) > 0 || (effectivePolicy?.leaveBalances?.halfDaysUnpaid ?? 0) > 0) && (
+              <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-xl px-3 py-2">
+                Paid half days left this month: <strong>{effectivePolicy?.leaveBalances?.halfDaysLeft ?? 0}</strong> of{' '}
+                {effectivePolicy?.leaveBalances?.halfDayMonthAllowance ?? 0}.
+                {(effectivePolicy?.leaveBalances?.halfDaysUnpaid ?? 0) > 0 &&
+                  ` ${effectivePolicy?.leaveBalances?.halfDaysUnpaid} half day(s) beyond the allowance this year (half a day's salary deducted for each).`}
+              </p>
+            )}
+
             {(effectivePolicy?.leaveBalances?.absentDays ?? 0) > 0 && (
               <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                 {effectivePolicy?.leaveBalances?.absentDays} day(s) absent without applying for leave this year:{' '}
