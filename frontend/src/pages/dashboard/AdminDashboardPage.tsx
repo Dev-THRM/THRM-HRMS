@@ -1913,7 +1913,9 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {filteredRoster.map((emp) => {
                   const today = emp.todayAttendance;
-                  const isPresent = today.checkIn !== null;
+                  // A day marked by a director counts even without a check-in
+                  const isPresent =
+                    today.status !== 'ABSENT' && (today.checkIn !== null || ['PRESENT', 'HALF_DAY', 'WFH'].includes(today.status));
 
                   return (
                     <div

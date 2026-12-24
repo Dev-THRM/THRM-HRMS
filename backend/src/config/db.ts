@@ -24,6 +24,43 @@ if ((pool as any).pool && typeof (pool as any).pool.on === 'function') {
 
 let isDbConnected = false;
 
+/**
+ * Days a director marked Present / Half-Day / WFH without punches before status_override existed only had
+ * their status stored, so the salary report still counted them as absent. The audit log says which days
+ * were set by hand: mark those as such. Safe to run on every start (restored days no longer match).
+ */
+async function restoreHandSetStatuses(connection: mysql.PoolConnection): Promise<void> {
+  const [days]: any = await connection.query(
+    `SELECT id, employee_id, DATE_FORMAT(work_date, '%Y-%m-%d') AS d, status
+     FROM attendance_records
+     WHERE status_override IS NULL AND first_check_in IS NULL AND status IN ('PRESENT', 'HALF_DAY', 'WFH')`
+  );
+  let restored = 0;
+  for (const day of days || []) {
+    // Only the latest change counts: a later "Auto" means the status is no longer set by hand
+    const [audit]: any = await connection.query(
+      `SELECT note FROM attendance_audit_log
+       WHERE employee_id = ? AND work_date = ? AND action <> 'CORRECTION_REJECTED'
+       ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [day.employee_id, day.d]
+    );
+    if (!String(audit?.[0]?.note || '').startsWith(`[Status → ${day.status}]`)) continue;
+    if (day.status === 'HALF_DAY') {
+      // An approved half-day leave stores the same status; that day belongs to the leave
+      const [leave]: any = await connection.query(
+        `SELECT id FROM employee_leaves
+         WHERE employee_id = ? AND ? BETWEEN start_date AND end_date AND status = 'APPROVED'
+           AND (is_half_day = 1 OR leave_type = 'HALF_DAY') LIMIT 1`,
+        [day.employee_id, day.d]
+      );
+      if (leave?.length) continue;
+    }
+    await connection.query('UPDATE attendance_records SET status_override = status WHERE id = ? AND status_override IS NULL', [day.id]);
+    restored++;
+  }
+  if (restored > 0) console.log(`Restored ${restored} day status(es) set by hand by a director.`);
+}
+
 export async function testDbConnection(): Promise<boolean> {
   try {
     const connection = await pool.getConnection();
@@ -184,6 +221,7 @@ export async function testDbConnection(): Promise<boolean> {
         INDEX idx_audit_company (company_id)
       ) ENGINE=InnoDB
     `).catch((e: any) => console.warn('attendance_audit_log migration:', e?.message));
+    await restoreHandSetStatuses(connection).catch((e: any) => console.warn('Restoring hand-set day statuses failed:', e?.message));
 
     // Schema: where a punch came from (device punch, approved correction, director edit)
     await connection.query("ALTER TABLE attendance_punches ADD COLUMN source VARCHAR(20) DEFAULT 'DEVICE'").catch(() => {});
